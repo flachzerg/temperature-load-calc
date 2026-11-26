@@ -1,0 +1,9 @@
+/tmp/
+/.venv/
+__pycache__/
+/frontend/node_modules/
+/temperature_load/web/dist/
+/docs/*.docx
+/docs/*.pdf
+/docs/历史稳态对照.md
+/docs/local/

@@ -1,0 +1,443 @@
+{
+  "schema_version": 1,
+  "aircraft": {
+    "name": "Challenger 3500 · 演示机",
+    "sources": [
+      "Bombardier Challenger 3500 环境产品声明，第 4–5 页 | https://bombardier.com/en/Bombardier-EPD-Challenger3500-en.pdf?attachment=",
+      "Bombardier Challenger 3500 技术说明 | https://resources.globalair.com/specs/aircraftbrochures/4383_Brochures_2021_Challenger3500.pdf"
+    ],
+    "assumptions": [
+      "客舱 7.68 m、总体积 30 m³、9 名乘客及 Mach 0.80 作为公开规格的演示锚点。",
+      "驾驶舱、所有换热面积、各层物性及厚度、框桁数量、窗投影、舱温和设备散热均是演示假设。",
+      "气隙按导热与辐射并联演示。工况温度、太阳辐照及地面换热系数为可编辑的演示输入。"
+    ],
+    "zones": [
+      {
+        "id": "cockpit",
+        "name": "驾驶舱",
+        "length_m": 1.9,
+        "volume_m3": 4.8,
+        "h_inside_w_m2_k": 9.5,
+        "wall": {
+          "area_m2": 13.2,
+          "layers": [
+            {
+              "type": "solid",
+              "name": "铝合金蒙皮",
+              "thickness_m": 0.0015,
+              "conductivity_w_m_k": 120
+            },
+            {
+              "type": "gap",
+              "name": "蒙皮侧夹层",
+              "thickness_m": 0.008,
+              "conductivity_w_m_k": 0.026,
+              "mode": "conductive",
+              "emissivity_hot": 0.55,
+              "emissivity_cold": 0.75
+            },
+            {
+              "type": "solid",
+              "name": "玻璃纤维绝热层",
+              "thickness_m": 0.024,
+              "conductivity_w_m_k": 0.038
+            },
+            {
+              "type": "gap",
+              "name": "内饰侧夹层",
+              "thickness_m": 0.012,
+              "conductivity_w_m_k": 0.026,
+              "mode": "conductive",
+              "emissivity_hot": 0.55,
+              "emissivity_cold": 0.75
+            },
+            {
+              "type": "solid",
+              "name": "内装饰板",
+              "thickness_m": 0.003,
+              "conductivity_w_m_k": 0.24
+            }
+          ],
+          "fins": [
+            {
+              "name": "隔框",
+              "count": 5,
+              "span_m": 1.35,
+              "height_m": 0.055,
+              "thickness_m": 0.0015,
+              "base_width_m": 0.024,
+              "conductivity_w_m_k": 120,
+              "insulation_thickness_m": 0.008,
+              "insulation_conductivity_w_m_k": 0.038
+            },
+            {
+              "name": "长桁",
+              "count": 12,
+              "span_m": 1.9,
+              "height_m": 0.024,
+              "thickness_m": 0.0013,
+              "base_width_m": 0.017,
+              "conductivity_w_m_k": 120,
+              "insulation_thickness_m": 0.008,
+              "insulation_conductivity_w_m_k": 0.038
+            }
+          ],
+          "fin_overlap_m2": 0.021
+        },
+        "glazing": [
+          {
+            "name": "前风挡",
+            "count": 2,
+            "area_m2": 0.7,
+            "projected_area_m2": 0.38,
+            "transmittance": 0.63,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外玻璃",
+                "thickness_m": 0.006,
+                "conductivity_w_m_k": 0.9
+              },
+              {
+                "type": "solid",
+                "name": "夹层",
+                "thickness_m": 0.003,
+                "conductivity_w_m_k": 0.21
+              },
+              {
+                "type": "solid",
+                "name": "内玻璃",
+                "thickness_m": 0.006,
+                "conductivity_w_m_k": 0.9
+              }
+            ]
+          },
+          {
+            "name": "侧窗",
+            "count": 2,
+            "area_m2": 0.3,
+            "projected_area_m2": 0.14,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外亚克力层",
+                "thickness_m": 0.009,
+                "conductivity_w_m_k": 0.19
+              },
+              {
+                "type": "gap",
+                "name": "窗内气隙",
+                "thickness_m": 0.004,
+                "conductivity_w_m_k": 0.026,
+                "mode": "conductive",
+                "emissivity_hot": 0.55,
+                "emissivity_cold": 0.75
+              },
+              {
+                "type": "solid",
+                "name": "内亚克力层",
+                "thickness_m": 0.005,
+                "conductivity_w_m_k": 0.19
+              }
+            ]
+          }
+        ],
+        "floor": {
+          "area_m2": 4,
+          "layers": [
+            {
+              "type": "solid",
+              "name": "地板",
+              "thickness_m": 0.012,
+              "conductivity_w_m_k": 0.23
+            },
+            {
+              "type": "solid",
+              "name": "毛毯",
+              "thickness_m": 0.006,
+              "conductivity_w_m_k": 0.043
+            }
+          ],
+          "h_below_w_m2_k": 5
+        },
+        "inner_radiation": {
+          "source_area_m2": 0.52,
+          "receiver_area_m2": 4.2,
+          "emissivity": 0.55
+        },
+        "crew": 2,
+        "equipment_w": 950
+      },
+      {
+        "id": "cabin",
+        "name": "客舱",
+        "length_m": 7.68,
+        "volume_m3": 30,
+        "h_inside_w_m2_k": 12.2,
+        "wall": {
+          "area_m2": 49,
+          "layers": [
+            {
+              "type": "solid",
+              "name": "铝合金蒙皮",
+              "thickness_m": 0.0015,
+              "conductivity_w_m_k": 120
+            },
+            {
+              "type": "gap",
+              "name": "蒙皮侧夹层",
+              "thickness_m": 0.008,
+              "conductivity_w_m_k": 0.026,
+              "mode": "conductive",
+              "emissivity_hot": 0.55,
+              "emissivity_cold": 0.75
+            },
+            {
+              "type": "solid",
+              "name": "玻璃纤维绝热层",
+              "thickness_m": 0.024,
+              "conductivity_w_m_k": 0.038
+            },
+            {
+              "type": "gap",
+              "name": "内饰侧夹层",
+              "thickness_m": 0.012,
+              "conductivity_w_m_k": 0.026,
+              "mode": "conductive",
+              "emissivity_hot": 0.55,
+              "emissivity_cold": 0.75
+            },
+            {
+              "type": "solid",
+              "name": "内装饰板",
+              "thickness_m": 0.003,
+              "conductivity_w_m_k": 0.24
+            }
+          ],
+          "fins": [
+            {
+              "name": "隔框",
+              "count": 16,
+              "span_m": 2,
+              "height_m": 0.064,
+              "thickness_m": 0.0016,
+              "base_width_m": 0.026,
+              "conductivity_w_m_k": 120,
+              "insulation_thickness_m": 0.008,
+              "insulation_conductivity_w_m_k": 0.038
+            },
+            {
+              "name": "长桁",
+              "count": 22,
+              "span_m": 7.68,
+              "height_m": 0.026,
+              "thickness_m": 0.0014,
+              "base_width_m": 0.017,
+              "conductivity_w_m_k": 120,
+              "insulation_thickness_m": 0.008,
+              "insulation_conductivity_w_m_k": 0.038
+            }
+          ],
+          "fin_overlap_m2": 0.155
+        },
+        "glazing": [
+          {
+            "name": "客舱舷窗",
+            "count": 12,
+            "area_m2": 0.19,
+            "projected_area_m2": 0.075,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外亚克力层",
+                "thickness_m": 0.009,
+                "conductivity_w_m_k": 0.19
+              },
+              {
+                "type": "gap",
+                "name": "窗内气隙",
+                "thickness_m": 0.004,
+                "conductivity_w_m_k": 0.026,
+                "mode": "conductive",
+                "emissivity_hot": 0.55,
+                "emissivity_cold": 0.75
+              },
+              {
+                "type": "solid",
+                "name": "内亚克力层",
+                "thickness_m": 0.005,
+                "conductivity_w_m_k": 0.19
+              }
+            ]
+          }
+        ],
+        "floor": {
+          "area_m2": 12.8,
+          "layers": [
+            {
+              "type": "solid",
+              "name": "地板",
+              "thickness_m": 0.012,
+              "conductivity_w_m_k": 0.23
+            },
+            {
+              "type": "solid",
+              "name": "毛毯",
+              "thickness_m": 0.006,
+              "conductivity_w_m_k": 0.043
+            }
+          ],
+          "h_below_w_m2_k": 5
+        },
+        "inner_radiation": {
+          "source_area_m2": 1.15,
+          "receiver_area_m2": 17.3,
+          "emissivity": 0.55
+        },
+        "attendants": 1,
+        "passengers": 9,
+        "equipment_w": 1650
+      }
+    ],
+    "partitions": [
+      {
+        "id": "flight-deck-divider",
+        "from_zone": "cockpit",
+        "to_zone": "cabin",
+        "area_m2": 3.1,
+        "layers": [
+          {
+            "type": "solid",
+            "name": "舱间复合隔板",
+            "thickness_m": 0.018,
+            "conductivity_w_m_k": 0.2
+          }
+        ]
+      }
+    ]
+  },
+  "scenario_sets": [
+    {
+      "id": "design-envelope",
+      "name": "冷热稳态包线",
+      "source": "演示工况；飞机性能参考制造商公开说明。",
+      "scenarios": [
+        {
+          "id": "ground-hot",
+          "label": "热天停机 · 海平面",
+          "mode": "ground",
+          "altitude_m": 0,
+          "ambient_c": 40,
+          "cabin_c": 24,
+          "below_c": 36,
+          "solar_w_m2": 1000,
+          "h_outside_w_m2_k": 9,
+          "zone_overrides": {
+            "cockpit": {
+              "cabin_c": 25
+            }
+          }
+        },
+        {
+          "id": "ground-hot-alt",
+          "label": "热天停机 · 高高原",
+          "mode": "ground",
+          "altitude_m": 2300,
+          "ambient_c": 31,
+          "cabin_c": 24,
+          "below_c": 27,
+          "solar_profile_id": "illustrative-clear",
+          "h_outside_w_m2_k": 10
+        },
+        {
+          "id": "ground-cold",
+          "label": "冷天停机 · 海平面",
+          "mode": "ground",
+          "altitude_m": 0,
+          "ambient_c": -25,
+          "cabin_c": 22,
+          "below_c": -20,
+          "solar_w_m2": 0,
+          "h_outside_w_m2_k": 12,
+          "zone_overrides": {
+            "cabin": {
+              "passengers": 2,
+              "equipment_w": 500
+            }
+          }
+        },
+        {
+          "id": "flight-hot",
+          "label": "热天巡航 · 11 km",
+          "mode": "flight",
+          "altitude_m": 11000,
+          "ambient_c": -29,
+          "cabin_c": 24,
+          "below_c": 2,
+          "mach": 0.8,
+          "solar_profile_id": "illustrative-clear",
+          "zone_overrides": {
+            "cockpit": {
+              "cabin_c": 25
+            }
+          }
+        },
+        {
+          "id": "flight-cold",
+          "label": "冷天巡航 · 13 km",
+          "mode": "flight",
+          "altitude_m": 13000,
+          "ambient_c": -65,
+          "cabin_c": 22,
+          "below_c": -23,
+          "mach": 0.8,
+          "solar_w_m2": 0,
+          "zone_overrides": {
+            "cabin": {
+              "passengers": 2,
+              "equipment_w": 500
+            }
+          }
+        },
+        {
+          "id": "flight-mid",
+          "label": "中高度巡航 · 6 km",
+          "mode": "flight",
+          "altitude_m": 6000,
+          "ambient_c": -16,
+          "cabin_c": 23,
+          "below_c": -5,
+          "mach": 0.64,
+          "solar_profile_id": "illustrative-clear"
+        }
+      ]
+    }
+  ],
+  "solar_profiles": [
+    {
+      "id": "illustrative-clear",
+      "source": "本项目演示设定，取教材图 3-9 的数量级；未以实测拟合。",
+      "altitude_basis": "msl",
+      "points": [
+        {
+          "altitude_m": 0,
+          "solar_w_m2": 1000
+        },
+        {
+          "altitude_m": 5000,
+          "solar_w_m2": 1150
+        },
+        {
+          "altitude_m": 10000,
+          "solar_w_m2": 1240
+        },
+        {
+          "altitude_m": 13716,
+          "solar_w_m2": 1300
+        }
+      ]
+    }
+  ]
+}

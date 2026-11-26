@@ -1,0 +1,143 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: #fff;
+  --color-secondary: #eaf3f3;
+  --color-secondary-foreground: #174044;
+  --color-accent: #edf4f4;
+  --color-accent-foreground: #164449;
+  --color-muted: #eff3f3;
+  --color-muted-foreground: #51656c;
+  --color-border: #dce5e5;
+  --color-input: #cad8d9;
+  --color-destructive: #b12f38;
+  --color-ring: #549494;
+  --radius-sm: .375rem;
+  --radius-md: .5rem;
+  --radius-lg: .625rem;
+  --radius-xl: .75rem;
+  --font-sans: "Aptos", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", monospace;
+}
+
+:root {
+  --background: #f5f8f8;
+  --foreground: #192c33;
+  --card: #fff;
+  --primary: #155b60;
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply m-0 bg-background font-sans text-foreground; }
+  button { @apply cursor-pointer; }
+  button:disabled { @apply cursor-default; }
+  button:focus-visible, select:focus-visible { @apply outline-2 outline-offset-2 outline-ring; }
+  [hidden] { display: none !important; }
+}
+
+.math-display { overflow-x: auto; overflow-y: hidden; min-width: 0; padding-block: .4rem; }
+.math-display math { font-size: 1.18rem; text-align: left; }
+.math-display math mrow { max-width: 100%; }
+@media (max-width: 1279px) {
+  .math-display math { font-size: 1.02rem; }
+}
+.field-list > label { min-width: 0; }
+.field-list label {
+  align-items: baseline;
+  display: block;
+  line-height: 1.35;
+}
+.input-section {
+  display: grid;
+  min-width: 0;
+  gap: .75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: .65rem .75rem .8rem;
+}
+.input-section > legend {
+  padding-inline: .3rem;
+  font-size: .8125rem;
+  font-weight: 600;
+}
+@container (min-width: 400px) {
+  .field-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+[data-step-id]:focus {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+[data-step-id], #method-results { scroll-margin-top: 8rem; }
+.header-plot {
+  background-image: linear-gradient(90deg, #a7c6c520 1px, transparent 1px), linear-gradient(#a7c6c520 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.batch-menu { scrollbar-width: thin; }
+.case-selected { box-shadow: inset 2px 0 0 var(--primary); }
+.trace-note { color: #486169; font-size: .79rem; overflow-wrap: anywhere; line-height: 1.6; }
+.fin-graphic { position: relative; height: 125px; max-width: 300px; margin-inline: auto; }
+.fin-graphic::before {
+  content: "";
+  position: absolute;
+  left: 24%; right: 22%; bottom: 18%; height: 12px;
+  background: #d7e9e9;
+  border: 1px solid #59888a;
+}
+.fin-graphic::after {
+  content: "";
+  position: absolute;
+  width: 40%; height: 41%; left: 30%; bottom: 30%;
+  transform: skewY(-20deg);
+  border: 1px solid #4a8082;
+  border-left: 7px solid #dd9b59;
+  background: #9abbba;
+}
+.fin-graphic span { position: absolute; z-index: 1; white-space: nowrap; }
+.fin-height { top: 46%; left: 2%; }
+.fin-height::after {
+  content: "";
+  position: absolute;
+  border-left: 1px solid #4a8082;
+  height: 2rem;
+  top: -.5rem;
+  right: -.5rem;
+}
+.fin-span { top: 6%; left: 48%; }
+.fin-span::after {
+  content: "";
+  position: absolute;
+  border-top: 1px solid #4a8082;
+  width: 2rem;
+  top: 1.3rem;
+  left: .25rem;
+  transform: rotate(-20deg);
+}
+.fin-thickness { left: 20%; bottom: 0; }
+.fin-thickness::after {
+  content: "";
+  position: absolute;
+  border-left: 1px solid #b77336;
+  height: 2.25rem;
+  bottom: 1.15rem;
+  right: .15rem;
+}
+.fin-base { right: 10%; bottom: 0; }
+.fin-base::before {
+  content: "";
+  position: absolute;
+  left: -.15rem;
+  right: -.15rem;
+  bottom: 1.3rem;
+  height: .38rem;
+  border: solid #4a8082;
+  border-width: 0 1px 1px;
+}

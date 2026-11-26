@@ -1,0 +1,7 @@
+[project]
+name = "temperature-load-calc"
+version = "0.2.0"
+description = "Local steady aircraft cabin thermal-load workbench and CLI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []

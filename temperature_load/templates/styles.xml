@@ -1,0 +1,230 @@
+<?xml version='1.0' encoding='utf-8'?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体" />
+        <w:kern w:val="2" />
+        <w:sz w:val="21" />
+        <w:szCs w:val="22" />
+        <w:lang w:val="en-US" w:eastAsia="zh-CN" w:bidi="ar-SA" />
+      </w:rPr>
+    </w:rPrDefault>
+    <w:pPrDefault />
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal" />
+    <w:qFormat />
+    <w:pPr>
+      <w:widowControl w:val="0" />
+      <w:jc w:val="both" />
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体" w:hAnsi="Times New Roman" w:cs="Times New Roman" />
+      <w:szCs w:val="20" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:customStyle="1" w:styleId="ReportBody">
+    <w:name w:val="段" />
+    <w:basedOn w:val="Normal" />
+    <w:pPr>
+      <w:autoSpaceDE w:val="0" />
+      <w:autoSpaceDN w:val="0" />
+      <w:adjustRightInd w:val="0" />
+      <w:snapToGrid w:val="0" />
+      <w:spacing w:line="400" w:lineRule="atLeast" />
+      <w:jc w:val="both" />
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="宋体" w:eastAsia="宋体" w:hAnsi="宋体" w:cs="Times New Roman" />
+      <w:noProof />
+      <w:kern w:val="0" />
+      <w:sz w:val="24" />
+      <w:szCs w:val="20" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:customStyle="1" w:styleId="ReportChapter">
+    <w:name w:val="章标题" />
+    <w:basedOn w:val="Normal" />
+    <w:next w:val="ReportBody" />
+    <w:pPr>
+      <w:keepNext />
+      <w:adjustRightInd w:val="0" />
+      <w:snapToGrid w:val="0" />
+      <w:spacing w:line="400" w:lineRule="atLeast" w:before="200" w:after="200" />
+      <w:jc w:val="both" />
+      <w:outlineLvl w:val="0" />
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="宋体" w:eastAsia="黑体" w:hAnsi="宋体" w:cs="Times New Roman" />
+      <w:kern w:val="0" />
+      <w:sz w:val="24" />
+      <w:szCs w:val="20" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:customStyle="1" w:styleId="ReportSection">
+    <w:name w:val="一级条标题" />
+    <w:basedOn w:val="ReportChapter" />
+    <w:next w:val="ReportBody" />
+    <w:pPr>
+      <w:keepNext />
+      <w:spacing w:beforeLines="0" w:afterLines="0" />
+      <w:outlineLvl w:val="1" />
+    </w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:customStyle="1" w:styleId="ReportSubsection">
+    <w:name w:val="二级条标题" />
+    <w:basedOn w:val="ReportSection" />
+    <w:next w:val="ReportBody" />
+    <w:pPr>
+      <w:keepNext />
+      <w:outlineLvl w:val="2" />
+    </w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:customStyle="1" w:styleId="ReportCaption">
+    <w:name w:val="正文表标题" />
+    <w:basedOn w:val="Normal" />
+    <w:next w:val="ReportBody" />
+    <w:pPr>
+      <w:keepNext />
+      <w:spacing w:line="440" w:lineRule="atLeast" />
+      <w:jc w:val="center" />
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="宋体" w:eastAsia="宋体" w:hAnsi="Times New Roman" w:cs="Times New Roman" />
+      <w:kern w:val="0" />
+      <w:sz w:val="24" />
+      <w:szCs w:val="20" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportHeader">
+    <w:name w:val="header" />
+    <w:basedOn w:val="Normal" />
+    <w:unhideWhenUsed />
+    <w:pPr>
+      <w:pBdr>
+        <w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto" />
+      </w:pBdr>
+      <w:tabs>
+        <w:tab w:val="center" w:pos="4153" />
+        <w:tab w:val="right" w:pos="8306" />
+      </w:tabs>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="center" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="18" />
+      <w:szCs w:val="18" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportFooter">
+    <w:name w:val="footer" />
+    <w:basedOn w:val="Normal" />
+    <w:unhideWhenUsed />
+    <w:pPr>
+      <w:tabs>
+        <w:tab w:val="center" w:pos="4153" />
+        <w:tab w:val="right" w:pos="8306" />
+      </w:tabs>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="center" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="18" />
+      <w:szCs w:val="18" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportTocEntry">
+    <w:name w:val="toc 2" />
+    <w:basedOn w:val="Normal" />
+    <w:next w:val="ReportBody" />
+    <w:uiPriority w:val="39" />
+    <w:qFormat />
+    <w:pPr>
+      <w:widowControl />
+      <w:tabs>
+        <w:tab w:val="right" w:leader="dot" w:pos="9071" />
+      </w:tabs>
+      <w:adjustRightInd w:val="0" />
+      <w:snapToGrid w:val="0" />
+      <w:spacing w:line="400" w:lineRule="atLeast" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="24" />
+      <w:szCs w:val="24" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportTitle">
+    <w:name w:val="报告标题" />
+    <w:basedOn w:val="Normal" />
+    <w:pPr>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="center" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="36" />
+      <w:szCs w:val="36" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportTocTitle">
+    <w:name w:val="目次标题" />
+    <w:basedOn w:val="Normal" />
+    <w:pPr>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="center" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="28" />
+      <w:szCs w:val="28" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportCell">
+    <w:name w:val="结果表单元格" />
+    <w:basedOn w:val="Normal" />
+    <w:pPr>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="center" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="21" />
+      <w:szCs w:val="21" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportMath">
+    <w:name w:val="计算公式" />
+    <w:basedOn w:val="Normal" />
+    <w:pPr>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="left" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="22" />
+      <w:szCs w:val="22" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportTrace">
+    <w:name w:val="计算记录" />
+    <w:basedOn w:val="Normal" />
+    <w:pPr>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="left" />
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="20" />
+      <w:szCs w:val="20" />
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ReportInput">
+    <w:name w:val="输入快照" />
+    <w:basedOn w:val="ReportTrace" />
+    <w:pPr>
+      <w:snapToGrid w:val="0" />
+      <w:jc w:val="left" />
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" />
+      <w:sz w:val="18" />
+      <w:szCs w:val="18" />
+    </w:rPr>
+  </w:style>
+</w:styles>

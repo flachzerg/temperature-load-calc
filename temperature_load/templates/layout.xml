@@ -1,0 +1,97 @@
+<?xml version='1.0' encoding='utf-8'?>
+<reportTemplate xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <outline>
+    <chapter id="scope">范围</chapter>
+    <chapter id="overview">概述</chapter>
+    <chapter id="conditions">计算条件</chapter>
+    <chapter id="method">计算方法</chapter>
+    <chapter id="results">计算结果</chapter>
+    <chapter id="summary">总结</chapter>
+    <appendix id="calculations">附录 A　代表工况演算</appendix>
+    <appendix id="inputs">附录 B　输入来源与假设</appendix>
+  </outline>
+  <pages>
+    <page id="index">
+      <w:sectPr>
+        <w:pgSz w:w="11906" w:h="16838" w:code="9" />
+        <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="851" w:footer="851" w:gutter="567" />
+        <w:pgNumType w:fmt="upperRoman" w:start="1" />
+        <w:cols w:space="425" />
+        <w:docGrid w:type="lines" w:linePitch="312" />
+      </w:sectPr>
+    </page>
+    <page id="body">
+      <w:sectPr>
+        <w:pgSz w:w="11906" w:h="16838" w:code="9" />
+        <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="850" w:footer="850" w:gutter="567" />
+        <w:pgNumType w:start="1" />
+        <w:cols w:space="425" />
+        <w:docGrid w:type="lines" w:linePitch="400" />
+      </w:sectPr>
+    </page>
+    <page id="results">
+      <w:sectPr>
+        <w:pgSz w:w="16838" w:h="11906" w:orient="landscape" w:code="9" />
+        <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="851" w:footer="851" w:gutter="567" />
+        <w:cols w:space="425" />
+        <w:docGrid w:linePitch="400" />
+      </w:sectPr>
+    </page>
+    <page id="appendices">
+      <w:sectPr>
+        <w:pgSz w:w="11906" w:h="16838" w:code="9" />
+        <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="850" w:footer="850" w:gutter="567" />
+        <w:cols w:space="425" />
+        <w:docGrid w:type="lines" w:linePitch="400" />
+      </w:sectPr>
+    </page>
+  </pages>
+  <resultTable>
+    <w:tblPr>
+      <w:tblW w:w="15384" w:type="dxa" />
+      <w:tblBorders>
+        <w:top w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:left w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:right w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto" />
+      </w:tblBorders>
+      <w:tblLayout w:type="fixed" />
+      <w:tblLook w:val="04A0" />
+    </w:tblPr>
+    <group id="conditions" title="计算条件">
+      <column id="label" width="1320">工况</column>
+      <column id="zone" width="1000">舱段</column>
+      <column id="altitude" width="800">高度 m</column>
+      <column id="ambient" width="680">外温 °C</column>
+      <column id="cabin" width="680">舱温 °C</column>
+      <column id="skin" width="680">蒙皮 °C</column>
+    </group>
+    <group id="structure" title="结构热载荷 kW">
+      <column id="wall" width="660">外壁</column>
+      <column id="glazing" width="670">透明面</column>
+      <column id="partition" width="670">隔舱壁</column>
+      <column id="floor" width="660">地板</column>
+    </group>
+    <group id="solar" title="太阳 kW">
+      <column id="solar" width="660">短波</column>
+    </group>
+    <group id="radiation" title="舱内 kW">
+      <column id="radiation" width="660">长波</column>
+    </group>
+    <group id="internal" title="人员设备 kW">
+      <column id="personnel" width="660">人员</column>
+      <column id="equipment" width="660">设备</column>
+    </group>
+    <group id="other" title="其他 kW">
+      <column id="leakage" width="660">泄漏</column>
+      <column id="anti_ice" width="660">防冰</column>
+    </group>
+    <group id="total" title="热载荷 kW">
+      <column id="total" width="743">总量</column>
+      <column id="cooling" width="740">制冷</column>
+      <column id="heating" width="740">加热</column>
+    </group>
+  </resultTable>
+</reportTemplate>

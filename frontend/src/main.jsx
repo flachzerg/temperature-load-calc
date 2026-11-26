@@ -1,0 +1,562 @@
+import React, {useEffect, useRef, useState} from "react";
+import {createRoot} from "react-dom/client";
+import {
+  ArrowUpRight, BookOpen, ClipboardCheck, ClipboardList, CloudSun, Download, FileCode2, FolderOpen, Layers3,
+  LayoutGrid, PanelTop, Plane, Plus, Radiation, Save, Settings2, Thermometer, Upload, Users,
+} from "lucide-react";
+import {Badge} from "@/components/ui/badge";
+import {Button} from "@/components/ui/button";
+import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "@/components/ui/dialog";
+import {Input} from "@/components/ui/input";
+import {Label} from "@/components/ui/label";
+import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs";
+import {Choice} from "./controls";
+import {MethodInputs} from "./fields";
+import {MethodResults, Overview} from "./results";
+import {METHODS, STORAGE_KEY, materialize, numeric, request, saveFile, update, versionProject} from "./model";
+import "./styles.css";
+
+const METHOD_ICONS = {
+  overview: LayoutGrid, environment: Thermometer, wall: Layers3, glazing: PanelTop,
+  floor: ClipboardList, radiation: Radiation, internal: Users, project: Settings2,
+};
+
+/** Follow the work area breakpoint without mounting duplicate form controls. */
+function useWideMethodLayout() {
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 64rem)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 64rem)");
+    const updateWidth = (event) => setWide(event.matches);
+    query.addEventListener("change", updateWidth);
+    return () => query.removeEventListener("change", updateWidth);
+  }, []);
+  return wide;
+}
+
+/**
+ * Make inputs and calculation results independently reachable on a narrow screen.
+ * @param {{view: string, inputs: React.ReactNode, results: React.ReactNode, tab: string, onTab: (tab: string) => void}} props
+ * @returns {React.ReactNode} The responsive method editor and results layout.
+ */
+function MethodWorkspace({view, inputs, results, tab, onTab}) {
+  const wide = useWideMethodLayout();
+  if (view === "project") return inputs;
+  if (wide) {
+    return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-4">
+      {inputs}
+      {results}
+    </div>;
+  }
+  return <Tabs value={tab} onValueChange={onTab}>
+    <TabsList aria-label="计算分块内容"><TabsTrigger value="inputs">参数</TabsTrigger>
+      <TabsTrigger value="results">计算结果</TabsTrigger></TabsList>
+    <TabsContent className="min-w-0" value="inputs">{inputs}</TabsContent>
+    <TabsContent className="min-w-0" value="results">{results}</TabsContent>
+  </Tabs>;
+}
+
+/**
+ * Request metadata and a file for the three version operations.
+ * @param {{mode: string, onClose: () => void, onSave: (fields: FormData) => Promise<void>}} props
+ * @returns {React.JSX.Element} The selected version operation form.
+ */
+function VersionDialog({mode, onClose, onSave}) {
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState(false);
+  const solar = mode === "solar";
+  const importing = mode === "import";
+  const title = solar ? "导入太阳辐照廓线" : importing ? "导入 CSV 工况版本" : "另存工况版本";
+  /**
+   * Submit the dialog and surface errors without losing form contents.
+   * @param {React.FormEvent<HTMLFormElement>} event The selected version operation.
+   * @returns {Promise<void>}
+   */
+  async function submit(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setWorking(true);
+    setError("");
+    try {
+      await onSave(fields);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setWorking(false);
+    }
+  }
+  return <Dialog open onOpenChange={(open) => { if (!open && !working) onClose(); }}>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{solar
+          ? "CSV 表头使用 altitude_m 和 solar_w_m2。"
+          : importing
+            ? "从 CSV 创建新版本，并沿用当前版本的飞机结构、材料及辐照廓线。"
+            : "将当前工况、飞机结构、材料及辐照廓线另存为独立版本。"}</DialogDescription>
+      </DialogHeader>
+      <form id="version-form" className="grid gap-4" onSubmit={submit}>
+        <div className="grid gap-1.5"><Label htmlFor="set-id">{solar ? "廓线 ID" : "版本 ID"}</Label>
+          <Input id="set-id" name="id" pattern={"[A-Za-z0-9][A-Za-z0-9_\\-]{0,63}"} autoComplete="off" required /></div>
+        {!solar && <div className="grid gap-1.5"><Label htmlFor="set-name">版本名称</Label>
+          <Input id="set-name" name="name" autoComplete="off" required /></div>}
+        <div className="grid gap-1.5"><Label htmlFor="set-source">{solar ? "辐照来源及日照条件" : "工况来源"}</Label>
+          <Input id="set-source" name="source" autoComplete="off" required={solar} /></div>
+        {solar && <div className="grid gap-1.5"><Label htmlFor="altitude-basis">辐照高度基准</Label>
+          <Choice id="altitude-basis" name="basis" defaultValue="msl" options={[["msl", "海拔 MSL"], ["agl", "离地 AGL"]]} /></div>}
+        {(importing || solar) && <div id="csv-picker" className="grid gap-1.5"><Label htmlFor="csv-source">CSV 文件</Label>
+          <Input id="csv-source" type="file" name="csv" accept=".csv,text/csv" required /></div>}
+        {error && <p id="dialog-error" role="alert" className="break-all text-sm text-destructive">{error}</p>}
+        <DialogFooter><Button type="button" variant="outline" disabled={working} onClick={onClose}>取消</Button>
+          <Button type="submit" disabled={working}>{solar ? "导入廓线" : "保存版本"}</Button></DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
+}
+
+/**
+ * Render independent controls for the version, current case and calculation method.
+ * @param {object} props Current selections, project inputs and navigation actions.
+ * @returns {React.JSX.Element} Desktop and narrow-screen navigation with one selected version.
+ */
+function Sidebar({
+  project, versionIndex, caseIndex, view, onView, onVersion, onCase, onDialog, onCopy, onSchema,
+  onValidate, onVersionDownload, busy,
+}) {
+  const version = project.scenario_sets[versionIndex];
+  return <aside className="grid min-w-0 grid-cols-1 gap-4 border-b bg-card px-4 py-4 sm:grid-cols-[minmax(12rem,.8fr)_minmax(0,1.6fr)] xl:flex xl:flex-col xl:border-r xl:border-b-0 xl:px-4 xl:py-5">
+    <div className="grid gap-2">
+      <div className="flex items-center justify-between">
+        <Label htmlFor="version" className="text-xs text-muted-foreground">工况版本</Label>
+        <Button id="new-version" variant="ghost" size="icon-xs" title="另存版本" aria-label="另存版本" onClick={() => onDialog("copy")}><Plus /></Button>
+      </div>
+      <Choice id="version" value={version.id} onChange={onVersion}
+          options={project.scenario_sets.map((item) => [item.id, item.name])} />
+      <div className="flex flex-wrap gap-1">
+        <Button id="import-csv" variant="ghost" size="xs" onClick={() => onDialog("import")}><Upload /> 导入工况 CSV</Button>
+        <Button id="validate-version" variant="ghost" size="xs" onClick={onValidate} disabled={busy}>
+          <ClipboardCheck /> 校验本版本
+        </Button>
+        <Button id="download-version" variant="ghost" size="xs" onClick={onVersionDownload} disabled={busy}>
+          <Download /> 本版本输入 JSON
+        </Button>
+        <Button id="download-schema" variant="ghost" size="xs" onClick={onSchema}><FileCode2 /> 输入 Schema</Button>
+      </div>
+    </div>
+    <div className="grid min-w-0 gap-2 rounded-lg border bg-muted/25 p-3 sm:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] xl:hidden">
+      <div className="grid min-w-0 gap-1.5">
+        <div className="flex min-h-6 items-center justify-between gap-1">
+          <Label htmlFor="case-picker" className="text-xs">本批工况</Label>
+          <Button variant="ghost" size="icon-xs" title="复制工况" aria-label="复制当前工况" onClick={onCopy}><Plus /></Button>
+        </div>
+        <Choice id="case-picker" value={String(caseIndex)} onChange={(index) => onCase(Number(index))}
+            options={version.scenarios.map((item, index) => [String(index), item.label || item.id])} />
+      </div>
+      <div className="grid min-w-0 gap-1.5">
+        <Label htmlFor="method-picker" className="min-h-6 text-xs">计算分块</Label>
+        <Choice id="method-picker" value={view} onChange={onView}
+            options={Object.entries(METHODS).map(([key, item]) => [key, item.label])} />
+      </div>
+    </div>
+    <div className="hidden gap-1.5 border-t pt-3 xl:grid">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-muted-foreground">本批工况</span>
+        <Button id="add-case" variant="ghost" size="icon-xs" title="复制工况" aria-label="复制当前工况" onClick={onCopy}><Plus /></Button>
+      </div>
+      <div id="case-nav" aria-label="本批工况" className="batch-menu flex max-h-[18rem] flex-col gap-1 overflow-x-hidden overflow-y-auto">
+        {version.scenarios.map((item, index) => {
+          const Icon = item.mode === "flight" ? Plane : CloudSun;
+          return <Button key={index} type="button" variant={index === caseIndex ? "secondary" : "ghost"}
+              aria-pressed={index === caseIndex} data-scenario-id={item.id}
+              className={"w-full shrink-0 justify-start px-2.5 text-xs " + (index === caseIndex ? "case-selected" : "")}
+              onClick={() => onCase(index)}><Icon />
+            <span className="truncate">{item.label || item.id || "未命名工况"}</span>
+            <span className="ml-auto font-mono text-[10px] text-muted-foreground">{item.altitude_m} m</span>
+          </Button>;
+        })}
+      </div>
+    </div>
+    <nav aria-label="计算分块" className="hidden flex-col gap-1 border-t pt-3 xl:flex">
+      {Object.entries(METHODS).map(([name, method]) => {
+        const Icon = METHOD_ICONS[name];
+        return <Button key={name} data-view={name} aria-current={view === name ? "page" : undefined}
+          variant={view === name ? "secondary" : "ghost"} className="justify-start px-2.5" onClick={() => onView(name)}>
+          <Icon /> {method.label}
+        </Button>;
+      })}
+    </nav>
+  </aside>;
+}
+
+/**
+ * Pin the operating condition and zone at the top of every calculation page.
+ * @param {object} props Selected scenario, zones, zone selector and result freshness.
+ * @returns {React.JSX.Element} The current calculation context.
+ */
+function ContextBar({scenario, zones, zoneIndex, onZone, record, stale}) {
+  return <section id="active-case" aria-label="当前工况" aria-live="polite"
+      className="header-plot sticky top-0 z-10 flex flex-wrap items-end justify-between gap-3 rounded-xl border bg-card p-4">
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">{scenario.mode === "flight" ? "飞行" : "地面"}</Badge>
+        <h2 className="font-semibold" data-testid="case-title">{scenario.label}</h2>
+        {stale && <Badge variant="outline" className="bg-amber-50 text-amber-900">待重新计算</Badge>}
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span>海拔 <b>{scenario.altitude_m} m</b></span>
+        <span>外温 <b>{scenario.ambient_c} °C</b></span>
+        {record && <span>整机净热载荷 <b>{numeric(record.total_w / 1000)} kW</b></span>}
+      </div>
+    </div>
+    <div className="flex items-center gap-2">
+      <Label htmlFor="zone" className="shrink-0 text-xs">当前舱段</Label>
+      <Choice id="zone" value={String(zoneIndex)} onChange={(index) => onZone(Number(index))}
+          options={zones.map((zone, index) => [String(index), zone.name])} />
+    </div>
+  </section>;
+}
+
+/**
+ * Run the schema-driven case editors, calculation results and report exports.
+ * @returns {React.JSX.Element} The workbench and its active dialog.
+ */
+function App() {
+  const [schema, setSchema] = useState(null);
+  const [project, setProject] = useState(null);
+  const [versionIndex, setVersionIndex] = useState(0);
+  const [caseIndex, setCaseIndex] = useState(0);
+  const [zoneIndex, setZoneIndex] = useState(0);
+  const [view, setView] = useState("overview");
+  const [methodTab, setMethodTab] = useState("inputs");
+  const [batch, setBatch] = useState(null);
+  const [snapshot, setSnapshot] = useState(null);
+  const [note, setNote] = useState({text: "正在载入工程", state: "normal"});
+  const [busy, setBusy] = useState(false);
+  const [dialog, setDialog] = useState("");
+  const saved = useRef(null);
+  const fileControl = useRef(null);
+  const generation = useRef(0);
+  const requestIndex = useRef(0);
+  const version = project?.scenario_sets[versionIndex];
+  const scenario = version?.scenarios[caseIndex] || version?.scenarios[0];
+  const zones = version?.aircraft.zones || [];
+  const zone = zones[zoneIndex] || zones[0];
+  const current = batch?.scenario_set_id === version?.id
+    ? batch?.cases.find((item) => item.scenario_id === scenario.id) : undefined;
+  const zoneResult = current?.zones.find((item) => item.zone_id === zone.id);
+  const method = METHODS[view];
+  const invalidCase = note.caseScoped && note.state === "error"
+    ? note.text.match(/\.scenarios\[(\d+)\](?:\.zone_overrides\.([\w-]+)\.([\w]+))?/)
+    : null;
+
+  /**
+   * Publish an accessible status message.
+   * @param {string} text The status or validator diagnostic.
+   * @param {string} [state] The status severity and appearance.
+   * @param {boolean} [caseScoped] Whether the diagnostic came from the selected version alone.
+   * @returns {void}
+   */
+  function status(text, state = "normal", caseScoped = false) {
+    setNote({text, state, caseScoped});
+  }
+
+  /**
+   * Compute against a frozen input and discard superseded asynchronous results.
+   * @param {object} input The open project.
+   * @param {string} setId The selected scenario version.
+   * @returns {Promise<void>}
+   */
+  async function run(input, setId) {
+    const call = ++requestIndex.current;
+    const edits = generation.current;
+    setBusy(true);
+    status("正在计算本批工况");
+    const submitted = structuredClone({project: versionProject(input, setId), scenario_set_id: setId});
+    try {
+      const result = await request("/api/calculate", submitted);
+      if (generation.current !== edits || requestIndex.current !== call) return;
+      setBatch(result);
+      setSnapshot(submitted);
+      status("计算完成 · " + result.cases.length + " 个工况", "ok");
+    } catch (cause) {
+      if (requestIndex.current === call && generation.current === edits) status(cause.message, "error", true);
+    } finally {
+      if (requestIndex.current === call) setBusy(false);
+    }
+  }
+
+  /** Replace the project, with optional selection and persistence of its saved snapshot. */
+  function load(incoming, select = 0, preserveSaved = false) {
+    const next = materialize(incoming);
+    generation.current += 1;
+    if (!preserveSaved) saved.current = structuredClone(next);
+    setProject(next);
+    setVersionIndex(select);
+    setCaseIndex(0);
+    setZoneIndex(0);
+    setBatch(null);
+    setSnapshot(null);
+    return next;
+  }
+
+  useEffect(() => {
+    /** Fetch the input contract and reopen the last valid saved project if available. */
+    async function boot() {
+      try {
+        const [contract, example] = await Promise.all([request("/api/schema"), request("/api/example")]);
+        setSchema(contract);
+        let input = example;
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+          const candidate = JSON.parse(stored);
+          await request("/api/validate", {project: candidate});
+          input = candidate;
+        }
+        const next = load(input);
+        await run(next, next.scenario_sets[0].id);
+      } catch (cause) {
+        status(cause.message, "error");
+      }
+    }
+    boot();
+  }, []);
+
+  /** Edit the chosen version and mark existing numerical output as stale. */
+  function change(field, value) {
+    generation.current += 1;
+    setProject((prior) => update(prior, field, value));
+    setSnapshot(null);
+    status("参数已修改 · 重新计算以更新结果", "dirty");
+  }
+
+  /** Switch version and immediately calculate its independent input snapshot. */
+  function switchVersion(id) {
+    const index = project.scenario_sets.findIndex((item) => item.id === id);
+    generation.current += 1;
+    setVersionIndex(index);
+    setCaseIndex(0);
+    setZoneIndex(0);
+    setBatch(null);
+    setSnapshot(null);
+    run(project, id);
+  }
+
+  /**
+   * Select a result row and focus its calculation trace.
+   * @param {string} scenarioId The selected scenario identifier.
+   * @param {string} zoneId The selected zone identifier.
+   * @returns {void}
+   */
+  function selectResult(scenarioId, zoneId) {
+    const index = version.scenarios.findIndex((item) => item.id === scenarioId);
+    const selected = zones.findIndex((item) => item.id === zoneId);
+    if (index >= 0) setCaseIndex(index);
+    if (selected >= 0) setZoneIndex(selected);
+    requestAnimationFrame(() => document.getElementById("method-results")?.focus());
+  }
+
+  /**
+   * Validate the current version in isolation and optionally download its inputs.
+   * @param {boolean} download Whether to save the verified input locally.
+   * @returns {Promise<void>} Completion of validation and any download.
+   */
+  async function validateVersion(download = false) {
+    const call = ++requestIndex.current;
+    const input = versionProject(project, version.id);
+    const edits = generation.current;
+    setBusy(true);
+    try {
+      await request("/api/validate", {project: input});
+      if (generation.current !== edits || requestIndex.current !== call) return;
+      if (download) saveFile(JSON.stringify(input, null, 2) + "\n", version.id + "-input.json");
+      status(download ? "已导出本版本的工程输入 JSON" : "本版本参数校验通过", "ok");
+    } catch (cause) {
+      if (generation.current === edits && requestIndex.current === call) status(cause.message, "error", true);
+    } finally {
+      if (requestIndex.current === call) setBusy(false);
+    }
+  }
+
+  /**
+   * Open the case and editor identified by the shared input validator.
+   * @returns {void}
+   */
+  function openInvalidCase() {
+    const [, index, zoneId, field] = invalidCase;
+    const targetZone = zones.findIndex((item) => item.id === zoneId);
+    setCaseIndex(Number(index));
+    if (targetZone >= 0) setZoneIndex(targetZone);
+    setMethodTab("inputs");
+    setView(field === "below_c" ? "floor" : field === "window_projection_m2" ? "glazing" : zoneId ? "internal" : "environment");
+  }
+
+  /**
+   * Copy the active case with a unique identifier, then open its editor.
+   * @returns {void}
+   */
+  function copyCase() {
+    const base = scenario.id.slice(0, 48);
+    let suffix = 2;
+    while (version.scenarios.some((item) => item.id === base + "-" + suffix)) suffix++;
+    const copy = {...structuredClone(scenario), id: base + "-" + suffix, label: scenario.label + "（副本）"};
+    change(["scenario_sets", versionIndex, "scenarios"], [...version.scenarios, copy]);
+    setCaseIndex(version.scenarios.length);
+    setMethodTab("inputs");
+    setView("environment");
+  }
+
+  /** Read the selected engineering JSON file with duplicate key checks on the server. */
+  async function openProject(event) {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const opened = await request("/api/open", {text: await file.text()});
+      const next = load(opened.project);
+      setView("overview");
+      await run(next, next.scenario_sets[0].id);
+    } catch (cause) {
+      status(cause.message, "error");
+    }
+  }
+
+  /** Validate, persist and download the complete engineering project. */
+  async function saveProject() {
+    if (!project) return;
+    const copy = structuredClone(project);
+    try {
+      await request("/api/validate", {project: copy});
+      saved.current = copy;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
+      saveFile(JSON.stringify(copy, null, 2) + "\n", "thermal-load-project.json");
+      status("已保存工程 JSON");
+    } catch (cause) {
+      status(cause.message, "error");
+    }
+  }
+
+  /**
+   * Save imported conditions or a snapshot while preserving previously saved versions.
+   * @param {FormData} fields The operation's ID, metadata and optional data file.
+   * @returns {Promise<void>}
+   */
+  async function saveVersion(fields) {
+    const id = String(fields.get("id")).trim();
+    const source = String(fields.get("source")).trim();
+    if (dialog === "solar") {
+      const imported = await request("/api/import-solar", {
+        project: {...project, scenario_sets: [version]}, scenario_set_id: version.id, profile_id: id, source,
+        altitude_basis: fields.get("basis"), csv: await fields.get("csv").text(),
+      });
+      change(["scenario_sets", versionIndex, "solar_profiles"], imported.project.scenario_sets[0].solar_profiles);
+      setDialog("");
+      status("已导入辐照廓线 · 可在工况中引用", "dirty");
+      return;
+    }
+    const name = String(fields.get("name")).trim();
+    const next = structuredClone(saved.current);
+    if (next.scenario_sets.some((item) => item.id === id)) throw new Error("版本 ID 已存在 · " + id);
+    if (dialog === "import") {
+      const base = {...next, scenario_sets: [structuredClone(version)]};
+      const imported = await request("/api/import", {
+        project: base, base_scenario_set_id: version.id, scenario_set_id: id, name, source,
+        csv: await fields.get("csv").text(),
+      });
+      next.scenario_sets.push(imported.project.scenario_sets.at(-1));
+    } else {
+      const copied = {...structuredClone(version), id, name};
+      if (source) copied.source = source;
+      next.scenario_sets.push(copied);
+    }
+    await request("/api/validate", {project: next});
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    saved.current = next;
+    const versions = project.scenario_sets.map((item, index) =>
+      dialog === "copy" && index === versionIndex ? next.scenario_sets[index] : item);
+    versions.push(next.scenario_sets.at(-1));
+    const updated = load({...project, scenario_sets: versions}, versions.length - 1, true);
+    setDialog("");
+    setView("overview");
+    await run(updated, id);
+  }
+
+  /**
+   * Export exactly the batch version shown as calculated.
+   * @param {"docx" | "html" | "csv" | "json"} kind The requested output format.
+   * @returns {Promise<void>}
+   */
+  async function exportBatch(kind) {
+    try {
+      const file = await request("/api/export", {...snapshot, kind}, true);
+      const names = {docx: "thermal-load-report.docx", html: "thermal-load-calculation.html"};
+      saveFile(file, names[kind] ?? "thermal-load-results." + kind);
+      status("已生成 " + kind.toUpperCase());
+    } catch (cause) {
+      status(cause.message, "error");
+    }
+  }
+
+  return <>
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 md:px-6">
+      <div className="flex items-center gap-3">
+        <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Plane size={19} /></div>
+        <div><div className="font-semibold">座舱热载荷</div><div className="text-xs text-muted-foreground">稳态计算工作台</div></div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <Button id="open-project" variant="outline" size="sm" className="px-2 sm:px-3"
+          onClick={() => fileControl.current.click()}><FolderOpen /> 打开工程</Button>
+        <Button id="save-project" variant="outline" size="sm" aria-label="保存工程 JSON" className="px-2 sm:px-3"
+          disabled={!project} onClick={saveProject}><Save /> <span>保存工程<span className="hidden sm:inline"> JSON</span></span></Button>
+        <Button id="calculate" size="sm" aria-label="计算本批工况" className="px-2 sm:px-3" disabled={!version || busy}
+          onClick={() => run(project, version.id)}><span>计算本批<span className="hidden sm:inline">工况</span></span> <ArrowUpRight /></Button>
+      </div>
+      <input type="file" id="project-file" ref={fileControl} accept=".json,application/json" hidden onChange={openProject} />
+    </header>
+    {version && schema ? <div className="mx-auto grid w-full max-w-[1800px] xl:min-h-[calc(100dvh-64px)] xl:grid-cols-[250px_minmax(0,1fr)]">
+      <Sidebar {...{project, versionIndex, caseIndex, view}} onView={(next) => { setMethodTab("inputs"); setView(next); }} onVersion={switchVersion}
+        onCase={setCaseIndex} onDialog={setDialog} onCopy={copyCase} busy={busy}
+        onValidate={() => validateVersion()} onVersionDownload={() => validateVersion(true)}
+        onSchema={() => saveFile(JSON.stringify(schema, null, 2) + "\n", "thermal-load-project.schema.json")} />
+      <main className="min-w-0 px-3 pb-10 pt-5 sm:px-5 lg:px-7">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground"><BookOpen size={13} /> {version.aircraft.name} / {method.label}</div>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-[2rem]">{method.title}</h1>
+          </div>
+          <p className="text-xs text-muted-foreground">{method.summary}</p>
+        </div>
+        <ContextBar scenario={scenario} zones={zones} zoneIndex={zones.indexOf(zone)} onZone={setZoneIndex} record={current}
+          stale={Boolean(batch && !snapshot)} />
+        <div className={"min-h-9 " + (note.state === "error"
+          ? "my-2 rounded-md border border-destructive/30 bg-red-50 px-3 text-destructive"
+          : note.state === "dirty" ? "text-amber-800" : "text-muted-foreground")}>
+          <p id="status" data-state={note.state} role={note.state === "error" ? "alert" : "status"}
+            className="wrap-anywhere py-2 text-xs leading-relaxed">{note.text}</p>
+          {invalidCase && <Button type="button" size="xs" variant="outline" className="mb-2" onClick={openInvalidCase}>
+            打开有误工况
+          </Button>}
+        </div>
+        {view === "overview" ? <div className="grid gap-4">
+          <Overview batch={batch} current={current} onChoose={selectResult} onExport={exportBatch} exportEnabled={Boolean(snapshot)} />
+          <MethodResults {...{view, scenario, zone}} result={zoneResult} formulas={batch?.formulas}
+            stale={!snapshot} onView={(next) => {
+              setMethodTab("results");
+              setView(next);
+              requestAnimationFrame(() => document.getElementById("method-results")?.focus());
+            }} />
+        </div> : <MethodWorkspace view={view} tab={methodTab} onTab={setMethodTab} inputs={
+          <div className="min-w-0"><MethodInputs
+              key={view + "." + version.id + "." + caseIndex + "." + zoneIndex} editor={{project, schema, change}}
+              {...{view, versionIndex, caseIndex, zoneIndex: zones.indexOf(zone)}} onImportSolar={() => setDialog("solar")}
+              onRemoveCase={() => {
+                change(["scenario_sets", versionIndex, "scenarios"], version.scenarios.filter((_, index) => index !== caseIndex));
+                setCaseIndex(Math.max(0, caseIndex-1));
+              }} /></div>
+        } results={view !== "project" && <MethodResults key={view + "." + scenario.id + "." + zone.id}
+            {...{view, scenario, zone}} result={zoneResult} formulas={batch?.formulas} stale={!snapshot} />} />}
+      </main>
+    </div> : <p id="status" role="status" className="p-5 text-sm">{note.text}</p>}
+    {dialog && <VersionDialog key={dialog} mode={dialog} onClose={() => setDialog("")} onSave={saveVersion} />}
+  </>;
+}
+
+createRoot(document.getElementById("root")).render(<App />);

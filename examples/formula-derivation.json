@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "title": "稳态舱壁热载荷演算",
+  "introduction": "演示单层舱壁的串联热阻与稳态热流。面积、物性和温度为示例设定。",
+  "derivations": [
+    {
+      "title": "舱壁热阻与传热系数",
+      "description": "从蒙皮至舱内空气的路径包含一层固体和舱内空气膜。",
+      "number": "1",
+      "formula": "R_Σ = \\frac{δ}{λ} + \\frac{1}{h_c}",
+      "reference": "寿荣中、何慧姗《飞行器环境控制》，印刷页 65，式 (3-4) 至 (3-6)。",
+      "symbols": [
+        {"symbol": "δ", "description": "固体层厚度", "unit": "m"},
+        {"symbol": "λ", "description": "材料导热系数", "unit": "W/(m·K)"},
+        {"symbol": "h_c", "description": "舱内对流换热系数", "unit": "W/(m²·K)"}
+      ],
+      "steps": [
+        {"text": "代入材料厚度、导热系数及内侧换热系数。", "equation": "R_Σ = (0.03 m)/(0.06 W/(m·K)) + 1/(10 W/(m²·K))"},
+        {"equation": "K = 1/R_Σ = 1/(0.60 m²·K/W)", "number": "2"}
+      ],
+      "result": {"value": 1.666666667, "unit": "W/(m²·K)"}
+    },
+    {
+      "title": "舱壁传热量",
+      "description": "按面积与两侧温差求流入舱内的稳态热量。",
+      "number": "3",
+      "formula": "Φ_W = K A (t_s − t_c)",
+      "reference": "寿荣中、何慧姗《飞行器环境控制》，印刷页 65，式 (3-5) 至 (3-6)。",
+      "symbols": [
+        {"symbol": "A", "description": "舱壁净传热面积", "unit": "m²"},
+        {"symbol": "t_s", "description": "代表蒙皮温度", "unit": "°C"},
+        {"symbol": "t_c", "description": "舱内空气温度", "unit": "°C"}
+      ],
+      "steps": [{"text": "用上一式求得的传热系数代入。", "equation": "Φ_W = (1.666666667 W/(m²·K)) × (6 m²) × (40 − 22) K"}],
+      "result": {"value": 180, "unit": "W"}
+    }
+  ]
+}
