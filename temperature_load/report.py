@@ -28,7 +28,7 @@ ET.register_namespace("m", OMML)
 ET.register_namespace("r", REL)
 
 TEMPLATE = Path(__file__).with_name("templates")
-STRUCTURE = ("wall", "glazing", "partition", "floor")
+STRUCTURE = ("wall", "glazing", "partition")
 OTHER = ("leakage", "anti_ice")
 LOADS = (*STRUCTURE, "solar", "radiation", "personnel", "equipment", *OTHER)
 CSV_COLUMNS = (
@@ -39,7 +39,7 @@ CSV_COLUMNS = (
 MODE_NAMES = {"ground": "地面停机状态稳态结果", "flight": "空中状态稳态结果"}
 SECTION_NAMES = {
     "environment": "外界与蒙皮", "wall": "外壁与框桁", "glazing": "透明面", "partition": "隔舱壁",
-    "floor": "地板", "solar": "太阳短波", "radiation": "舱内长波", "internal": "人员与设备等舱内载荷", "total": "热量汇总",
+    "solar": "太阳短波", "radiation": "舱内长波", "internal": "人员与设备等舱内载荷", "total": "热量汇总",
 }
 INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
@@ -496,7 +496,7 @@ def _add_main_body(body: ET.Element, entries: dict[str, str], project: dict, cas
 
     _chapter(body, entries, "method")
     _paragraph(body, "4.1 稳态热载荷计算方法", "ReportSection")
-    _paragraph(body, "逐舱求外壁、透明面、隔舱壁、地板的结构热载荷，以及短波透射、长波、人员、设备、泄漏和防冰热源。附录 A 展示代表工况的公式与数值代入。全部工况的计算步骤和迭代记录可在工作台或结果 JSON 查看。")
+    _paragraph(body, "逐舱求外壁、透明面、隔舱壁的结构热载荷，以及短波透射、长波、人员、设备、泄漏和防冰热源。附录 A 展示代表工况的公式与数值代入。全部工况的计算步骤和迭代记录可在工作台或结果 JSON 查看。")
     _paragraph(body, "各窗沿用所属舱段的代表蒙皮温度作为外表面边界。外部蒙皮平衡的结构项采用不透明外壁、框桁与辐射接收面路径的蒙皮侧热流。")
     _paragraph(body, "舱内长波使用给定的源面温度。源面温度缺省时取代表蒙皮温度，扣除源面占用的绝热壁面积，并将源面对流和净辐射计入蒙皮平衡。接收面平衡用于求舱内对流增量。")
 

@@ -1,0 +1,753 @@
+{
+  "schema_version": 1,
+  "aircraft": {
+    "name": "Challenger 3500 · 演示机 · 太阳方向包线",
+    "sources": [
+      "Bombardier Challenger 3500 环境产品声明，第 4–5 页 | https://bombardier.com/en/Bombardier-EPD-Challenger3500-en.pdf?attachment=",
+      "Bombardier Challenger 3500 技术说明 | https://resources.globalair.com/specs/aircraftbrochures/4383_Brochures_2021_Challenger3500.pdf"
+    ],
+    "assumptions": [
+      "客舱 7.68 m、总体积 30 m³、9 名乘客及 Mach 0.80 作为公开规格的演示锚点。",
+      "驾驶舱、所有换热面积、各层物性及厚度、框桁数量、窗投影、舱温和设备散热均是演示假设。",
+      "气隙按导热与辐射并联演示。工况温度、太阳辐照及地面换热系数为可编辑的演示输入。"
+    ],
+    "zones": [
+      {
+        "id": "cockpit",
+        "name": "驾驶舱",
+        "length_m": 1.9,
+        "volume_m3": 4.8,
+        "h_inside_w_m2_k": 9.5,
+        "wall": {
+          "structure": {
+            "depth_m": 0.068,
+            "skin": {
+              "thickness_m": 0.0015,
+              "conductivity_w_m_k": 120
+            },
+            "insulation": {
+              "conductivity_w_m_k": 0.04
+            },
+            "liner": {
+              "thickness_m": 0.003,
+              "conductivity_w_m_k": 0.24
+            },
+            "gap": {
+              "emissivity_hot": 0.55,
+              "emissivity_cold": 0.75
+            },
+            "bands": [
+              {
+                "id": "above",
+                "name": "地板以上",
+                "area_m2": 10.82,
+                "skin_insulation_m": 0.0254,
+                "frame_insulation_m": 0.0127
+              },
+              {
+                "id": "below",
+                "name": "地板以下",
+                "area_m2": 6.41,
+                "skin_insulation_m": 0.0127,
+                "frame_insulation_m": 0.0127
+              }
+            ],
+            "frames": [
+              {
+                "id": "4",
+                "count": 1,
+                "height_m": 0.04819,
+                "thickness_m": 0.003,
+                "perimeter_m": 2.38739
+              },
+              {
+                "id": "5",
+                "count": 1,
+                "height_m": 0.0655,
+                "thickness_m": 0.002,
+                "perimeter_m": 2.30464
+              },
+              {
+                "id": "6",
+                "count": 1,
+                "height_m": 0.06511,
+                "thickness_m": 0.0016,
+                "perimeter_m": 2.09172
+              },
+              {
+                "id": "7",
+                "count": 1,
+                "height_m": 0.0635,
+                "thickness_m": 0.0016,
+                "perimeter_m": 1.87215
+              },
+              {
+                "id": "8",
+                "count": 1,
+                "height_m": 0.06366,
+                "thickness_m": 0.0016,
+                "perimeter_m": 1.96396
+              },
+              {
+                "id": "9",
+                "count": 1,
+                "height_m": 0.0654,
+                "thickness_m": 0.0016,
+                "perimeter_m": 1.86203
+              },
+              {
+                "id": "10",
+                "count": 1,
+                "height_m": 0.06493,
+                "thickness_m": 0.0016,
+                "perimeter_m": 3.68036
+              }
+            ],
+            "stringers": {
+              "count": 54,
+              "height_m": 0.0198,
+              "thickness_m": 0.0012,
+              "length_m": 5.7
+            }
+          }
+        },
+        "glazing": [
+          {
+            "name": "主风挡左",
+            "count": 1,
+            "area_m2": 0.6,
+            "projected_area_m2": 0.6,
+            "transmittance": 0.63,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "主风挡右",
+            "count": 1,
+            "area_m2": 0.6,
+            "projected_area_m2": 0.6,
+            "transmittance": 0.63,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "通风窗左",
+            "count": 1,
+            "area_m2": 0.35,
+            "projected_area_m2": 0.35,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "通风窗右",
+            "count": 1,
+            "area_m2": 0.35,
+            "projected_area_m2": 0.35,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "观察窗左",
+            "count": 1,
+            "area_m2": 0.26,
+            "projected_area_m2": 0.26,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "观察窗右",
+            "count": 1,
+            "area_m2": 0.26,
+            "projected_area_m2": 0.26,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          }
+        ],
+        "inner_radiation": {
+          "source_area_m2": 0.52,
+          "receiver_area_m2": 4.2,
+          "emissivity": 0.55
+        },
+        "crew": 2,
+        "equipment_w": 950
+      },
+      {
+        "id": "cabin",
+        "name": "客舱",
+        "length_m": 7.68,
+        "volume_m3": 30,
+        "h_inside_w_m2_k": 12.2,
+        "wall": {
+          "structure": {
+            "depth_m": 0.068,
+            "skin": {
+              "thickness_m": 0.0015,
+              "conductivity_w_m_k": 120
+            },
+            "insulation": {
+              "conductivity_w_m_k": 0.04
+            },
+            "liner": {
+              "thickness_m": 0.003,
+              "conductivity_w_m_k": 0.24
+            },
+            "gap": {
+              "emissivity_hot": 0.55,
+              "emissivity_cold": 0.75
+            },
+            "bands": [
+              {
+                "id": "gt17",
+                "name": "17 长桁以上",
+                "area_m2": 9.198,
+                "skin_insulation_m": 0.0508,
+                "frame_insulation_m": 0.0254
+              },
+              {
+                "id": "14-17",
+                "name": "14–17 长桁",
+                "area_m2": 2.759,
+                "skin_insulation_m": 0.0254,
+                "frame_insulation_m": 0.0127
+              },
+              {
+                "id": "10-14",
+                "name": "10–14 长桁",
+                "area_m2": 3.679,
+                "skin_insulation_m": 0.0254,
+                "frame_insulation_m": 0.0127
+              },
+              {
+                "id": "lt10",
+                "name": "10 长桁以下",
+                "area_m2": 9.036,
+                "skin_insulation_m": 0.0127,
+                "frame_insulation_m": 0.0127
+              }
+            ],
+            "frames": [
+              {
+                "id": "11-23",
+                "count": 13,
+                "height_m": 0.06481,
+                "thickness_m": 0.00125,
+                "perimeter_m": 3.71058
+              },
+              {
+                "id": "24",
+                "count": 1,
+                "height_m": 0.065,
+                "thickness_m": 0.0016,
+                "perimeter_m": 3.67587
+              },
+              {
+                "id": "25",
+                "count": 1,
+                "height_m": 0.0649,
+                "thickness_m": 0.0016,
+                "perimeter_m": 3.6662
+              },
+              {
+                "id": "26",
+                "count": 1,
+                "height_m": 0.04181,
+                "thickness_m": 0.002,
+                "perimeter_m": 3.47058
+              }
+            ],
+            "stringers": {
+              "count": 54,
+              "height_m": 0.0198,
+              "thickness_m": 0.0012,
+              "length_m": 7.4672
+            }
+          }
+        },
+        "glazing": [
+          {
+            "name": "客舱舷窗（左）",
+            "count": 5,
+            "area_m2": 0.071,
+            "projected_area_m2": 0.071,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外层亚克力",
+                "thickness_m": 0.018,
+                "conductivity_w_m_k": 0.19
+              },
+              {
+                "type": "gap",
+                "name": "中空层",
+                "thickness_m": 0.004,
+                "conductivity_w_m_k": 0.026,
+                "mode": "conductive",
+                "emissivity_hot": 0.55,
+                "emissivity_cold": 0.75
+              },
+              {
+                "type": "solid",
+                "name": "内层亚克力",
+                "thickness_m": 0.0032,
+                "conductivity_w_m_k": 0.19
+              }
+            ]
+          },
+          {
+            "name": "客舱舷窗（右）",
+            "count": 5,
+            "area_m2": 0.071,
+            "projected_area_m2": 0.0,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外层亚克力",
+                "thickness_m": 0.018,
+                "conductivity_w_m_k": 0.19
+              },
+              {
+                "type": "gap",
+                "name": "中空层",
+                "thickness_m": 0.004,
+                "conductivity_w_m_k": 0.026,
+                "mode": "conductive",
+                "emissivity_hot": 0.55,
+                "emissivity_cold": 0.75
+              },
+              {
+                "type": "solid",
+                "name": "内层亚克力",
+                "thickness_m": 0.0032,
+                "conductivity_w_m_k": 0.19
+              }
+            ]
+          }
+        ],
+        "inner_radiation": {
+          "source_area_m2": 1.15,
+          "receiver_area_m2": 17.3,
+          "emissivity": 0.55
+        },
+        "attendants": 1,
+        "passengers": 9,
+        "equipment_w": 1650
+      }
+    ],
+    "partitions": [
+      {
+        "id": "flight-deck-divider",
+        "from_zone": "cockpit",
+        "to_zone": "cabin",
+        "area_m2": 3.1,
+        "layers": [
+          {
+            "type": "solid",
+            "name": "舱间复合隔板",
+            "thickness_m": 0.018,
+            "conductivity_w_m_k": 0.2
+          }
+        ]
+      }
+    ]
+  },
+  "scenario_sets": [
+    {
+      "id": "sun-directions",
+      "name": "太阳方向包线",
+      "source": "1207 玻璃数据 + 扫描",
+      "scenarios": [
+        {
+          "id": "sun-front",
+          "label": "前向 0°/0°",
+          "mode": "ground",
+          "altitude_m": 0.0,
+          "ambient_c": 40.0,
+          "cabin_c": 24.0,
+          "skin_c": 43.76,
+          "solar_w_m2": 1000.0,
+          "solar_absorptivity": 0.3,
+          "skin_projection_ratio": 0.25,
+          "zone_overrides": {
+            "cockpit": {
+              "window_projection_m2": {
+                "主风挡左": 0.36,
+                "主风挡右": 0.36,
+                "通风窗左": 0.05985,
+                "通风窗右": 0.05985,
+                "观察窗左": 0.02002,
+                "观察窗右": 0.02002
+              }
+            },
+            "cabin": {
+              "window_projection_m2": {
+                "客舱舷窗（左）": 0.0,
+                "客舱舷窗（右）": 0.0
+              }
+            }
+          }
+        },
+        {
+          "id": "sun-left",
+          "label": "左舷 90°/0°",
+          "mode": "ground",
+          "altitude_m": 0.0,
+          "ambient_c": 40.0,
+          "cabin_c": 24.0,
+          "skin_c": 43.76,
+          "solar_w_m2": 1000.0,
+          "solar_absorptivity": 0.3,
+          "skin_projection_ratio": 0.25,
+          "zone_overrides": {
+            "cockpit": {
+              "window_projection_m2": {
+                "主风挡左": 0.192,
+                "主风挡右": 0.0,
+                "通风窗左": 0.31045,
+                "通风窗右": 0.0,
+                "观察窗左": 0.2431,
+                "观察窗右": 0.0
+              }
+            },
+            "cabin": {
+              "window_projection_m2": {
+                "客舱舷窗（左）": 0.071,
+                "客舱舷窗（右）": 0.0
+              }
+            }
+          }
+        },
+        {
+          "id": "sun-right",
+          "label": "右舷 270°/0°",
+          "mode": "ground",
+          "altitude_m": 0.0,
+          "ambient_c": 40.0,
+          "cabin_c": 24.0,
+          "skin_c": 43.76,
+          "solar_w_m2": 1000.0,
+          "solar_absorptivity": 0.3,
+          "skin_projection_ratio": 0.25,
+          "zone_overrides": {
+            "cockpit": {
+              "window_projection_m2": {
+                "主风挡左": 0.0,
+                "主风挡右": 0.192,
+                "通风窗左": 0.0,
+                "通风窗右": 0.31045,
+                "观察窗左": 0.0,
+                "观察窗右": 0.2431
+              }
+            },
+            "cabin": {
+              "window_projection_m2": {
+                "客舱舷窗（左）": 0.0,
+                "客舱舷窗（右）": 0.071
+              }
+            }
+          }
+        },
+        {
+          "id": "sun-top",
+          "label": "顶部 0°/90°",
+          "mode": "ground",
+          "altitude_m": 0.0,
+          "ambient_c": 40.0,
+          "cabin_c": 24.0,
+          "skin_c": 43.76,
+          "solar_w_m2": 1000.0,
+          "solar_absorptivity": 0.3,
+          "skin_projection_ratio": 0.25,
+          "zone_overrides": {
+            "cockpit": {
+              "window_projection_m2": {
+                "主风挡左": 0.4398,
+                "主风挡右": 0.4398,
+                "通风窗左": 0.15015,
+                "通风窗右": 0.15015,
+                "观察窗左": 0.08996,
+                "观察窗右": 0.08996
+              }
+            },
+            "cabin": {
+              "window_projection_m2": {
+                "客舱舷窗（左）": 0.0,
+                "客舱舷窗（右）": 0.0
+              }
+            }
+          }
+        },
+        {
+          "id": "sun-front-left",
+          "label": "前左 45°/45°",
+          "mode": "ground",
+          "altitude_m": 0.0,
+          "ambient_c": 40.0,
+          "cabin_c": 24.0,
+          "skin_c": 43.76,
+          "solar_w_m2": 1000.0,
+          "solar_absorptivity": 0.3,
+          "skin_projection_ratio": 0.25,
+          "zone_overrides": {
+            "cockpit": {
+              "window_projection_m2": {
+                "主风挡左": 0.586986,
+                "主风挡右": 0.394986,
+                "通风窗左": 0.291322,
+                "通风窗右": 0.0,
+                "观察窗左": 0.195171,
+                "观察窗右": 0.0
+              }
+            },
+            "cabin": {
+              "window_projection_m2": {
+                "客舱舷窗（左）": 0.0355,
+                "客舱舷窗（右）": 0.0
+              }
+            }
+          }
+        },
+        {
+          "id": "sun-hottest",
+          "label": "最热 51°/42°",
+          "mode": "ground",
+          "altitude_m": 0.0,
+          "ambient_c": 40.0,
+          "cabin_c": 24.0,
+          "skin_c": 43.76,
+          "solar_w_m2": 1000.0,
+          "solar_absorptivity": 0.3,
+          "skin_projection_ratio": 0.25,
+          "zone_overrides": {
+            "cockpit": {
+              "window_projection_m2": {
+                "主风挡左": 0.573533,
+                "主风挡右": 0.351761,
+                "通风窗左": 0.307755,
+                "通风窗右": 0.0,
+                "观察窗左": 0.209956,
+                "观察窗右": 0.0
+              }
+            },
+            "cabin": {
+              "window_projection_m2": {
+                "客舱舷窗（左）": 0.041005,
+                "客舱舷窗（右）": 0.0
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "solar_profiles": [
+    {
+      "id": "illustrative-clear",
+      "source": "本项目演示设定，取教材图 3-9 的数量级；未以实测拟合。",
+      "altitude_basis": "msl",
+      "points": [
+        {
+          "altitude_m": 0,
+          "solar_w_m2": 1000
+        },
+        {
+          "altitude_m": 5000,
+          "solar_w_m2": 1150
+        },
+        {
+          "altitude_m": 10000,
+          "solar_w_m2": 1240
+        },
+        {
+          "altitude_m": 13716,
+          "solar_w_m2": 1300
+        }
+      ]
+    }
+  ]
+}

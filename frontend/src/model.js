@@ -5,7 +5,7 @@ export const METHODS = {
   environment: {label: "工况与蒙皮", title: "外界条件与蒙皮温度", summary: "可输入已知蒙皮温度，或按当前工况求解。", sections: ["environment"]},
   wall: {label: "外壁与框桁", title: "外壁、夹层与框桁", summary: "舱壁由外向内分层，框桁按肋片计入热桥。", sections: ["wall"]},
   glazing: {label: "透明面与太阳", title: "透明面与太阳辐射", summary: "本工况的太阳投影可覆盖窗组默认值。", sections: ["glazing", "solar"]},
-  floor: {label: "地板与隔舱", title: "地板与隔舱壁", summary: "管理地板、毛毯、隔板及下方温度。", sections: ["floor", "partition"]},
+  floor: {label: "隔舱壁", title: "隔舱壁", summary: "与蒙皮连接的隔板传热；地板已取消。", sections: ["partition"]},
   radiation: {label: "舱内长波辐射", title: "舱内表面长波辐射", summary: "由接收壁的热平衡求舱内辐射增量。", sections: ["radiation"]},
   internal: {label: "人员与设备", title: "人员、设备和其他热源", summary: "基准参数可按当前工况和舱段覆盖。", sections: ["internal"]},
   project: {label: "工程与来源", title: "工程、舱段与来源", summary: "按工况版本管理飞机参数、来源与辐照数据。"},

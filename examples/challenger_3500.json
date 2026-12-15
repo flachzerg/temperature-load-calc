@@ -19,148 +19,334 @@
         "volume_m3": 4.8,
         "h_inside_w_m2_k": 9.5,
         "wall": {
-          "area_m2": 13.2,
-          "layers": [
-            {
-              "type": "solid",
-              "name": "铝合金蒙皮",
+          "structure": {
+            "depth_m": 0.068,
+            "skin": {
               "thickness_m": 0.0015,
-              "conductivity_w_m_k": 120
+              "conductivity_w_m_k": 120.8
             },
-            {
-              "type": "gap",
-              "name": "蒙皮侧夹层",
-              "thickness_m": 0.008,
-              "conductivity_w_m_k": 0.026,
-              "mode": "conductive",
-              "emissivity_hot": 0.55,
-              "emissivity_cold": 0.75
+            "insulation": {
+              "conductivity_w_m_k": 0.04
             },
-            {
-              "type": "solid",
-              "name": "玻璃纤维绝热层",
-              "thickness_m": 0.024,
-              "conductivity_w_m_k": 0.038
-            },
-            {
-              "type": "gap",
-              "name": "内饰侧夹层",
-              "thickness_m": 0.012,
-              "conductivity_w_m_k": 0.026,
-              "mode": "conductive",
-              "emissivity_hot": 0.55,
-              "emissivity_cold": 0.75
-            },
-            {
-              "type": "solid",
-              "name": "内装饰板",
+            "liner": {
               "thickness_m": 0.003,
               "conductivity_w_m_k": 0.24
-            }
-          ],
-          "fins": [
-            {
-              "name": "隔框",
-              "count": 5,
-              "span_m": 1.35,
-              "height_m": 0.055,
-              "thickness_m": 0.0015,
-              "base_width_m": 0.024,
-              "conductivity_w_m_k": 120,
-              "insulation_thickness_m": 0.008,
-              "insulation_conductivity_w_m_k": 0.038
             },
-            {
-              "name": "长桁",
-              "count": 12,
-              "span_m": 1.9,
-              "height_m": 0.024,
-              "thickness_m": 0.0013,
-              "base_width_m": 0.017,
-              "conductivity_w_m_k": 120,
-              "insulation_thickness_m": 0.008,
-              "insulation_conductivity_w_m_k": 0.038
+            "gap": {
+              "emissivity_hot": 0.93,
+              "emissivity_cold": 0.93
+            },
+            "bands": [
+              {
+                "id": "above",
+                "name": "地板以上",
+                "area_m2": 10.82,
+                "skin_insulation_m": 0.0254,
+                "frame_insulation_m": 0.0127
+              },
+              {
+                "id": "below",
+                "name": "地板以下",
+                "area_m2": 6.41,
+                "skin_insulation_m": 0.0127,
+                "frame_insulation_m": 0.0127
+              }
+            ],
+            "frames": [
+              {
+                "id": "4",
+                "count": 1,
+                "height_m": 0.04819,
+                "thickness_m": 0.003,
+                "perimeter_m": 2.38739
+              },
+              {
+                "id": "5",
+                "count": 1,
+                "height_m": 0.0655,
+                "thickness_m": 0.002,
+                "perimeter_m": 2.30464
+              },
+              {
+                "id": "6",
+                "count": 1,
+                "height_m": 0.06511,
+                "thickness_m": 0.0016,
+                "perimeter_m": 2.09172
+              },
+              {
+                "id": "7",
+                "count": 1,
+                "height_m": 0.0635,
+                "thickness_m": 0.0016,
+                "perimeter_m": 1.87215
+              },
+              {
+                "id": "8",
+                "count": 1,
+                "height_m": 0.06366,
+                "thickness_m": 0.0016,
+                "perimeter_m": 1.96396
+              },
+              {
+                "id": "9",
+                "count": 1,
+                "height_m": 0.0654,
+                "thickness_m": 0.0016,
+                "perimeter_m": 1.86203
+              },
+              {
+                "id": "10",
+                "count": 1,
+                "height_m": 0.06493,
+                "thickness_m": 0.0016,
+                "perimeter_m": 3.68036
+              }
+            ],
+            "stringers": {
+              "count": 54,
+              "height_m": 0.0198,
+              "thickness_m": 0.0012,
+              "length_m": 5.7
             }
-          ],
-          "fin_overlap_m2": 0.021
+          }
         },
         "glazing": [
           {
-            "name": "前风挡",
-            "count": 2,
-            "area_m2": 0.7,
-            "projected_area_m2": 0.38,
+            "name": "主风挡左",
+            "count": 1,
+            "area_m2": 0.6,
+            "projected_area_m2": 0.6,
             "transmittance": 0.63,
             "layers": [
               {
                 "type": "solid",
-                "name": "外玻璃",
-                "thickness_m": 0.006,
-                "conductivity_w_m_k": 0.9
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
               },
               {
                 "type": "solid",
-                "name": "夹层",
-                "thickness_m": 0.003,
-                "conductivity_w_m_k": 0.21
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
               },
               {
                 "type": "solid",
-                "name": "内玻璃",
-                "thickness_m": 0.006,
-                "conductivity_w_m_k": 0.9
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
               }
             ]
           },
           {
-            "name": "侧窗",
-            "count": 2,
-            "area_m2": 0.3,
-            "projected_area_m2": 0.14,
+            "name": "主风挡右",
+            "count": 1,
+            "area_m2": 0.6,
+            "projected_area_m2": 0.6,
+            "transmittance": 0.63,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "通风窗左",
+            "count": 1,
+            "area_m2": 0.35,
+            "projected_area_m2": 0.35,
             "transmittance": 0.7,
             "layers": [
               {
                 "type": "solid",
-                "name": "外亚克力层",
-                "thickness_m": 0.009,
-                "conductivity_w_m_k": 0.19
-              },
-              {
-                "type": "gap",
-                "name": "窗内气隙",
-                "thickness_m": 0.004,
-                "conductivity_w_m_k": 0.026,
-                "mode": "conductive",
-                "emissivity_hot": 0.55,
-                "emissivity_cold": 0.75
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
               },
               {
                 "type": "solid",
-                "name": "内亚克力层",
-                "thickness_m": 0.005,
-                "conductivity_w_m_k": 0.19
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "通风窗右",
+            "count": 1,
+            "area_m2": 0.35,
+            "projected_area_m2": 0.35,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "观察窗左",
+            "count": 1,
+            "area_m2": 0.26,
+            "projected_area_m2": 0.26,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              }
+            ]
+          },
+          {
+            "name": "观察窗右",
+            "count": 1,
+            "area_m2": 0.26,
+            "projected_area_m2": 0.26,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "中无机玻璃",
+                "thickness_m": 0.01,
+                "conductivity_w_m_k": 1.0
+              },
+              {
+                "type": "solid",
+                "name": "PU 胶片",
+                "thickness_m": 0.0015,
+                "conductivity_w_m_k": 0.2
+              },
+              {
+                "type": "solid",
+                "name": "内无机玻璃",
+                "thickness_m": 0.0025,
+                "conductivity_w_m_k": 1.0
               }
             ]
           }
         ],
-        "floor": {
-          "area_m2": 4,
-          "layers": [
-            {
-              "type": "solid",
-              "name": "地板",
-              "thickness_m": 0.012,
-              "conductivity_w_m_k": 0.23
-            },
-            {
-              "type": "solid",
-              "name": "毛毯",
-              "thickness_m": 0.006,
-              "conductivity_w_m_k": 0.043
-            }
-          ],
-          "h_below_w_m2_k": 5
-        },
         "inner_radiation": {
           "source_area_m2": 0.52,
           "receiver_area_m2": 4.2,
@@ -174,123 +360,155 @@
         "name": "客舱",
         "length_m": 7.68,
         "volume_m3": 30,
-        "h_inside_w_m2_k": 12.2,
+        "h_inside_w_m2_k": 9.5,
         "wall": {
-          "area_m2": 49,
-          "layers": [
-            {
-              "type": "solid",
-              "name": "铝合金蒙皮",
+          "structure": {
+            "depth_m": 0.068,
+            "skin": {
               "thickness_m": 0.0015,
-              "conductivity_w_m_k": 120
+              "conductivity_w_m_k": 120.8
             },
-            {
-              "type": "gap",
-              "name": "蒙皮侧夹层",
-              "thickness_m": 0.008,
-              "conductivity_w_m_k": 0.026,
-              "mode": "conductive",
-              "emissivity_hot": 0.55,
-              "emissivity_cold": 0.75
+            "insulation": {
+              "conductivity_w_m_k": 0.04
             },
-            {
-              "type": "solid",
-              "name": "玻璃纤维绝热层",
-              "thickness_m": 0.024,
-              "conductivity_w_m_k": 0.038
-            },
-            {
-              "type": "gap",
-              "name": "内饰侧夹层",
-              "thickness_m": 0.012,
-              "conductivity_w_m_k": 0.026,
-              "mode": "conductive",
-              "emissivity_hot": 0.55,
-              "emissivity_cold": 0.75
-            },
-            {
-              "type": "solid",
-              "name": "内装饰板",
+            "liner": {
               "thickness_m": 0.003,
               "conductivity_w_m_k": 0.24
-            }
-          ],
-          "fins": [
-            {
-              "name": "隔框",
-              "count": 16,
-              "span_m": 2,
-              "height_m": 0.064,
-              "thickness_m": 0.0016,
-              "base_width_m": 0.026,
-              "conductivity_w_m_k": 120,
-              "insulation_thickness_m": 0.008,
-              "insulation_conductivity_w_m_k": 0.038
             },
-            {
-              "name": "长桁",
-              "count": 22,
-              "span_m": 7.68,
-              "height_m": 0.026,
-              "thickness_m": 0.0014,
-              "base_width_m": 0.017,
-              "conductivity_w_m_k": 120,
-              "insulation_thickness_m": 0.008,
-              "insulation_conductivity_w_m_k": 0.038
+            "gap": {
+              "emissivity_hot": 0.93,
+              "emissivity_cold": 0.93
+            },
+            "bands": [
+              {
+                "id": "gt17",
+                "name": "17 长桁以上",
+                "area_m2": 9.198,
+                "skin_insulation_m": 0.0508,
+                "frame_insulation_m": 0.0254
+              },
+              {
+                "id": "14-17",
+                "name": "14–17 长桁",
+                "area_m2": 2.759,
+                "skin_insulation_m": 0.0254,
+                "frame_insulation_m": 0.0127
+              },
+              {
+                "id": "10-14",
+                "name": "10–14 长桁",
+                "area_m2": 3.679,
+                "skin_insulation_m": 0.0254,
+                "frame_insulation_m": 0.0127
+              },
+              {
+                "id": "lt10",
+                "name": "10 长桁以下",
+                "area_m2": 9.036,
+                "skin_insulation_m": 0.0127,
+                "frame_insulation_m": 0.0127
+              }
+            ],
+            "frames": [
+              {
+                "id": "11-23",
+                "count": 13,
+                "height_m": 0.06481,
+                "thickness_m": 0.00125,
+                "perimeter_m": 3.71058
+              },
+              {
+                "id": "24",
+                "count": 1,
+                "height_m": 0.065,
+                "thickness_m": 0.0016,
+                "perimeter_m": 3.67587
+              },
+              {
+                "id": "25",
+                "count": 1,
+                "height_m": 0.0649,
+                "thickness_m": 0.0016,
+                "perimeter_m": 3.6662
+              },
+              {
+                "id": "26",
+                "count": 1,
+                "height_m": 0.04181,
+                "thickness_m": 0.002,
+                "perimeter_m": 3.47058
+              }
+            ],
+            "stringers": {
+              "count": 54,
+              "height_m": 0.0198,
+              "thickness_m": 0.0012,
+              "length_m": 7.4672
             }
-          ],
-          "fin_overlap_m2": 0.155
+          }
         },
         "glazing": [
           {
-            "name": "客舱舷窗",
-            "count": 12,
-            "area_m2": 0.19,
-            "projected_area_m2": 0.075,
+            "name": "客舱舷窗（左）",
+            "count": 5,
+            "area_m2": 0.071,
+            "projected_area_m2": 0.071,
             "transmittance": 0.7,
             "layers": [
               {
                 "type": "solid",
-                "name": "外亚克力层",
-                "thickness_m": 0.009,
+                "name": "外层亚克力",
+                "thickness_m": 0.018,
                 "conductivity_w_m_k": 0.19
               },
               {
                 "type": "gap",
-                "name": "窗内气隙",
+                "name": "中空层",
                 "thickness_m": 0.004,
                 "conductivity_w_m_k": 0.026,
                 "mode": "conductive",
-                "emissivity_hot": 0.55,
-                "emissivity_cold": 0.75
+                "emissivity_hot": 0.7,
+                "emissivity_cold": 0.7
               },
               {
                 "type": "solid",
-                "name": "内亚克力层",
-                "thickness_m": 0.005,
+                "name": "内层亚克力",
+                "thickness_m": 0.0032,
+                "conductivity_w_m_k": 0.19
+              }
+            ]
+          },
+          {
+            "name": "客舱舷窗（右）",
+            "count": 5,
+            "area_m2": 0.071,
+            "projected_area_m2": 0.0,
+            "transmittance": 0.7,
+            "layers": [
+              {
+                "type": "solid",
+                "name": "外层亚克力",
+                "thickness_m": 0.018,
+                "conductivity_w_m_k": 0.19
+              },
+              {
+                "type": "gap",
+                "name": "中空层",
+                "thickness_m": 0.004,
+                "conductivity_w_m_k": 0.026,
+                "mode": "conductive",
+                "emissivity_hot": 0.7,
+                "emissivity_cold": 0.7
+              },
+              {
+                "type": "solid",
+                "name": "内层亚克力",
+                "thickness_m": 0.0032,
                 "conductivity_w_m_k": 0.19
               }
             ]
           }
         ],
-        "floor": {
-          "area_m2": 12.8,
-          "layers": [
-            {
-              "type": "solid",
-              "name": "地板",
-              "thickness_m": 0.012,
-              "conductivity_w_m_k": 0.23
-            },
-            {
-              "type": "solid",
-              "name": "毛毯",
-              "thickness_m": 0.006,
-              "conductivity_w_m_k": 0.043
-            }
-          ],
-          "h_below_w_m2_k": 5
-        },
         "inner_radiation": {
           "source_area_m2": 1.15,
           "receiver_area_m2": 17.3,
@@ -303,16 +521,44 @@
     ],
     "partitions": [
       {
-        "id": "flight-deck-divider",
+        "id": "B4",
         "from_zone": "cockpit",
-        "to_zone": "cabin",
-        "area_m2": 3.1,
+        "to_zone": "ambient",
+        "area_m2": 0.58,
+        "h_outside_w_m2_k": 7.0,
         "layers": [
           {
             "type": "solid",
-            "name": "舱间复合隔板",
-            "thickness_m": 0.018,
-            "conductivity_w_m_k": 0.2
+            "name": "7075 端隔板",
+            "thickness_m": 0.002,
+            "conductivity_w_m_k": 130.0
+          }
+        ]
+      },
+      {
+        "id": "B26",
+        "from_zone": "cabin",
+        "to_zone": "ambient",
+        "area_m2": 4.0,
+        "h_outside_w_m2_k": 7.0,
+        "layers": [
+          {
+            "type": "solid",
+            "name": "7075 端隔板",
+            "thickness_m": 0.002,
+            "conductivity_w_m_k": 130.0
+          },
+          {
+            "type": "gap",
+            "name": "200 mm 空气夹层",
+            "thickness_m": 0.2,
+            "conductivity_w_m_k": 0.026,
+            "mode": "fixed",
+            "orientation": "vertical",
+            "height_m": 2.0,
+            "emissivity_hot": 0.7,
+            "emissivity_cold": 0.7,
+            "fixed_h_w_m2_k": 6.5
           }
         ]
       }
@@ -331,7 +577,6 @@
           "altitude_m": 0,
           "ambient_c": 40,
           "cabin_c": 24,
-          "below_c": 36,
           "solar_w_m2": 1000,
           "h_outside_w_m2_k": 9,
           "zone_overrides": {
@@ -347,7 +592,6 @@
           "altitude_m": 2300,
           "ambient_c": 31,
           "cabin_c": 24,
-          "below_c": 27,
           "solar_profile_id": "illustrative-clear",
           "h_outside_w_m2_k": 10
         },
@@ -358,7 +602,6 @@
           "altitude_m": 0,
           "ambient_c": -25,
           "cabin_c": 22,
-          "below_c": -20,
           "solar_w_m2": 0,
           "h_outside_w_m2_k": 12,
           "zone_overrides": {
@@ -375,7 +618,6 @@
           "altitude_m": 11000,
           "ambient_c": -29,
           "cabin_c": 24,
-          "below_c": 2,
           "mach": 0.8,
           "solar_profile_id": "illustrative-clear",
           "zone_overrides": {
@@ -391,7 +633,6 @@
           "altitude_m": 13000,
           "ambient_c": -65,
           "cabin_c": 22,
-          "below_c": -23,
           "mach": 0.8,
           "solar_w_m2": 0,
           "zone_overrides": {
@@ -408,7 +649,6 @@
           "altitude_m": 6000,
           "ambient_c": -16,
           "cabin_c": 23,
-          "below_c": -5,
           "mach": 0.64,
           "solar_profile_id": "illustrative-clear"
         }

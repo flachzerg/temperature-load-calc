@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {delimiter, dirname, resolve} from "node:path";
 import {setTimeout} from "node:timers/promises";
 import {fileURLToPath} from "node:url";
@@ -248,9 +248,16 @@ try {
   await fill('[id^=zone-id-]', 'pilots');
   await evaluate("[...document.querySelectorAll('main button')].find((item) => item.textContent === '应用').click()");
   await click('[data-view="floor"]');
-  assert.match(await evaluate("document.querySelector('[id^=partition-][id$=from_zone]').textContent"), /pilots/);
+  await evaluate("[...document.querySelectorAll('main button')].filter((item) => (item.getAttribute('aria-label') || '').startsWith('查看参数')).forEach((item) => item.click())");
+  assert.equal(await evaluate("document.querySelector('[id^=partition-][id$=from_zone]') !== null"), true);
   await click('#validate-version');
   await eventually(() => evaluate("document.querySelector('#status').textContent.includes('参数校验通过')"), 'renamed version stays valid');
+  rmSync(resolve(downloadDir, 'design-envelope-input.json'), {force: true});
+  await click('#download-version');
+  await eventually(() => existsSync(resolve(downloadDir, 'design-envelope-input.json')), 'renamed input JSON');
+  const renamed = JSON.parse(readFileSync(resolve(downloadDir, 'design-envelope-input.json'), 'utf8'));
+  const sides = (renamed.aircraft.partitions ?? []).map((item) => item.from_zone + '>' + item.to_zone);
+  assert.ok(sides.includes('pilots>ambient'), 'partition follows renamed zone: ' + sides.join(', '));
   for (const width of [1096, 390]) {
     await page.request('Emulation.setDeviceMetricsOverride', {width, height: 860, deviceScaleFactor: 1, mobile: width < 600});
     await choose('#method-picker', '工况与蒙皮');
@@ -277,9 +284,9 @@ try {
     if (method === "environment") assert.equal(await evaluate("document.querySelector('input[name=ambient_c]').value"), "-65");
     if (method === "wall") {
       assert.ok(await evaluate("document.querySelector('#method-results mfrac') !== null"));
-      assert.ok(await evaluate("document.querySelectorAll('[data-step-id=\"wall.ordinary.layer.2\"] [data-equation-line]').length >= 3"));
+      assert.ok(await evaluate("document.querySelector('[data-step-id=\"wall.band.above\"]') !== null"));
       assert.ok(await evaluate("[...document.querySelectorAll('#method-results math')].every((node) => !/[；;]/.test(node.textContent))"));
-      assert.ok(await evaluate("document.querySelectorAll('[data-slot=checkbox]').length >= 2"));
+      assert.ok(await evaluate("[...document.querySelectorAll('button')].some((node) => node.getAttribute('aria-label')?.startsWith('打开结构参数'))"));
       assert.equal(await evaluate("document.querySelectorAll('input[name=name]').length"), 0);
       assert.equal(await evaluate("document.querySelectorAll('details, summary').length"), 0);
       await capture("workbench-polished-wall.png");
@@ -291,13 +298,18 @@ try {
   }
   await click('[data-view="wall"]');
   const wallBefore = await evaluate("document.querySelector('[data-testid=method-metrics]').textContent");
-  const fin = '[data-slot=checkbox][id$="-fins-1"]';
-  await click(fin);
-  assert.equal(await evaluate("document.querySelector(" + JSON.stringify(fin) + ").getAttribute('aria-checked')"), "false");
+  const closeStructure = "[...document.querySelectorAll('[role=dialog] button')].find((node) => node.textContent.trim() === '完成').click()";
+  await click('button[aria-label^="打开结构参数"]');
+  await eventually(() => evaluate("document.querySelector('[role=dialog] input[name=\"frame-count-0\"]') !== null"), "structure dialog");
+  await fill('[role=dialog] input[name="frame-count-0"]', "2");
+  await evaluate(closeStructure);
   await click("#calculate");
   await calculated(6);
   assert.notEqual(await evaluate("document.querySelector('[data-testid=method-metrics]').textContent"), wallBefore);
-  await click(fin);
+  await click('button[aria-label^="打开结构参数"]');
+  await eventually(() => evaluate("document.querySelector('[role=dialog] input[name=\"frame-count-0\"]') !== null"), "structure dialog again");
+  await fill('[role=dialog] input[name="frame-count-0"]', "1");
+  await evaluate(closeStructure);
   await click("#calculate");
   await calculated(6);
   assert.equal(await evaluate("document.querySelector('[data-testid=method-metrics]').textContent"), wallBefore);
@@ -334,7 +346,7 @@ try {
   await click("#import-csv");
   await fill('#version-form input[name="id"]', "batch");
   await fill('#version-form input[name="name"]', "批量测试");
-  await evaluate("(() => { const transfer = new DataTransfer(); transfer.items.add(new File(['id,label,mode,altitude_m,ambient_c,cabin_c,below_c,skin_c\\nimported,导入工况,ground,0,34,24,30,48\\n'], 'test.csv', {type:'text/csv'})); document.querySelector('#csv-picker input').files = transfer.files; })()");
+  await evaluate("(() => { const transfer = new DataTransfer(); transfer.items.add(new File(['id,label,mode,altitude_m,ambient_c,cabin_c,skin_c\\nimported,导入工况,ground,0,34,24,48\\n'], 'test.csv', {type:'text/csv'})); document.querySelector('#csv-picker input').files = transfer.files; })()");
   await click('#version-form [type="submit"]');
   await calculated(1);
   assert.ok(await evaluate("document.querySelector('#version').textContent.includes('批量测试')"));

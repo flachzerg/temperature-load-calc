@@ -386,7 +386,7 @@ function App() {
     setCaseIndex(Number(index));
     if (targetZone >= 0) setZoneIndex(targetZone);
     setMethodTab("inputs");
-    setView(field === "below_c" ? "floor" : field === "window_projection_m2" ? "glazing" : zoneId ? "internal" : "environment");
+    setView(field === "window_projection_m2" ? "glazing" : zoneId ? "internal" : "environment");
   }
 
   /**

@@ -7,6 +7,7 @@ import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {Choice, Disclosure} from "./controls";
 import {blank, locate, OPTIONS, specFor} from "./model";
+import {WallStructureSection} from "./structure";
 
 /** Edit one label and scalar with the case or schema field's stable identifier. */
 function Scalar({value, spec, field, required, onChange}) {
@@ -90,69 +91,12 @@ function ArrayFields({editor, field, value = [], spec}) {
   </fieldset>;
 }
 
-/** Toggle fin families independently while retaining the dimensions of saved groups. */
-function FinFields({editor, field, value = []}) {
-  const spec = editor.schema.$defs.fin;
-  const set = (next) => editor.change(field, next);
-  const standard = ["隔框", "长桁"];
-  const groups = [
-    ...standard.map((name) => ({name, index: value.findIndex((entry) => entry.name === name)})),
-    ...value.flatMap((entry, index) => (
-      standard.includes(entry.name) && value.findIndex((item) => item.name === entry.name) === index
-        ? [] : [{name: entry.name, index}]
-    )),
-  ];
-  /** Apply one inclusion choice without discarding valid, saved fin dimensions. */
-  function toggle(name, index, checked) {
-    if (index < 0) {
-      if (checked) set([...value, {...blank(editor.schema, spec), name, enabled: true}]);
-      return;
-    }
-    const entry = value[index];
-    const incomplete = spec.required.some((key) => entry[key] === "" || entry[key] === undefined);
-    set(!checked && incomplete
-      ? value.filter((_, position) => position !== index)
-      : value.map((item, position) => position === index ? {...item, enabled: checked} : item));
-  }
-  return <fieldset className="col-span-full min-w-0 rounded-lg border bg-muted/25 px-3 pb-3">
-    <legend className="px-1 text-xs font-semibold">框桁类型</legend>
-    <div className="grid gap-2">
-      {groups.map(({name, index}, order) => {
-        const fin = value[index];
-        const checked = Boolean(fin && fin.enabled !== false);
-        const id = "fin-" + field.join("-") + "-" + order;
-        return <div key={id} className="grid gap-2 rounded-lg border bg-card p-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Checkbox id={id} checked={checked} onCheckedChange={(state) => toggle(name, index, state === true)} />
-              <Label htmlFor={id}>{name || "自定义框桁"}</Label>
-            </div>
-            {checked && <span className="font-mono text-xs text-muted-foreground">{fin.count} 件</span>}
-          </div>
-          {checked && <Disclosure title={name ? name + "尺寸" : "自定义参数"} defaultOpen={fin.thickness_m === ""}
-              action="编辑尺寸" closeAction="收起尺寸" className="bg-muted/30">
-            <ObjectFields editor={editor} field={[...field, index]} spec={spec} keys={
-              Object.keys(spec.properties).filter((key) => key !== "enabled" && (key !== "name" || !standard.includes(name)))
-            } />
-          </Disclosure>}
-        </div>;
-      })}
-    </div>
-    <Button variant="outline" size="sm" className="mt-2" onClick={() => set([
-      ...value, {...blank(editor.schema, spec), name: "自定义框桁", enabled: true},
-    ])}><Plus /> 添加自定义框桁</Button>
-    <p className="mt-2 text-xs text-muted-foreground">取消勾选后保留已录尺寸。关闭某类后若只剩一类，框桁交叠面积暂取 0。</p>
-  </fieldset>;
-}
-
 /** Render the project's schema fields as normal controls and disclosure panels. */
 function Field({editor, field, raw, required}) {
   const spec = specFor(editor.schema, raw);
   const value = locate(editor.project, field);
   if (spec.type === "array") {
-    return specFor(editor.schema, spec.items) === editor.schema.$defs.fin
-      ? <FinFields {...{editor, field, value}} />
-      : <ArrayFields {...{editor, field, value, spec}} />;
+    return <ArrayFields {...{editor, field, value, spec}} />;
   }
   if (spec.type === "object") {
     return <fieldset className="col-span-full min-w-0 rounded-lg border px-3 pb-3">
@@ -261,12 +205,15 @@ function ObjectFields({editor, field, spec, keys = Object.keys(spec.properties),
         key={key + "." + locate(editor.project, path)} editor={editor} field={path} />;
       if (spec === editor.schema.$defs.partition && ["from_zone", "to_zone"].includes(key)) {
         const id = "partition-" + path.join("-");
-        const zones = locate(editor.project, [...field.slice(0, 2), "aircraft", "zones"]);
+        const zones = locate(editor.project, ["aircraft", "zones"]) ?? [];
         const counterpart = locate(editor.project, [...field, key === "from_zone" ? "to_zone" : "from_zone"]);
+        const options = zones.filter((zone) => zone.id && zone.id !== counterpart)
+          .map((zone) => [zone.id, zone.name + " · " + zone.id]);
+        if (key === "to_zone") options.push(["ambient", "外界环境 · ambient"]);
         return <div className="grid min-w-0 gap-1.5" key={key}>
           <Label htmlFor={id}>{spec.properties[key].title} *</Label>
           <Choice id={id} value={locate(editor.project, path)} placeholder="选择舱段"
-            options={zones.filter((zone) => zone.id && zone.id !== counterpart).map((zone) => [zone.id, zone.name + " · " + zone.id])}
+            options={options}
             onChange={(selected) => editor.change(path, selected)} />
         </div>;
       }
@@ -317,7 +264,7 @@ function EnvironmentInputs({editor, casePath, version, scenario, overriding, zon
     <fieldset className="input-section">
       <legend>包线与目标温度</legend>
       <ObjectFields editor={editor} field={casePath} spec={spec}
-        keys={["id", "label", "mode", "altitude_m", "ambient_c", "cabin_c", "below_c"]} />
+        keys={["id", "label", "mode", "altitude_m", "ambient_c", "cabin_c"]} />
       <div className="rounded-md bg-muted/60 px-3 py-2">
         <p className="mb-2 text-xs font-medium">{zone.name} · 本工况舱温覆盖</p>
         <Overrides editor={editor} path={overriding} keys={["cabin_c"]} />
@@ -429,11 +376,9 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
         </div>
         <figcaption className="text-center">框桁肋片与基部蒙皮</figcaption>
       </figure>
-      <ObjectFields editor={editor} field={[...zonePath, "wall"]} spec={defs.wall}
-          keys={["area_m2", "fins", "fin_overlap_m2", "layers"]} />
+      <WallStructureSection {...{editor, zone: current, zonePath}} />
     </InputCard>;
-  }
-  if (view === "glazing") {
+  }  if (view === "glazing") {
     return <InputCard title="透明面输入" description={current.name + " · 材料与几何按版本存储"}>
       <ObjectFields editor={editor} field={zonePath} spec={defs.zone} keys={["glazing"]} />
       <h3 className="font-medium">当前工况的窗投影</h3>
@@ -450,9 +395,10 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
     </InputCard>;
   }
   if (view === "floor") {
-    return <InputCard title="地板与隔舱输入" description={current.name + " · 可覆盖当前工况的下方温度"}>
-      <ObjectFields editor={editor} field={zonePath} spec={defs.zone} keys={["floor"]} />
-      <Overrides editor={editor} path={overriding} keys={["below_c"]} />
+    return <InputCard title="隔舱壁输入" description={current.name + " · 地板传热已按需求 1205 取消"}>
+      <p className="text-xs text-muted-foreground">
+        本项目不再计算地板传热与地板梁，仅保留隔舱壁（与蒙皮连接的隔板）传热。
+      </p>
       <ObjectFields editor={editor} field={aircraftPath} spec={defs.aircraft} keys={["partitions"]} />
     </InputCard>;
   }

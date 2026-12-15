@@ -11,7 +11,7 @@ from .formula import mathml, split_equation_lines
 
 MODE_LABELS = {"ground": "地面", "flight": "飞行"}
 LOAD_LABELS = {
-    "wall": "外壁与框桁", "glazing": "透明面", "partition": "隔舱壁", "floor": "地板", "solar": "太阳短波",
+    "wall": "外壁与框桁", "glazing": "透明面", "partition": "隔舱壁", "solar": "太阳短波",
     "radiation": "舱内长波", "personnel": "人员", "equipment": "设备", "leakage": "泄漏", "anti_ice": "防冰",
 }
 TRACE_UNITS = (("_w_m2_k", "W/(m²·K)"), ("_w_m2", "W/m²"), ("_w", "W"), ("_c", "°C"), ("_k", "K"))
