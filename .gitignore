@@ -12,3 +12,5 @@ __pycache__/
 /image.png
 /image-1.png
 /.dsh-office-*/
+/scripts/steady_1215/calc1207*.json
+/scripts/steady_1215/envelope*.json
