@@ -211,28 +211,6 @@ def solve_path(
     )
 
 
-def active_fins(wall: dict) -> tuple[list[dict], float]:
-    """Return the enabled fin families and the applicable footprint overlap."""
-    configured = wall.get("fins", [])
-    enabled = [fin for fin in configured if fin.get("enabled", True)]
-    overlap = wall.get("fin_overlap_m2", 0.0)
-    if len(enabled) < 2 and len(enabled) != len(configured):
-        overlap = 0.0
-    return enabled, overlap
-
-
-def fin_properties(fin: dict, h_inside: float) -> tuple[float, float, float, float, float]:
-    """Return film coefficient, fin parameter, efficiency, area, and total conductance."""
-    coating = fin.get("insulation_thickness_m", 0.0)
-    coating_resistance = coating / fin["insulation_conductivity_w_m_k"] if coating else 0.0
-    coefficient = 1 / (1 / h_inside + coating_resistance)
-    parameter = sqrt(2 * coefficient / (fin["thickness_m"] * fin["conductivity_w_m_k"]))
-    product = parameter * fin["height_m"]
-    efficiency = tanh(product) / product if product else 1.0
-    area = 2 * (fin["span_m"] + fin["thickness_m"]) * fin["height_m"]
-    return coefficient, parameter, efficiency, area, fin["count"] * coefficient * area * efficiency
-
-
 def recovery_temperature(ambient_c: float, mach: float) -> float:
     """Return the turbulent recovery temperature in degrees Celsius, per (3-69)."""
     return ambient_c + (ambient_c + CELSIUS_ZERO_K) * TURBULENT_RECOVERY * (AIR_GAMMA - 1) / 2 * mach**2

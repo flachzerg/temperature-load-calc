@@ -11,7 +11,6 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from .thermal import active_fins
 
 SCHEMA_PATH = Path(__file__).with_name("project.schema.json")
 DEMO_PATH = Path(__file__).resolve().parents[1] / "examples" / "challenger_3500.json"
@@ -135,20 +134,15 @@ def check_aircraft(aircraft: dict[str, Any], path: str = "aircraft") -> dict[str
     for index, zone in enumerate(aircraft["zones"]):
         current = f"{path}.zones[{index}]"
         wall = zone["wall"]
-        check_layers(wall["layers"], f"{current}.wall.layers")
-        footprint = 0.0
-        for fin_index, fin in enumerate(wall.get("fins", [])):
-            if not fin.get("enabled", True):
-                continue
-            if fin.get("insulation_thickness_m", 0) > 0 and "insulation_conductivity_w_m_k" not in fin:
-                raise input_error(
-                    f"{current}.wall.fins[{fin_index}].insulation_conductivity_w_m_k",
-                    "required when a fin has insulation", None
-                )
-            footprint += fin["count"] * fin["span_m"] * fin["base_width_m"]
-        _, overlap = active_fins(wall)
-        if overlap > footprint:
-            raise input_error(f"{current}.wall.fin_overlap_m2", "exceeds total fin footprint", overlap)
+        structure = wall["structure"]
+        band_ids = [band["id"] for band in structure["bands"]]
+        if len(band_ids) != len(set(band_ids)):
+            raise input_error(f"{current}.wall.structure.bands", "duplicate band identifier", band_ids)
+        frame_ids = [frame["id"] for frame in structure["frames"]]
+        if len(frame_ids) != len(set(frame_ids)):
+            raise input_error(f"{current}.wall.structure.frames", "duplicate frame identifier", frame_ids)
+        if any(band["frame_insulation_m"] > structure["depth_m"] for band in structure["bands"]):
+            raise input_error(f"{current}.wall.structure.bands", "frame insulation exceeds the wall depth", None)
         glazing_area = 0.0
         window_names: set[str] = set()
         for index_g, glass in enumerate(zone.get("glazing", [])):
@@ -171,9 +165,9 @@ def check_aircraft(aircraft: dict[str, Any], path: str = "aircraft") -> dict[str
             ):
                 raise input_error(glass_path, "optical series has a zero denominator", glass["optical_layers"])
             glazing_area += glass["count"] * glass["area_m2"]
-        ordinary = wall["area_m2"] - glazing_area - footprint + overlap
+        ordinary = sum(band["area_m2"] for band in structure["bands"]) - glazing_area
         if ordinary < -1e-9:
-            raise input_error(f"{current}.wall.area_m2", "window and fin area exceeds wall area", ordinary)
+            raise input_error(f"{current}.wall.structure.bands", "window area exceeds the band area", ordinary)
         radiation = zone.get("inner_radiation")
         if radiation is not None and (
             radiation["receiver_area_m2"] > ordinary + 1e-9
@@ -182,14 +176,13 @@ def check_aircraft(aircraft: dict[str, Any], path: str = "aircraft") -> dict[str
                 and radiation["receiver_area_m2"] + radiation["source_area_m2"] > ordinary + 1e-9)
         ):
             raise input_error(f"{current}.inner_radiation", "invalid source or receiver area", radiation)
-        if "floor" in zone:
-            if any(layer["type"] != "solid" for layer in zone["floor"]["layers"]):
-                raise input_error(f"{current}.floor.layers", "expected two solid layers", zone["floor"]["layers"])
     partitions = aircraft.get("partitions", [])
     index_by_id(partitions, f"{path}.partitions")
     for index, boundary in enumerate(partitions):
         key = f"{path}.partitions[{index}]"
         for field in ("from_zone", "to_zone"):
+            if boundary[field] == "ambient":
+                continue
             if boundary[field] not in zones:
                 raise input_error(f"{key}.{field}", "unknown zone identifier", boundary[field])
         if boundary["from_zone"] == boundary["to_zone"]:
@@ -257,8 +250,6 @@ def check_scenario(
     for zone_id, zone in zones.items():
         settings = overrides.get(zone_id, {})
         current = f"{path}.zone_overrides.{zone_id}"
-        if "floor" in zone and "below_c" not in settings and "below_c" not in scenario:
-            raise input_error(f"{current}.below_c", "ground or neighboring compartment temperature required", None)
         if settings.get("leak_kg_s", 0) > 0 and "leak_c" not in settings:
             raise input_error(f"{current}.leak_c", "required for positive leakage flow", None)
         windows = {glass["name"]: glass["area_m2"] for glass in zone.get("glazing", [])}

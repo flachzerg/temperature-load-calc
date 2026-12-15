@@ -7,3 +7,10 @@ __pycache__/
 /docs/*.pdf
 /docs/历史稳态对照.md
 /docs/local/
+/docs/1205/
+/HANDOFF.md
+/image.png
+/image-1.png
+/.dsh-office-*/
+/scripts/steady_1215/calc1207*.json
+/scripts/steady_1215/envelope*.json

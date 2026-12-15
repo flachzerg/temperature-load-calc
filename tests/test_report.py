@@ -41,7 +41,7 @@ def fixture() -> tuple[dict, list[dict]]:
     }
     zone = {
         "zone_id": "flight_deck", "name": "驾驶舱", "cabin_c": 23, "skin_c": 48.57,
-        "loads_w": {"wall": 1000, "glazing": 100, "partition": 50, "floor": -100, "solar": 250,
+        "loads_w": {"wall": 1000, "glazing": 100, "partition": 50, "solar": 250,
                     "radiation": -20, "personnel": 100, "equipment": 350, "leakage": -30, "anti_ice": 45},
         "total_w": 1745, "cooling_w": 1745, "heating_w": 0,
         "steps": [{"id": "warm_wall", "section": "外壁", "title": "外壁热载荷", "reference": "式 (3-1)，印刷页 61",
@@ -106,7 +106,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((rows[2]["ground_altitude_m"], rows[2]["flight_altitude_m"]), ("", "11000"))
         self.assertEqual(rows[0]["scenario_label"], "地面，热天")
         self.assertEqual({key: float(rows[0][key]) for key in ("structure_w", "radiation_w", "other_w", "total_w")},
-                         {"structure_w": 1050, "radiation_w": -20, "other_w": 15, "total_w": 1745})
+                         {"structure_w": 1150, "radiation_w": -20, "other_w": 15, "total_w": 1745})
         self.assertEqual((rows[2]["total_w"], rows[2]["cooling_w"], rows[2]["heating_w"]), ("-1255", "0", "1255"))
 
     def test_docx_retains_page_and_grouped_table_layout(self) -> None:

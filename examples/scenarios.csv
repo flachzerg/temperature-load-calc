@@ -1,4 +1,4 @@
-scenario_id,label,mode,altitude_m,ambient_c,cabin_c,below_c,mach,skin_c,solar_w_m2,zone.cockpit.cabin_c,zone.cabin.passengers
-hot-ground,热天停机,ground,0,40,24,36,,44,1000,25,9
-warm-flight,晴空巡航,flight,11000,-29,24,2,0.80,,1254,25,9
-cold-flight,冷天巡航,flight,13000,-65,22,-23,0.80,,0,22,2
+scenario_id,label,mode,altitude_m,ambient_c,cabin_c,mach,skin_c,solar_w_m2,zone.cockpit.cabin_c,zone.cabin.passengers
+hot-ground,热天停机,ground,0,40,24,,44,1000,25,9
+warm-flight,晴空巡航,flight,11000,-29,24,0.80,,1254,25,9
+cold-flight,冷天巡航,flight,13000,-65,22,0.80,,0,22,2

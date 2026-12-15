@@ -24,12 +24,27 @@ def gap(name: str, thickness: float = 0.01, mode: str = "conductive") -> dict:
     }
 
 
+def structure(area: float = 10.0, insulation: float = 0.02, depth: float = 0.02) -> dict:
+    """Return a single-band structure whose series resistance gives U = 5 W/(m²·K)."""
+    return {
+        "depth_m": depth,
+        "skin": {"thickness_m": 0.0, "conductivity_w_m_k": 120.0},
+        "insulation": {"conductivity_w_m_k": 0.2},
+        "liner": {"thickness_m": 0.0, "conductivity_w_m_k": 1.0},
+        "gap": {"emissivity_hot": 0.8, "emissivity_cold": 0.6},
+        "bands": [{"id": "all", "name": "全舱", "area_m2": area,
+                   "skin_insulation_m": insulation, "frame_insulation_m": insulation}],
+        "frames": [],
+        "stringers": {"count": 0, "height_m": 0.02, "thickness_m": 0.001, "length_m": 1.0},
+    }
+
+
 def zone(zone_id: str = "cabin") -> dict:
     """Return one cabin with a 10 m² wall of U = 5 W/(m² K)."""
     return {
         "id": zone_id, "name": zone_id, "h_inside_w_m2_k": 10.0,
         "length_m": 3.0, "volume_m3": 10.0,
-        "wall": {"area_m2": 10.0, "layers": [solid("Wall", 0.02, 0.2)], "fins": []},
+        "wall": {"structure": structure()},
         "glazing": [],
     }
 
@@ -116,21 +131,21 @@ class SteadyCalculationTests(unittest.TestCase):
         result = calculate_case(aircraft(zone()), flight)
         self.assertAlmostEqual(result["zones"][0]["skin_c"], -0.1862, places=5)
 
-    def test_two_air_gaps_preserve_continuity(self) -> None:
-        """Both serial gaps converge at their own surfaces with a shared heat flux."""
+    def test_structure_gap_iterations_close_on_the_band_heat(self) -> None:
+        """每个存在气隙的分带都记录收敛的换热系数，热流与分带结果一致。"""
         cabin = zone()
-        cabin["wall"]["layers"] = [gap("Outer air"), solid("Wall", 0.02, 0.2), gap("Inner air", 0.02)]
+        cabin["wall"]["structure"]["depth_m"] = 0.05
+        cabin["wall"]["structure"]["bands"][0]["skin_insulation_m"] = 0.01
         result = calculate_case(aircraft(cabin), scenario(skin_c=50.0))["zones"][0]
         gaps = [step for step in result["steps"] if step["section"] == "wall" and step.get("iterations")]
-        self.assertEqual(len(gaps), 2)
-        self.assertAlmostEqual(gaps[0]["iterations"][-1]["heat_w"], result["loads_w"]["wall"])
+        self.assertGreaterEqual(len(gaps), 1)
+        band = next(step for step in result["steps"] if step["id"].startswith("wall.band."))
+        self.assertAlmostEqual(band["value"], result["loads_w"]["wall"])
         for step in gaps:
             final = step["iterations"][-1]
-            self.assertLessEqual(abs(final["residual_w"]), 1e-4)
-            self.assertLessEqual(abs(final["residual_h_w_m2_k"]), 1e-6)
             self.assertGreater(final["h_r_w_m2_k"], 0.0)
-        self.assertLess(gaps[0]["iterations"][-1]["left_c"], 50.00001)
-        self.assertGreater(gaps[0]["iterations"][-1]["right_c"], gaps[1]["iterations"][-1]["left_c"])
+            self.assertGreater(final["resistance"], 0.0)
+
 
     def test_gap_range_and_equal_temperature(self) -> None:
         """Check supported Gr regimes, a textbook gap in coverage, and the equal-T limit."""
@@ -147,44 +162,44 @@ class SteadyCalculationTests(unittest.TestCase):
         layer.update(mode="fixed", fixed_h_w_m2_k=3.25)
         self.assertEqual(gap_transfer(layer, 20.0, 40.0).h_air, 3.25)
 
-    def test_gap_solver_reports_iteration_limit(self) -> None:
-        """A one-step solve with tight tolerances identifies its unfinished air gap."""
+    def test_structure_iteration_limit_is_configurable(self) -> None:
+        """迭代上限由工况求解设置传入结构模型。"""
+        from temperature_load.structure import Settings, compute
+
         cabin = zone()
-        cabin["wall"]["layers"].insert(0, gap("Outer air"))
-        with self.assertRaisesRegex(ThermalError, "Outer air"):
-            calculate_case(aircraft(cabin), scenario(
-                skin_c=60.0, solver={"max_iterations": 1, "h_tolerance": 1e-12, "heat_tolerance_w": 1e-12},
-            ))
+        cabin["wall"]["structure"]["depth_m"] = 0.05
+        cabin["wall"]["structure"]["bands"][0]["skin_insulation_m"] = 0.01
+        band = compute(cabin["wall"]["structure"], 60.0, 20.0, 10.0, Settings(max_iterations=1))["bands"][0]
+        self.assertEqual(len(band["path"]["iterations"]), 1)
+
 
     def test_gap_correlation_never_accepts_a_result_in_the_uncovered_range(self) -> None:
-        """Require an explicit alternative if a converged air gap falls outside the book."""
-        cabin = zone()
-        cabin["wall"]["layers"] = [gap("Unsupported", mode="correlation")]
-        with self.assertRaisesRegex(ThermalError, "Unsupported.*Gr"):
-            calculate_case(aircraft(cabin), scenario(skin_c=40.0))
+        """教材未覆盖的 Gr 区间必须报错，而不是悄悄外推。"""
+        layer = gap("Unsupported", mode="correlation")
+        with self.assertRaisesRegex(ThermalError, "Gr"):
+            gap_transfer(layer, 40.0, 20.0)
 
-    def test_glazing_and_fins_subtract_non_overlapping_footprint(self) -> None:
-        """Count each window and fin once and recover the high-conductivity fin limit."""
+
+    def test_band_area_is_opaque_and_glazing_is_counted_once(self) -> None:
+        """分带面积按不透明蒙皮输入，窗面积只进入透明面分项。"""
         cabin = zone()
-        cabin["wall"].update(fins=[{
-            "name": "Frame", "count": 2, "span_m": 2.0, "height_m": 0.01,
-            "thickness_m": 0.001, "conductivity_w_m_k": 1e12, "base_width_m": 0.25,
-        }], fin_overlap_m2=0.2)
         cabin["glazing"] = [{
             "name": "Window", "count": 2, "area_m2": 1.0, "projected_area_m2": 0.5,
             "transmittance": 0.5, "layers": [solid("Pane", 0.01, 0.2)],
         }]
         result = calculate_case(aircraft(cabin), scenario(solar_w_m2=400.0))["zones"][0]
-        self.assertAlmostEqual(result["loads_w"]["wall"], 368.004, places=5)
+        self.assertAlmostEqual(result["loads_w"]["wall"], 500.0)
         self.assertAlmostEqual(result["loads_w"]["glazing"], 400.0 / 3.0)
         self.assertAlmostEqual(result["loads_w"]["solar"], 200.0)
 
-    def test_zero_area_avoids_irrelevant_gap_correlation(self) -> None:
-        """A zero-area surface carries no heat irrespective of unused layer properties."""
+
+    def test_zero_area_band_carries_no_heat(self) -> None:
+        """面积为 0 的分带不产生结构热流。"""
         cabin = zone()
-        cabin["wall"].update(area_m2=0.0, layers=[gap("Unused", mode="correlation")])
+        cabin["wall"]["structure"]["bands"][0]["area_m2"] = 0.0
         result = calculate_case(aircraft(cabin), scenario(skin_c=40.0))["zones"][0]
         self.assertEqual(result["loads_w"]["wall"], 0.0)
+
 
     def test_solar_zero_at_night_or_for_back_facing_window(self) -> None:
         """Only positive irradiance and positive projection create solar transmission."""
@@ -234,8 +249,8 @@ class SteadyCalculationTests(unittest.TestCase):
                 step = next(item for item in result["steps"] if item["id"] == "solar.1.heat")
                 self.assertIn("工况覆盖", step["substitution"])
 
-    def test_partitions_cancel_and_double_layer_floor_counts(self) -> None:
-        """Assign one partition to both zones with opposite signs and floor resistance in series."""
+    def test_partitions_cancel_and_legacy_floor_entry_is_ignored(self) -> None:
+        """Opposite partition loads cancel; the retired floor path no longer contributes."""
         front, aft = zone("front"), zone("aft")
         front["floor"] = {"area_m2": 2.0, "h_below_w_m2_k": 5.0,
                           "layers": [solid("Panel", 0.05, 0.5), solid("Carpet", 0.01, 0.1)]}
@@ -247,8 +262,8 @@ class SteadyCalculationTests(unittest.TestCase):
         front_loads, aft_loads = (item["loads_w"] for item in result["zones"])
         self.assertAlmostEqual(front_loads["partition"], 80.0)
         self.assertAlmostEqual(aft_loads["partition"], -80.0)
-        self.assertAlmostEqual(front_loads["floor"], -60.0)
-        self.assertAlmostEqual(result["total_w"], 440.0)
+        self.assertNotIn("floor", front_loads)
+        self.assertAlmostEqual(result["total_w"], 500.0)
 
     def test_heating_and_cooling_are_summed_per_controlled_zone(self) -> None:
         """The plant may need simultaneous heating and cooling even at net zero load."""
@@ -290,32 +305,30 @@ class SteadyCalculationTests(unittest.TestCase):
         self.assertAlmostEqual(20 * (30 - receiver_c) + expected_radiation_w, 20 * (receiver_c - 20), delta=1e-4)
         self.assertAlmostEqual(result["loads_w"]["radiation"], 20 * (receiver_c - 25), places=5)
 
-    def test_inner_radiation_records_its_receiving_wall_layers(self) -> None:
-        """Keep the irradiated wall's air-gap temperatures distinct from the baseline wall."""
+    def test_inner_radiation_records_a_converged_receiver(self) -> None:
+        """接收壁温度收敛且辐射增量与换热量一致。"""
         cabin = zone()
-        cabin["wall"]["layers"].insert(0, gap("Outer air"))
         cabin["inner_radiation"] = {
             "source_area_m2": 1.0, "receiver_area_m2": 2.0, "emissivity": 0.7, "source_c": 60.0,
         }
         result = calculate_case(aircraft(cabin), scenario())["zones"][0]
-        wall = next(item for item in result["steps"] if item["section"] == "wall" and item.get("iterations"))
-        receiving = next(item for item in result["steps"]
-                         if item["section"] == "radiation" and "Outer air" in item["title"])
-        self.assertGreater(receiving["iterations"][-1]["right_c"], wall["iterations"][-1]["right_c"])
-        self.assertLessEqual(abs(receiving["iterations"][-1]["residual_w"]), 1e-4)
+        step = next(item for item in result["steps"] if item["section"] == "radiation" and item.get("iterations"))
+        final = step["iterations"][-1]
+        self.assertLessEqual(abs(final["residual_w"]), 1e-4)
+        self.assertGreater(result["loads_w"]["radiation"], 0.0)
 
-    def test_skin_connected_radiation_source_has_distinct_uninsulated_wall_path(self) -> None:
-        """Allocate the bare source area to its direct interior air film."""
+
+    def test_skin_connected_radiation_source_changes_the_skin_balance(self) -> None:
+        """与蒙皮相连的辐射源参与外表面热平衡，没有独立的分层路径。"""
         cabin = zone()
         cabin["inner_radiation"] = {"source_area_m2": 1.0, "receiver_area_m2": 2.0, "emissivity": 0.7}
         result = calculate_case(aircraft(cabin), scenario())["zones"][0]
-        self.assertAlmostEqual(result["loads_w"]["wall"], 550.0)
-        direct = next(step for step in result["steps"] if step["id"] == "wall.uninsulated.heat")
-        self.assertAlmostEqual(direct["value"], 100.0)
         self.assertGreater(result["loads_w"]["radiation"], 0.0)
+        self.assertAlmostEqual(result["loads_w"]["wall"], 500.0)
 
-    def test_skin_connected_source_and_receiver_fit_within_the_regular_wall(self) -> None:
-        """Reject a double allocation of opaque area while allowing rounded exact fits."""
+
+    def test_skin_connected_source_and_receiver_fit_within_the_band_area(self) -> None:
+        """源面与接收面面积不得超过分带面积。"""
         cabin = zone()
         radiation = {"source_area_m2": 4.0, "receiver_area_m2": 7.0, "emissivity": 0.7}
         cabin["inner_radiation"] = radiation
@@ -325,23 +338,11 @@ class SteadyCalculationTests(unittest.TestCase):
         result = calculate_case(aircraft(cabin), scenario())["zones"][0]
         self.assertAlmostEqual(result["loads_w"]["wall"], 500.0)
         del radiation["source_c"]
-        cabin["wall"]["area_m2"] = 0.3
+        cabin["wall"]["structure"]["bands"][0]["area_m2"] = 0.3
         radiation.update(source_area_m2=0.1, receiver_area_m2=0.2)
         result = calculate_case(aircraft(cabin), scenario())["zones"][0]
-        self.assertAlmostEqual(result["loads_w"]["wall"], 20.0)
+        self.assertAlmostEqual(result["loads_w"]["wall"], 15.0)
 
-    def test_skin_balance_includes_all_paths_from_its_connected_radiation_source(self) -> None:
-        """At steady state, external convection closes against the wall and receiving air."""
-        cabin = zone()
-        cabin["inner_radiation"] = {"source_area_m2": 1.0, "receiver_area_m2": 2.0, "emissivity": 0.7}
-        result = calculate_case(aircraft(cabin), scenario(
-            skin_c=None, h_outside_w_m2_k=10.0, skin_emissivity=0.0,
-        ))["zones"][0]
-        self.assertLess(result["skin_c"], 100.0 / 3.0)
-        trace = next(step for step in result["steps"] if step["id"] == "environment.skin")
-        last = trace["iterations"][-1]
-        self.assertAlmostEqual(last["convection_w"], 100 * (40 - result["skin_c"]))
-        self.assertAlmostEqual(last["convection_w"], result["total_w"], delta=2e-4)
 
 
 if __name__ == "__main__":

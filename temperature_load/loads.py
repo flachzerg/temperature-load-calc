@@ -4,6 +4,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from math import fsum, isclose, prod
 
+from .structure import Settings as StructureSettings
+from .structure import compute as structure_compute
+from .structure import surface_heat as structure_surface_heat
+from .structure import total_heat as structure_total
 from .thermal import (
     AIR_CP,
     AIR_GAMMA,
@@ -15,9 +19,7 @@ from .thermal import (
     PathResult,
     SolverSettings,
     ThermalError,
-    active_fins,
     exterior_inputs,
-    fin_properties,
     radiative_coefficient,
     recovery_temperature,
     solve_path,
@@ -28,7 +30,7 @@ from .thermal import (
 
 
 LOAD_NAMES = (
-    "wall", "glazing", "partition", "floor", "solar", "radiation",
+    "wall", "glazing", "partition", "solar", "radiation",
     "personnel", "equipment", "leakage", "anti_ice",
 )
 
@@ -42,29 +44,12 @@ NU_FORMULAS = {
 
 
 @dataclass(frozen=True)
-class WallAreas:
-    """Gross wall area less glass and the union of the frame and stringer bases."""
-
-    gross: float
-    glazing: float
-    footprints: float
-    overlap: float
-    ordinary: float
-
-    @property
-    def opaque(self) -> float:
-        """Return the exterior skin area used in the opaque thermal balance."""
-        return self.gross - self.glazing
-
-
-@dataclass(frozen=True)
 class RadiationBalance:
     """Receiving-surface energy exchange relative to its conductive baseline."""
 
     source_c: float
     baseline_w: float
     iterations: list[Iteration]
-    receiving_path: PathResult | None
 
     @property
     def increment_w(self) -> float:
@@ -86,7 +71,7 @@ def calculate_case(aircraft: dict, scenario: dict) -> dict:
         override = overrides.get(zone_id, {})
         results[zone_id] = _calculate_zone(zone, scenario, override, settings)
     for partition in aircraft.get("partitions", []):
-        _partition_load(partition, zones, results, settings)
+        _partition_load(partition, zones, results, settings, scenario["ambient_c"])
     for result in results.values():
         _finish_zone(result)
     return {
@@ -113,89 +98,57 @@ def _step(
     return result
 
 
-def _wall_areas(zone: dict) -> WallAreas:
-    """Deduct window area and the union of fin footprints from the gross wall."""
-    wall = zone["wall"]
-    gross = wall["area_m2"]
-    glazing = fsum(window["count"] * window["area_m2"] for window in zone.get("glazing", []))
-    enabled, overlap = active_fins(wall)
-    footprints = fsum(fin["count"] * fin["span_m"] * fin["base_width_m"] for fin in enabled)
-    ordinary = fsum((gross, -glazing, -footprints, overlap))
-    if ordinary < 0 and isclose(gross, glazing + footprints - overlap, rel_tol=0.0, abs_tol=1e-9):
-        ordinary = 0.0
-    if overlap > footprints or glazing > gross or ordinary < 0:
-        raise ThermalError(
-            f"Zone {zone['id']!r}: inconsistent wall areas gross={gross}, glazing={glazing}, "
-            f"fin footprints={footprints}, overlap={overlap} m²"
-        )
-    return WallAreas(gross, glazing, footprints, overlap, ordinary)
-
-
-def _calculate_zone(zone: dict, scenario: dict, override: dict, settings: SolverSettings) -> dict:
-    """Resolve a zone's boundary and compute independent branches before partition assignment."""
+def _calculate_zone(
+    zone: dict, scenario: dict, override: dict, settings: SolverSettings,
+) -> dict:
+    """Compute the wall load with the per-frame structure model of requirement 1205."""
     zone_id = zone["id"]
     label = f"Scenario {scenario['id']!r}, zone {zone_id!r}"
     cabin = override.get("cabin_c", scenario["cabin_c"])
     h_inside = zone["h_inside_w_m2_k"]
-    wall = zone["wall"]
-    areas = _wall_areas(zone)
-    enabled, _ = active_fins(wall)
-    fins = [(fin, fin_properties(fin, h_inside)) for fin in enabled]
-    fin_conductance = fsum(values[-1] for _, values in fins)
+    structure = zone["wall"]["structure"]
+    struct_settings = StructureSettings(resistance_tolerance=settings.h_tolerance, max_iterations=settings.max_iterations)
+    band_area = fsum(band["area_m2"] for band in structure["bands"])
     radiation = zone.get("inner_radiation")
-    insulated_area, source_wall_area, receiver_area = _surface_areas(areas.ordinary, radiation, label)
+    insulated_area, source_wall_area, receiver_area = _surface_areas(band_area, radiation, label)
     source_conductance = h_inside * source_wall_area
+    scale = receiver_area / band_area if band_area else 0.0
+
+    def wall_heat(t_hot: float, t_cold: float, area: float | None = None) -> float:
+        """Wall heat for a trial surface temperature, optionally for part of the area."""
+        total = structure_total(structure, t_hot, t_cold, h_inside, struct_settings)
+        return total if area is None or not band_area else total * area / band_area
+
+    def receiver_heat(t_hot: float, t_surface: float, area: float) -> float:
+        """Conduction to the lining surface at a trial temperature (no interior film)."""
+        return structure_surface_heat(structure, t_hot, t_surface, area, struct_settings)
 
     def skin_heat(skin_c: float) -> float:
-        """Evaluate the opaque paths during the exterior skin solve."""
-        opaque = solve_path(wall["layers"], insulated_area, skin_c, cabin, settings,
-                            h_right=h_inside, label=label, trial=True)
-        exchange = _inner_radiation(zone, insulated_area, receiver_area, opaque, skin_c, cabin, settings, label, trial=True)
+        """Evaluate the opaque wall during the exterior skin solve."""
         exchange_skin_w = 0.0
+        exchange = _inner_radiation(
+            zone, insulated_area, receiver_area, wall_heat(skin_c, cabin) * scale, skin_c, cabin,
+            settings, label, trial=True, wall_heat=wall_heat, receiver_heat=receiver_heat,
+        )
         if exchange is not None:
             final = exchange.iterations[-1]
             exchange_skin_w = final["skin_flux_w"] - exchange.baseline_w
             if source_wall_area:
                 exchange_skin_w += final["radiation_w"]
-        return fsum((opaque.heat_w, (fin_conductance + source_conductance) * (skin_c - cabin), exchange_skin_w))
+        return fsum((wall_heat(skin_c, cabin), source_conductance * (skin_c - cabin), exchange_skin_w))
 
     bounds = [cabin]
     if radiation and radiation.get("source_c") is not None:
         bounds.append(radiation["source_c"])
-    skin, steps = _boundary(scenario, areas.opaque, bounds, skin_heat, settings, label)
+    skin, steps = _boundary(scenario, band_area, bounds, skin_heat, settings, label)
     loads = dict.fromkeys(LOAD_NAMES, 0.0)
-    steps.append(_step(
-        "wall.area", "wall", "普通外壁净面积", "公式文档 §3.1，印刷页 64–66",
-        "A_普通 = A_毛壁 − A_窗 − (Σ N_f b_f w_f − A_交叠)",
-        f"{areas.gross:.12g} m² − {areas.glazing:.12g} m² − ({areas.footprints:.12g} m² − {areas.overlap:.12g} m²)",
-        areas.ordinary, "m²",
-    ))
-    wall_result = _record_path(
-        steps, "wall.ordinary", "wall", "普通绝热外壁", wall["layers"], insulated_area,
-        skin, cabin, settings, h_right=h_inside, label=label,
-    )
-    source_heat_w = source_conductance * (skin - cabin)
-    if source_wall_area:
-        steps.extend([
-            _step("wall.insulated.area", "wall", "普通绝热外壁面积", "教材例 3-1，印刷页 85–86",
-                  "A_绝热 = A_普通 − A_u", f"{areas.ordinary:.12g} m² − {source_wall_area:.12g} m²", insulated_area, "m²"),
-            _step("wall.uninsulated.heat", "wall", "非绝热壁面对流", "教材 (3-6) 与例 3-1，印刷页 65、85–86",
-                  "Φ_u = h_c A_u(t_s − t_c)",
-                  f"{h_inside:.12g} W/(m²·K) × {source_wall_area:.12g} m² × ({skin:.12g} − {cabin:.12g}) K",
-                  source_heat_w, "W"),
-        ])
-    fin_heats = [_record_fin(steps, index, fin, values, h_inside, skin, cabin)
-                 for index, (fin, values) in enumerate(fins, 1)]
-    wall_heats = [wall_result.heat_w, source_heat_w, *fin_heats]
-    loads["wall"] = fsum(wall_heats)
-    steps.append(_step(
-        "wall.total", "wall", "舱外壁传热合计", "教材 (3-11)–(3-12)，印刷页 66",
-        "Φ_W = Φ_绝热 + Φ_u + Σ Φ_f", _sum_terms(wall_heats), loads["wall"], "W",
-    ))
+    result = structure_compute(structure, skin, cabin, h_inside, struct_settings)
+    loads["wall"] = result["total_w"]
+    steps.extend(result["steps"])
     _record_glazing(steps, loads, zone.get("glazing", []), scenario, skin, cabin, h_inside, settings, label,
                     projection_overrides=override.get("window_projection_m2", {}))
-    _record_floor(steps, loads, zone, scenario, override, cabin, settings, label)
-    _record_radiation(steps, loads, zone, insulated_area, receiver_area, wall_result, skin, cabin, settings, label)
+    _record_radiation(steps, loads, zone, insulated_area, receiver_area, wall_heat(skin, cabin) * scale,
+                      skin, cabin, settings, label, wall_heat=wall_heat, receiver_heat=receiver_heat)
     _record_internal(steps, loads, zone, override, cabin, label)
     return {
         "zone_id": zone_id, "name": zone["name"], "skin_c": skin, "cabin_c": cabin,
@@ -303,10 +256,9 @@ def _record_path(
     steps: list[dict], prefix: str, section: str, title: str, layers: list[dict],
     area: float, left_c: float, right_c: float, settings: SolverSettings, *, label: str,
     h_left: float | None = None, h_right: float | None = None,
-    solution: PathResult | None = None,
 ) -> PathResult:
     """Solve one path and record all layer resistances and temperature boundaries."""
-    result = solution if solution is not None else solve_path(
+    result = solve_path(
         layers, area, left_c, right_c, settings, h_left=h_left, h_right=h_right, label=f"{label}, {title}",
     )
     if area == 0:
@@ -366,7 +318,6 @@ def _record_path(
         "wall": "教材 (3-5)–(3-6)，印刷页 65",
         "glazing": "教材 (3-6)，印刷页 65",
         "partition": "教材 (3-43) 的一维串联项，印刷页 74–75",
-        "floor": "教材 (3-47)–(3-48) 的串联路径，印刷页 75–76",
         "radiation": "公式文档 §5，蒙皮至辐射接收面，关联教材 (3-59)–(3-60)",
     }
     steps.append(_step(
@@ -376,42 +327,6 @@ def _record_path(
         result.heat_w, "W",
     ))
     return result
-
-
-def _record_fin(
-    steps: list[dict], index: int, fin: dict, properties: tuple[float, float, float, float, float],
-    h_inside: float, skin_c: float, cabin_c: float,
-) -> float:
-    """Record one fin family's film, geometry, efficiency, and signed heat."""
-    coefficient, parameter, efficiency, area, conductance = properties
-    coating = fin.get("insulation_thickness_m", 0.0)
-    coating_term = f"{coating:.12g} m / ({fin['insulation_conductivity_w_m_k']:.12g} W/(m·K))" if coating else "0 m²·K/W"
-    name = fin["name"]
-    base = f"wall.fin.{index}"
-    heat = conductance * (skin_c - cabin_c)
-    steps.extend([
-        _step(f"{base}.footprint", "wall", f"{name} · 占位面积", "公式文档 §3.1 的分区口径",
-              "A_base = N_f·b·w", f"{fin['count']} × {fin['span_m']:.12g} m × {fin['base_width_m']:.12g} m",
-              fin["count"] * fin["span_m"] * fin["base_width_m"], "m²"),
-        _step(f"{base}.film", "wall", f"{name} · 等效换热系数", "教材 (3-8)，印刷页 66",
-              "K_f = 1/(1/h_c + δ_i/λ_i)", f"1 / [1 / ({h_inside:.12g} W/(m²·K)) + {coating_term}]",
-              coefficient, "W/(m²·K)"),
-        _step(f"{base}.parameter", "wall", f"{name} · 肋片参数", "教材 (3-10)，印刷页 66",
-              "m_f = √[2K_f/(δ·λ)]",
-              f"√[2 × {coefficient:.12g} W/(m²·K) / ({fin['thickness_m']:.12g} m × "
-              f"{fin['conductivity_w_m_k']:.12g} W/(m·K))]", parameter, "m⁻¹"),
-        _step(f"{base}.efficiency", "wall", f"{name} · 肋片效率", "教材 (3-9)，印刷页 66",
-              "η_f = tanh(m_f L)/(m_f L)",
-              f"m_f L = {parameter:.12g} m⁻¹ × {fin['height_m']:.12g} m；极限 η_f(0) = 1", efficiency, "1"),
-        _step(f"{base}.area", "wall", f"{name} · 单件散热面积", "教材例 3-1，印刷页 86",
-              "A_f = 2(b + δ)L",
-              f"2 × ({fin['span_m']:.12g} + {fin['thickness_m']:.12g}) m × {fin['height_m']:.12g} m", area, "m²"),
-        _step(f"{base}.heat", "wall", f"{name} · 热桥载荷", "教材 (3-7)、(3-11)，印刷页 66",
-              "Φ_f = N_f K_f A_f η_f(t_s − t_c)",
-              f"{fin['count']} × {coefficient:.12g} W/(m²·K) × {area:.12g} m² × {efficiency:.12g} × "
-              f"({skin_c:.12g} − {cabin_c:.12g}) K", heat, "W"),
-    ])
-    return heat
 
 
 def _record_glazing(
@@ -496,25 +411,10 @@ def _solar_source(scenario: dict) -> str:
     return f"（辐照来源 {source}）" if source else ""
 
 
-def _record_floor(
-    steps: list[dict], loads: dict, zone: dict, scenario: dict, override: dict,
-    cabin: float, settings: SolverSettings, label: str,
-) -> None:
-    """Record conduction from the below-floor air through the floor and carpet."""
-    floor = zone.get("floor")
-    if not floor:
-        return
-    below = override.get("below_c", scenario.get("below_c"))
-    if below is None:
-        raise ThermalError(f"{label}: the floor requires below_c in the scenario or zone overrides")
-    result = _record_path(steps, "floor", "floor", "地板及毛毯", floor["layers"], floor["area_m2"], below, cabin,
-                          settings, h_left=floor["h_below_w_m2_k"], h_right=zone["h_inside_w_m2_k"], label=label)
-    loads["floor"] = result.heat_w
-
-
 def _inner_radiation(
-    zone: dict, insulated_area: float, receiver_area: float, baseline: PathResult, skin_c: float,
-    cabin_c: float, settings: SolverSettings, label: str, *, trial: bool = False,
+    zone: dict, insulated_area: float, receiver_area: float, baseline_w: float, skin_c: float,
+    cabin_c: float, settings: SolverSettings, label: str, *, wall_heat, receiver_heat=None,
+    trial: bool = False,
 ) -> RadiationBalance | None:
     """Close steady long-wave irradiation at the portion of wall receiving it."""
     spec = zone.get("inner_radiation")
@@ -523,46 +423,44 @@ def _inner_radiation(
     source_c = spec.get("source_c", skin_c)
     source_k = source_c + CELSIUS_ZERO_K
     inside_conductance = zone["h_inside_w_m2_k"] * receiver_area
-    layers = zone["wall"]["layers"]
-    baseline_w = baseline.heat_w * (receiver_area / insulated_area)
+
+    def receiving_heat(t_cold: float) -> float:
+        """Conduction through the receiving wall at a trial surface temperature."""
+        if receiver_heat is not None:
+            return receiver_heat(skin_c, t_cold, receiver_area)
+        return wall_heat(skin_c, t_cold, receiver_area)
 
     def balance(receiver_c: float) -> Iteration:
         """Evaluate receiving-surface conduction, radiation, and convection."""
-        wall_heat = solve_path(layers, receiver_area, skin_c, receiver_c, settings,
-                               label=f"{label}, radiation receiving wall", trial=True).heat_w
+        wall_heat_w = receiving_heat(receiver_c)
         h_r = radiative_coefficient(source_k, receiver_c + CELSIUS_ZERO_K, spec["emissivity"])
         exchange_w = h_r * spec["source_area_m2"] * (source_c - receiver_c)
         air_w = inside_conductance * (receiver_c - cabin_c)
         return {
             "receiver_c": receiver_c, "h_r_w_m2_k": h_r,
-            "skin_flux_w": wall_heat, "radiation_w": exchange_w, "air_w": air_w,
-            "residual_w": fsum((wall_heat, exchange_w, -air_w)),
+            "skin_flux_w": wall_heat_w, "radiation_w": exchange_w, "air_w": air_w,
+            "residual_w": fsum((wall_heat_w, exchange_w, -air_w)),
         }
 
     bounds = [source_c, skin_c, cabin_c]
     temperature, history = solve_surface(balance, min(bounds), max(bounds), settings, f"{label}, cabin radiation")
-    receiving_path = None if trial else solve_path(
-        layers, receiver_area, skin_c, temperature, settings, label=f"{label}, radiation receiving wall",
-    )
-    return RadiationBalance(source_c, baseline_w, history, receiving_path)
+    return RadiationBalance(source_c, baseline_w, history)
 
 
 def _record_radiation(
-    steps: list[dict], loads: dict, zone: dict, insulated_area: float, receiver_area: float, baseline: PathResult,
-    skin: float, cabin: float, settings: SolverSettings, label: str,
+    steps: list[dict], loads: dict, zone: dict, insulated_area: float, receiver_area: float,
+    baseline: float, skin: float, cabin: float, settings: SolverSettings, label: str, *, wall_heat,
+    receiver_heat=None,
 ) -> None:
     """Report the receiving-node balance and separate it from baseline wall conduction."""
-    result = _inner_radiation(zone, insulated_area, receiver_area, baseline, skin, cabin, settings, label)
+    result = _inner_radiation(zone, insulated_area, receiver_area, baseline, skin, cabin, settings, label,
+                              wall_heat=wall_heat, receiver_heat=receiver_heat)
     if result is None:
         return
     loads["radiation"] = result.increment_w
     spec = zone["inner_radiation"]
     final = result.iterations[-1]
-    _record_path(
-        steps, "radiation.wall", "radiation", "蒙皮至辐射接收面", zone["wall"]["layers"],
-        receiver_area, skin, final["receiver_c"], settings,
-        label=label, solution=result.receiving_path,
-    )
+
     source_note = "独立给定边界，源面热量单独维持" if "source_c" in spec else "舱内非绝热蒙皮，源面与蒙皮热平衡相连"
     steps.append(_step(
         "radiation.receiver", "radiation", "绝热接收壁面温度", "教材 (3-59)–(3-60)，印刷页 76–77，联立接收壁面平衡",
@@ -611,11 +509,15 @@ def _record_internal(steps: list[dict], loads: dict, zone: dict, override: dict,
     ])
 
 
-def _partition_load(partition: dict, zones: dict, results: dict, settings: SolverSettings) -> None:
-    """Use a single partition solution and apply it to both cabins with opposite signs."""
+def _partition_load(partition: dict, zones: dict, results: dict, settings: SolverSettings,
+                    ambient_c: float = 0.0) -> None:
+    """Solve one partition; an ``ambient`` side exchanges heat with outside air only."""
     left = partition["from_zone"]
-    right = partition["to_zone"]
+    right = partition.get("to_zone")
     left_result = results[left]
+    if right == "ambient":
+        _ambient_partition(partition, left, left_result, zones[left], settings, ambient_c)
+        return
     right_result = results[right]
     partition_id = partition["id"]
     prefix = f"partition.{partition_id}"
@@ -635,6 +537,29 @@ def _partition_load(partition: dict, zones: dict, results: dict, settings: Solve
             f"{prefix}.into_zone", "partition", f"{title} · 流入本舱的热量", "分舱控制体，教材 (3-1)",
             "Φ_本舱 = s·Φ_隔舱壁", f"{sign:+d} × ({path.heat_w:.12g} W)", into_zone, "W",
         ))
+
+
+
+def _ambient_partition(partition: dict, zone_id: str, result: dict, zone: dict,
+                       settings: SolverSettings, ambient_c: float) -> None:
+    """Partition whose outer face sees the ambient air instead of another zone."""
+    partition_id = partition["id"]
+    prefix = f"partition.{partition_id}"
+    title = f"端隔板 {partition_id}（{zone_id} → 外界）"
+    calc_steps = []
+    h_outside = partition.get("h_outside_w_m2_k", 7.0)
+    path = _record_path(
+        calc_steps, prefix, "partition", title, partition["layers"], partition["area_m2"],
+        result["cabin_c"], ambient_c, settings, h_left=zone["h_inside_w_m2_k"],
+        h_right=h_outside, label=f"Partition {partition_id!r}",
+    )
+    into_zone = -path.heat_w
+    result["loads_w"]["partition"] += into_zone
+    result["steps"].extend(calc_steps)
+    result["steps"].append(_step(
+        f"{prefix}.into_zone", "partition", f"{title} · 流入本舱的热量", "分舱控制体，教材 (3-1)",
+        "Φ_本舱 = Φ_隔板", f"{into_zone:.12g} W", into_zone, "W",
+    ))
 
 
 def _sum_terms(values: list[float]) -> str:

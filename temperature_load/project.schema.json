@@ -35,205 +35,15 @@
   },
   "additionalProperties": false,
   "$defs": {
-    "layer": {
-      "type": "object",
-      "title": "材料层",
-      "required": [
-        "type",
-        "name",
-        "thickness_m",
-        "conductivity_w_m_k"
-      ],
-      "properties": {
-        "type": {
-          "type": "string",
-          "title": "层类型",
-          "enum": [
-            "solid",
-            "gap"
-          ],
-          "default": "solid"
-        },
-        "name": {
-          "type": "string",
-          "title": "材料或气隙名称",
-          "minLength": 1
-        },
-        "thickness_m": {
-          "type": "number",
-          "title": "厚度（m）",
-          "exclusiveMinimum": 0
-        },
-        "conductivity_w_m_k": {
-          "type": "number",
-          "title": "导热系数（W/m·K）",
-          "exclusiveMinimum": 0
-        },
-        "emissivity_hot": {
-          "type": "number",
-          "title": "外侧发射率",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "emissivity_cold": {
-          "type": "number",
-          "title": "内侧发射率",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "mode": {
-          "type": "string",
-          "title": "气隙换热方法",
-          "enum": [
-            "conductive",
-            "correlation",
-            "fixed"
-          ],
-          "default": "conductive"
-        },
-        "fixed_h_w_m2_k": {
-          "type": "number",
-          "title": "已知导热和对流系数（W/m²·K）",
-          "exclusiveMinimum": 0
-        },
-        "orientation": {
-          "type": "string",
-          "title": "夹层方向（按向舱内传热时）",
-          "enum": [
-            "vertical",
-            "horizontal_hot_below",
-            "horizontal_hot_above"
-          ],
-          "default": "vertical"
-        },
-        "height_m": {
-          "type": "number",
-          "title": "气隙高度（m）",
-          "exclusiveMinimum": 0
-        },
-        "nu_m2_s": {
-          "type": "number",
-          "title": "运动黏度（m²/s）",
-          "exclusiveMinimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "if": {"properties": {"type": {"const": "gap"}}},
-      "then": {
-        "required": ["emissivity_hot", "emissivity_cold", "mode"],
-        "allOf": [
-          {
-            "if": {"properties": {"mode": {"const": "fixed"}}},
-            "then": {"required": ["fixed_h_w_m2_k"]}
-          },
-          {
-            "if": {"properties": {"mode": {"const": "correlation"}}},
-            "then": {"required": ["orientation", "height_m", "nu_m2_s"]}
-          }
-        ]
-      }
-    },
-    "fin": {
-      "type": "object",
-      "title": "框桁",
-      "required": [
-        "name",
-        "count",
-        "span_m",
-        "height_m",
-        "thickness_m",
-        "conductivity_w_m_k",
-        "base_width_m"
-      ],
-      "properties": {
-        "name": {
-          "type": "string",
-          "title": "框桁类型",
-          "minLength": 1
-        },
-        "enabled": {
-          "type": "boolean",
-          "title": "计入框桁计算",
-          "default": true
-        },
-        "count": {
-          "type": "integer",
-          "title": "数量",
-          "minimum": 0,
-          "default": 0
-        },
-        "span_m": {
-          "type": "number",
-          "title": "单件沿向长度 b（m）",
-          "exclusiveMinimum": 0
-        },
-        "height_m": {
-          "type": "number",
-          "title": "肋片高度 L（m）",
-          "exclusiveMinimum": 0
-        },
-        "thickness_m": {
-          "type": "number",
-          "title": "导热厚度 δ（m）",
-          "exclusiveMinimum": 0
-        },
-        "conductivity_w_m_k": {
-          "type": "number",
-          "title": "导热系数（W/m·K）",
-          "exclusiveMinimum": 0
-        },
-        "base_width_m": {
-          "type": "number",
-          "title": "占位宽度（m）",
-          "exclusiveMinimum": 0
-        },
-        "insulation_thickness_m": {
-          "type": "number",
-          "title": "肋片包覆厚度（m）",
-          "minimum": 0
-        },
-        "insulation_conductivity_w_m_k": {
-          "type": "number",
-          "title": "包覆导热系数（W/m·K）",
-          "exclusiveMinimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
     "wall": {
       "type": "object",
       "title": "外壁",
       "required": [
-        "area_m2",
-        "layers"
+        "structure"
       ],
       "properties": {
-        "area_m2": {
-          "type": "number",
-          "title": "毛外壁面积，含窗和框桁占位（m²）",
-          "exclusiveMinimum": 0
-        },
-        "layers": {
-          "type": "array",
-          "title": "材料和气隙（外到内）",
-          "items": {
-            "$ref": "#/$defs/layer"
-          },
-          "minItems": 1
-        },
-        "fins": {
-          "type": "array",
-          "title": "框桁",
-          "items": {
-            "$ref": "#/$defs/fin"
-          },
-          "minItems": 0
-        },
-        "fin_overlap_m2": {
-          "type": "number",
-          "title": "框与桁重叠占位（m²）",
-          "minimum": 0,
-          "default": 0
+        "structure": {
+          "$ref": "#/$defs/structure"
         }
       },
       "additionalProperties": false
@@ -318,40 +128,17 @@
       },
       "additionalProperties": false,
       "oneOf": [
-        {"required": ["transmittance"]},
-        {"required": ["optical_layers"]}
-      ]
-    },
-    "floor": {
-      "type": "object",
-      "title": "双层地板",
-      "required": [
-        "area_m2",
-        "layers",
-        "h_below_w_m2_k"
-      ],
-      "properties": {
-        "area_m2": {
-          "type": "number",
-          "title": "地板面积（m²）",
-          "exclusiveMinimum": 0
+        {
+          "required": [
+            "transmittance"
+          ]
         },
-        "h_below_w_m2_k": {
-          "type": "number",
-          "title": "腹舱空气膜系数（W/m²·K）",
-          "exclusiveMinimum": 0
-        },
-        "layers": {
-          "type": "array",
-          "title": "地板、毛毯（从下到上）",
-          "items": {
-            "$ref": "#/$defs/layer"
-          },
-          "minItems": 2,
-          "maxItems": 2
+        {
+          "required": [
+            "optical_layers"
+          ]
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "radiation": {
       "type": "object",
@@ -434,9 +221,6 @@
           },
           "minItems": 0
         },
-        "floor": {
-          "$ref": "#/$defs/floor"
-        },
         "inner_radiation": {
           "$ref": "#/$defs/radiation"
         },
@@ -508,8 +292,17 @@
         },
         "to_zone": {
           "type": "string",
-          "title": "内侧舱段 ID",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          "title": "内侧舱段 ID，或 ambient 表示外侧为环境",
+          "anyOf": [
+            {
+              "const": "ambient",
+              "title": "外界环境"
+            },
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+            }
+          ]
         },
         "area_m2": {
           "type": "number",
@@ -523,6 +316,12 @@
             "$ref": "#/$defs/layer"
           },
           "minItems": 1
+        },
+        "h_outside_w_m2_k": {
+          "type": "number",
+          "title": "外侧对流换热系数（ambient 时使用）",
+          "exclusiveMinimum": 0,
+          "default": 7.0
         }
       },
       "additionalProperties": false
@@ -589,11 +388,6 @@
           "title": "舱内设定温度（°C）",
           "minimum": -273.149
         },
-        "below_c": {
-          "type": "number",
-          "title": "地板下方空气温度（°C）",
-          "minimum": -273.149
-        },
         "crew": {
           "type": "integer",
           "title": "驾驶机组人数",
@@ -655,7 +449,7 @@
           "type": "number",
           "title": "换热系数绝对容差（W/m²·K）",
           "exclusiveMinimum": 0,
-          "default": 0.000001
+          "default": 1e-06
         },
         "heat_tolerance_w": {
           "type": "number",
@@ -717,11 +511,6 @@
         "cabin_c": {
           "type": "number",
           "title": "默认舱内温度（°C）",
-          "minimum": -273.149
-        },
-        "below_c": {
-          "type": "number",
-          "title": "默认地板下方温度（°C）",
           "minimum": -273.149
         },
         "mach": {
@@ -810,15 +599,44 @@
         }
       },
       "additionalProperties": false,
-      "not": {"required": ["solar_profile_id", "solar_w_m2"]},
-      "if": {"not": {"required": ["skin_c"]}},
+      "not": {
+        "required": [
+          "solar_profile_id",
+          "solar_w_m2"
+        ]
+      },
+      "if": {
+        "not": {
+          "required": [
+            "skin_c"
+          ]
+        }
+      },
       "then": {
-        "if": {"properties": {"mode": {"const": "ground"}}},
-        "then": {"required": ["h_outside_w_m2_k"]},
+        "if": {
+          "properties": {
+            "mode": {
+              "const": "ground"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "h_outside_w_m2_k"
+          ]
+        },
         "else": {
           "oneOf": [
-            {"required": ["mach"]},
-            {"required": ["true_airspeed_m_s"]}
+            {
+              "required": [
+                "mach"
+              ]
+            },
+            {
+              "required": [
+                "true_airspeed_m_s"
+              ]
+            }
           ]
         }
       }
@@ -928,6 +746,361 @@
         }
       },
       "additionalProperties": false
+    },
+    "band": {
+      "type": "object",
+      "title": "外壁分带",
+      "required": [
+        "id",
+        "area_m2",
+        "skin_insulation_m",
+        "frame_insulation_m"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "title": "分带标识",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "title": "分带名称"
+        },
+        "area_m2": {
+          "type": "number",
+          "title": "蒙皮面积（m²）",
+          "exclusiveMinimum": 0
+        },
+        "skin_insulation_m": {
+          "type": "number",
+          "title": "蒙皮侧隔热层厚度（m）",
+          "minimum": 0
+        },
+        "frame_insulation_m": {
+          "type": "number",
+          "title": "框桁侧隔热层厚度（m）",
+          "minimum": 0
+        }
+      }
+    },
+    "frame": {
+      "type": "object",
+      "title": "隔框",
+      "required": [
+        "id",
+        "count",
+        "height_m",
+        "thickness_m",
+        "perimeter_m"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "title": "框序号",
+          "minLength": 1
+        },
+        "count": {
+          "type": "integer",
+          "title": "道数",
+          "minimum": 1
+        },
+        "height_m": {
+          "type": "number",
+          "title": "框高（m）",
+          "exclusiveMinimum": 0
+        },
+        "thickness_m": {
+          "type": "number",
+          "title": "框厚（m）",
+          "exclusiveMinimum": 0
+        },
+        "perimeter_m": {
+          "type": "number",
+          "title": "周向长度（m）",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "stringers": {
+      "type": "object",
+      "title": "长桁",
+      "required": [
+        "count",
+        "height_m",
+        "thickness_m",
+        "length_m"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "title": "根数",
+          "minimum": 0
+        },
+        "height_m": {
+          "type": "number",
+          "title": "桁高（m）",
+          "exclusiveMinimum": 0
+        },
+        "thickness_m": {
+          "type": "number",
+          "title": "桁厚（m）",
+          "exclusiveMinimum": 0
+        },
+        "length_m": {
+          "type": "number",
+          "title": "单根长度（m）",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "structure": {
+      "type": "object",
+      "title": "外壁结构",
+      "required": [
+        "depth_m",
+        "skin",
+        "insulation",
+        "liner",
+        "bands",
+        "frames",
+        "stringers"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "depth_m": {
+          "type": "number",
+          "title": "蒙皮至内装饰板深度（m）",
+          "exclusiveMinimum": 0
+        },
+        "skin": {
+          "type": "object",
+          "title": "蒙皮",
+          "required": [
+            "thickness_m",
+            "conductivity_w_m_k"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "thickness_m": {
+              "type": "number",
+              "title": "厚度（m）",
+              "exclusiveMinimum": 0
+            },
+            "conductivity_w_m_k": {
+              "type": "number",
+              "title": "导热系数 W/(m·K)",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "insulation": {
+          "type": "object",
+          "title": "隔热层",
+          "required": [
+            "conductivity_w_m_k"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "conductivity_w_m_k": {
+              "type": "number",
+              "title": "导热系数 W/(m·K)",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "liner": {
+          "type": "object",
+          "title": "内装饰板",
+          "required": [
+            "thickness_m",
+            "conductivity_w_m_k"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "thickness_m": {
+              "type": "number",
+              "title": "厚度（m）",
+              "exclusiveMinimum": 0
+            },
+            "conductivity_w_m_k": {
+              "type": "number",
+              "title": "导热系数 W/(m·K)",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "gap": {
+          "type": "object",
+          "title": "空气夹层表面",
+          "additionalProperties": false,
+          "properties": {
+            "emissivity_hot": {
+              "type": "number",
+              "title": "热侧发射率",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "emissivity_cold": {
+              "type": "number",
+              "title": "冷侧发射率",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "bands": {
+          "type": "array",
+          "title": "分带",
+          "items": {
+            "$ref": "#/$defs/band"
+          },
+          "minItems": 1
+        },
+        "frames": {
+          "type": "array",
+          "title": "隔框",
+          "items": {
+            "$ref": "#/$defs/frame"
+          },
+          "minItems": 0
+        },
+        "stringers": {
+          "$ref": "#/$defs/stringers"
+        }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "title": "材料层",
+      "required": [
+        "type",
+        "name",
+        "thickness_m",
+        "conductivity_w_m_k"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "title": "层类型",
+          "enum": [
+            "solid",
+            "gap"
+          ],
+          "default": "solid"
+        },
+        "name": {
+          "type": "string",
+          "title": "材料或气隙名称",
+          "minLength": 1
+        },
+        "thickness_m": {
+          "type": "number",
+          "title": "厚度（m）",
+          "exclusiveMinimum": 0
+        },
+        "conductivity_w_m_k": {
+          "type": "number",
+          "title": "导热系数（W/m·K）",
+          "exclusiveMinimum": 0
+        },
+        "emissivity_hot": {
+          "type": "number",
+          "title": "外侧发射率",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "emissivity_cold": {
+          "type": "number",
+          "title": "内侧发射率",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mode": {
+          "type": "string",
+          "title": "气隙换热方法",
+          "enum": [
+            "conductive",
+            "correlation",
+            "fixed"
+          ],
+          "default": "conductive"
+        },
+        "fixed_h_w_m2_k": {
+          "type": "number",
+          "title": "已知导热和对流系数（W/m²·K）",
+          "exclusiveMinimum": 0
+        },
+        "orientation": {
+          "type": "string",
+          "title": "夹层方向（按向舱内传热时）",
+          "enum": [
+            "vertical",
+            "horizontal_hot_below",
+            "horizontal_hot_above"
+          ],
+          "default": "vertical"
+        },
+        "height_m": {
+          "type": "number",
+          "title": "气隙高度（m）",
+          "exclusiveMinimum": 0
+        },
+        "nu_m2_s": {
+          "type": "number",
+          "title": "运动黏度（m²/s）",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "type": {
+            "const": "gap"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "emissivity_hot",
+          "emissivity_cold",
+          "mode"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "mode": {
+                  "const": "fixed"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "fixed_h_w_m2_k"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "mode": {
+                  "const": "correlation"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "orientation",
+                "height_m",
+                "nu_m2_s"
+              ]
+            }
+          }
+        ]
+      }
     }
   }
 }

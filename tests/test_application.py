@@ -19,20 +19,15 @@ class ApplicationTests(unittest.TestCase):
         """Use the same checked-in engineering example as the app."""
         self.project = load_project(DEMO_PATH)
 
-    def test_disabled_fin_preserves_dimensions_and_removes_its_heat_path(self) -> None:
-        """A checkbox change has the same physics as omitting its geometry and overlap."""
-        wall = self.project["aircraft"]["zones"][0]["wall"]
-        wall["fins"][1]["enabled"] = False
-        supplied = deepcopy(wall["fins"][1])
-        with_checkbox = calculate_batch(self.project)
-        self.assertEqual(wall["fins"][1], supplied)
-        wall["fins"].pop()
-        wall["fin_overlap_m2"] = 0.0
-        without_fin = calculate_batch(self.project)
-        self.assertEqual(with_checkbox["cases"], without_fin["cases"])
-        wall["fins"][0]["enabled"] = "false"
-        with self.assertRaisesRegex(InputError, r"fins.*enabled.*boolean"):
-            calculate_batch(self.project)
+    def test_removing_a_frame_removes_its_heat_path(self) -> None:
+        """删掉一道框后，该框的热桥从结构传热中消失。"""
+        zone = self.project["aircraft"]["zones"][0]
+        structure = zone["wall"]["structure"]
+        with_frames = calculate_batch(self.project, "design-envelope")["cases"][0]["zones"][0]["loads_w"]["wall"]
+        structure["frames"] = []
+        without_frames = calculate_batch(self.project, "design-envelope")["cases"][0]["zones"][0]["loads_w"]["wall"]
+        self.assertLess(without_frames, with_frames)
+        self.assertGreater(without_frames, 0.0)
 
     def test_geometry_and_profile_are_bound_to_the_selected_version(self) -> None:
         """New materials and solar profiles cannot change existing calculations."""
@@ -40,7 +35,7 @@ class ApplicationTests(unittest.TestCase):
         new = deepcopy(self.project["scenario_sets"][0])
         new["id"] = "new-material"
         new["aircraft"] = deepcopy(self.project["aircraft"])
-        new["aircraft"]["zones"][0]["wall"]["layers"][2]["thickness_m"] = 0.09
+        new["aircraft"]["zones"][0]["wall"]["structure"]["bands"][0]["skin_insulation_m"] = 0.09
         new["solar_profiles"] = deepcopy(self.project["solar_profiles"])
         new["solar_profiles"][0]["points"][0]["solar_w_m2"] = 800
         self.project["scenario_sets"].append(new)
@@ -49,7 +44,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertNotEqual(revision["cases"][0]["total_w"], old["cases"][0]["total_w"])
         exported = selected_project(self.project, revision)
         self.assertEqual(1, len(exported["scenario_sets"]))
-        self.assertEqual(0.09, exported["aircraft"]["zones"][0]["wall"]["layers"][2]["thickness_m"])
+        self.assertEqual(0.09, exported["aircraft"]["zones"][0]["wall"]["structure"]["bands"][0]["skin_insulation_m"])
         self.assertEqual(revision, calculate_batch(exported))
         name, _, word = export_file(self.project, revision, "docx")
         self.assertTrue(name.endswith(".docx"))
