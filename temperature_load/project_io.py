@@ -290,10 +290,15 @@ def validate_project(project: Any) -> dict[str, Any]:
     return project
 
 
-def load_project(source: Path | str) -> dict[str, Any]:
+def load_project(source: Path | str, *, node_registry: Any | None = None) -> dict[str, Any]:
     """Read a project path or decode project JSON text and validate it."""
     text = source.read_text(encoding="utf-8-sig") if isinstance(source, Path) else source
-    return validate_project(parse_json(text))
+    project = parse_json(text)
+    if isinstance(project, dict) and project.get("schema_version") == 2:
+        from .workflow_io import validate_v2_project
+
+        return validate_v2_project(project, node_registry=node_registry)
+    return validate_project(project)
 
 
 def select_version(project: dict[str, Any], set_id: str | None) -> dict[str, Any]:
