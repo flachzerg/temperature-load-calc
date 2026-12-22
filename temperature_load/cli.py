@@ -1,31 +1,41 @@
 """Run the local thermal-load workbench and its agent-facing CLI."""
 
 import argparse
+import json
 import sys
 import traceback
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from temperature_load.application import (
     attach_scenarios, attach_solar_profile, calculate_batch, json_text, write_export,
 )
-from temperature_load.project_io import DEMO_PATH, PROJECT_SCHEMA, InputError, load_project
+from temperature_load.compat import migrate_project
+from temperature_load.project_io import DEMO_PATH, PROJECT_SCHEMA, InputError, load_project, parse_json
 from temperature_load.validation import verify_history
+from temperature_load.workflow import WorkflowError, builtin_node_registry, builtin_strategy_registry, load_plugin_module
+from temperature_load.workflow_application import calculate_workflow, handoff_workflow, workflow_plan, workflow_trace
+from temperature_load.workflow_io import PROJECT_V2_SCHEMA, effective_workflow, workflow_catalog
+from temperature_load.workflow_report import write_workflow_exports
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Declare stable commands and options for batch and interactive use."""
     parser = argparse.ArgumentParser(description="公务机座舱稳态热载荷工作台")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("schema", help="输出工程参数 JSON Schema")
+    schema = commands.add_parser("schema", help="输出工程参数 JSON Schema")
+    schema.add_argument("--version", choices=(1, 2), type=int, default=1, help="Schema 版本")
     commands.add_parser("example", help="输出六工况演示工程 JSON")
     validate = commands.add_parser("validate", help="校验工程并列出可用工况版本")
     validate.add_argument("--project", required=True, help="工程 JSON，- 从标准输入读取")
+    validate.add_argument("--plugin-module", action="append", default=[], help="显式加载本地受信插件模块")
     run = commands.add_parser("run", help="计算一个工况版本，JSON 输出到标准输出")
     run.add_argument("--project", default=str(DEMO_PATH), help="工程 JSON，- 从标准输入读取")
     run.add_argument("--scenario-set", help="工况版本 ID，多版本输入时必填")
     run.add_argument("--out", type=Path, help="新建导出目录，生成 Word、CSV 和 JSON")
     run.add_argument("--json", action="store_true", help="显式请求 JSON，与默认输出相同")
+    run.add_argument("--plugin-module", action="append", default=[], help="显式加载本地受信插件模块")
     formula_document = commands.add_parser("formula-docx", help="从结构化推导生成可编辑的 Word 公式文档")
     formula_source = formula_document.add_mutually_exclusive_group(required=True)
     formula_source.add_argument("--input", help="推导 JSON，- 从标准输入读取")
@@ -55,12 +65,43 @@ def build_parser() -> argparse.ArgumentParser:
     serve = commands.add_parser("serve", help="启动本地网页")
     serve.add_argument("--port", type=int, default=8765, help="IPv4 回环端口，0 自动分配")
     serve.add_argument("--no-browser", action="store_true", help="仅启动服务器")
+    serve.add_argument("--plugin-module", action="append", default=[], help="显式加载本地受信插件模块")
+    workflow = commands.add_parser("workflow", help="运行可插拔计算工作流")
+    workflow_commands = workflow.add_subparsers(dest="workflow_command", required=True)
+    workflow_list = workflow_commands.add_parser("list", help="列出内置工作流、节点和策略")
+    workflow_list.add_argument("--plugin-module", action="append", default=[])
+    workflow_show = workflow_commands.add_parser("show", help="显示项目工作流定义")
+    workflow_show.add_argument("--project", default=str(DEMO_PATH))
+    workflow_show.add_argument("--plugin-module", action="append", default=[])
+    workflow_validate = workflow_commands.add_parser("validate", help="校验工作流拓扑和端口契约")
+    workflow_validate.add_argument("--project", required=True)
+    workflow_validate.add_argument("--plugin-module", action="append", default=[])
+    workflow_run = workflow_commands.add_parser("run", help="运行 v2 工作流并导出计算书")
+    workflow_run.add_argument("--project", default=str(Path("examples") / "handoff_cabin_20261220.json"))
+    workflow_run.add_argument("--workflow", default="handoff-cabin-20261220")
+    workflow_run.add_argument("--scenario-set", default="handoff_envelope_82")
+    workflow_run.add_argument("--scenario")
+    workflow_run.add_argument("--out", type=Path)
+    workflow_run.add_argument("--solar-strategy", choices=("max_projection_scan_1deg", "side_independent", "direct_projection"))
+    workflow_run.add_argument("--plugin-module", action="append", default=[])
+    workflow_trace_command = workflow_commands.add_parser("trace", help="查询 WorkflowResult 节点 trace")
+    workflow_trace_command.add_argument("--result", required=True, type=Path)
+    workflow_trace_command.add_argument("--node", required=True)
+    workflow_trace_command.add_argument("--scenario")
+    workflow_trace_command.add_argument("--plugin-module", action="append", default=[])
+    migrate = commands.add_parser("migrate", help="保守迁移 v1 工程到 v2")
+    migrate.add_argument("--project", required=True)
+    migrate.add_argument("--to", required=True, type=int, choices=(2,))
+    migrate.add_argument("--out", required=True, type=Path)
+    migrate.add_argument("--area-basis", required=True)
+    migrate.add_argument("--profile", required=True, dest="migration_profile")
+    migrate.add_argument("--plugin-module", action="append", default=[])
     return parser
 
 
-def read_project_argument(argument: str) -> dict[str, Any]:
+def read_project_argument(argument: str, node_registry: Any | None = None) -> dict[str, Any]:
     """Load a path or a UTF-8 project piped through standard input."""
-    return load_project(sys.stdin.read() if argument == "-" else Path(argument))
+    return load_project(sys.stdin.read() if argument == "-" else Path(argument), node_registry=node_registry)
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -70,14 +111,15 @@ def execute(args: argparse.Namespace) -> int:
 
         if not 0 <= args.port <= 65535:
             raise InputError(f"Port must be in [0, 65535]; received {args.port!r}")
-        serve(args.port, browser=not args.no_browser)
+        serve(args.port, browser=not args.no_browser, plugin_modules=args.plugin_module)
         return 0
     if args.command == "schema":
-        result = PROJECT_SCHEMA
+        result = PROJECT_SCHEMA if args.version == 1 else PROJECT_V2_SCHEMA
     elif args.command == "example":
         result = load_project(DEMO_PATH)
     elif args.command == "validate":
-        project = read_project_argument(args.project)
+        _, node_registry, _ = _load_plugin_registries(getattr(args, "plugin_module", []))
+        project = read_project_argument(args.project, node_registry=node_registry)
         result = {
             "valid": True, "schema_version": project["schema_version"],
             "scenario_sets": [
@@ -98,10 +140,52 @@ def execute(args: argparse.Namespace) -> int:
             with args.out.open("x", encoding="utf-8") as output:
                 output.write(json_text(result))
     elif args.command == "run":
-        project = read_project_argument(args.project)
+        _, node_registry, _ = _load_plugin_registries(getattr(args, "plugin_module", []))
+        project = read_project_argument(args.project, node_registry=node_registry)
         result = calculate_batch(project, args.scenario_set)
         if args.out:
             write_export(project, result, args.out)
+    elif args.command == "workflow":
+        plugin_records, node_registry, strategy_registry = _load_plugin_registries(getattr(args, "plugin_module", []))
+        if args.workflow_command == "list":
+            result = workflow_catalog(node_registry, strategy_registry)
+            result["plugins"] = plugin_records
+        elif args.workflow_command == "show":
+            project = read_project_argument(args.project, node_registry=node_registry)
+            result = effective_workflow(project, node_registry=node_registry)
+            result = {"workflow": result, "plugins": plugin_records}
+        elif args.workflow_command == "validate":
+            project = read_project_argument(args.project, node_registry=node_registry)
+            workflow = effective_workflow(project, node_registry=node_registry)
+            report = workflow_plan(project, workflow, node_registry=node_registry, strategy_registry=strategy_registry)
+            report.pop("plan")
+            report["plugins"] = plugin_records
+            result = report
+            if not report["valid"]:
+                return _write_json_result(result, 1)
+        elif args.workflow_command == "run":
+            project = read_project_argument(args.project, node_registry=node_registry)
+            workflow = deepcopy(project.get("workflow") or handoff_workflow())
+            if args.workflow != workflow.get("id"):
+                raise InputError(f"workflow: project workflow is {workflow.get('id')!r}, requested {args.workflow!r}")
+            if args.solar_strategy is not None:
+                workflow.setdefault("strategies", {})["solar.effective_area"] = args.solar_strategy
+            result = calculate_workflow(
+                project, workflow, args.scenario_set, args.scenario,
+                node_registry=node_registry, strategy_registry=strategy_registry,
+            )
+            result["plugins"] = plugin_records
+            if args.out:
+                write_workflow_exports(project, result, args.out)
+        else:
+            content = json.loads(args.result.read_text(encoding="utf-8"))
+            result = workflow_trace(content, args.node, args.scenario)
+            result["plugins"] = plugin_records
+    elif args.command == "migrate":
+        project = read_project_argument(args.project)
+        result = migrate_project(project, area_basis=args.area_basis, migration_profile=args.migration_profile)
+        with args.out.open("x", encoding="utf-8") as output:
+            output.write(json_text(result))
     elif args.command == "formula-docx":
         from temperature_load.derivation import DERIVATION_SCHEMA, load_derivation
 
@@ -156,6 +240,25 @@ def main() -> int:
     args = build_parser().parse_args()
     try:
         return execute(args)
-    except (InputError, OSError) as error:
+    except (InputError, OSError, WorkflowError) as error:
         traceback.print_exception(error)
         return 2
+
+
+def _load_plugin_registries(module_names: list[str]) -> tuple[list[dict[str, Any]], Any, Any]:
+    """Load explicitly named plugins into fresh registries and return records with registries."""
+    nodes = builtin_node_registry()
+    strategies = builtin_strategy_registry()
+    records = [load_plugin_module(name, nodes, strategies) for name in module_names]
+    return records, nodes, strategies
+
+
+def _load_plugins(module_names: list[str]) -> list[dict[str, Any]]:
+    """Load explicitly named plugins and return file-hash records."""
+    return _load_plugin_registries(module_names)[0]
+
+
+def _write_json_result(result: dict[str, Any], status: int = 0) -> int:
+    """Write one JSON command result and return its requested exit status."""
+    sys.stdout.write(json_text(result))
+    return status
