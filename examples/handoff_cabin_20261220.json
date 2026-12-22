@@ -1,0 +1,1257 @@
+{
+  "schema_version": 2,
+  "aircraft": {
+    "name": "脱敏座舱结构演示机",
+    "model_id": "handoff.cabin_structure_20261220",
+    "segments": [
+      {
+        "id": "A",
+        "name": "驾驶舱",
+        "aggregate": "cockpit",
+        "frame_range": [
+          4,
+          11
+        ],
+        "opaque_skin_area_m2": 18.272,
+        "stringer_count": 54
+      },
+      {
+        "id": "B",
+        "name": "客舱前中段",
+        "aggregate": "cabin",
+        "frame_range": [
+          11,
+          16
+        ],
+        "opaque_skin_area_m2": 20.34,
+        "stringer_count": 54
+      },
+      {
+        "id": "C",
+        "name": "客舱气密地板段",
+        "aggregate": "cabin",
+        "frame_range": [
+          16,
+          23
+        ],
+        "opaque_skin_area_m2": 22.5,
+        "stringer_count": 36,
+        "has_airtight_floor": true
+      },
+      {
+        "id": "D",
+        "name": "客舱后段",
+        "aggregate": "cabin",
+        "frame_range": [
+          23,
+          26
+        ],
+        "opaque_skin_area_m2": 16.6,
+        "stringer_count": 54
+      }
+    ],
+    "frame_range": {
+      "first": 4,
+      "last": 26
+    },
+    "insulation": {
+      "nominal_thickness_m": 0.0508,
+      "conductivity_w_m_k": 0.038
+    },
+    "inside_convection_w_m2_k": 12.354,
+    "sources": [
+      {
+        "id": "sanitized-handoff-derived",
+        "visibility": "public",
+        "description": "脱敏派生演示参数"
+      }
+    ],
+    "assumptions": [
+      "电子设备参考版未计入",
+      "冷天人员显热使用 0.2 修正",
+      "公开示例不包含客户实测资料"
+    ]
+  },
+  "workflow": {
+    "id": "handoff-cabin-20261220",
+    "version": 1,
+    "preset": "handoff-cabin-20261220",
+    "nodes": [
+      {
+        "id": "n01",
+        "type": "geometry.layout",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n02",
+        "type": "surface.inventory",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n03",
+        "type": "geometry.frame_stringer",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n04",
+        "type": "surface.net_area",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n05",
+        "type": "structure.band_map",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n06",
+        "type": "structure.fin_region",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n07",
+        "type": "structure.skin_band",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n08",
+        "type": "boundary.materials",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n09",
+        "type": "branch.floor_gate",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n10",
+        "type": "floor.boundary",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n11",
+        "type": "floor.fin_geometry",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n12",
+        "type": "floor.solve",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n13",
+        "type": "loads.structure",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n14",
+        "type": "glazing.inventory",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n15",
+        "type": "glazing.solve",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n16",
+        "type": "scenario.resolve",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n17",
+        "type": "environment.skin_solar",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n18",
+        "type": "partition.endwall",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n19",
+        "type": "loads.personnel",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n20",
+        "type": "loads.total_balance",
+        "enabled": true,
+        "disabled_reason": ""
+      },
+      {
+        "id": "n22",
+        "type": "loads.equipment",
+        "enabled": false,
+        "disabled_reason": "参考版未计入"
+      },
+      {
+        "id": "n21",
+        "type": "loads.ua",
+        "enabled": true,
+        "disabled_reason": ""
+      }
+    ],
+    "edges": [
+      {
+        "id": "e16_17",
+        "from": "n16.ambient_temperature",
+        "to": "n17.ambient_temperature"
+      },
+      {
+        "id": "e17_07",
+        "from": "n17.skin_temperature",
+        "to": "n07.skin_temperature"
+      },
+      {
+        "id": "e17_06",
+        "from": "n17.skin_temperature",
+        "to": "n06.skin_temperature"
+      },
+      {
+        "id": "e17_15",
+        "from": "n17.skin_temperature",
+        "to": "n15.skin_temperature"
+      },
+      {
+        "id": "e17_18",
+        "from": "n17.skin_temperature",
+        "to": "n18.skin_temperature"
+      },
+      {
+        "id": "e16_07c",
+        "from": "n16.cabin_temperature",
+        "to": "n07.cabin_temperature"
+      },
+      {
+        "id": "e16_06c",
+        "from": "n16.cabin_temperature",
+        "to": "n06.cabin_temperature"
+      },
+      {
+        "id": "e16_15c",
+        "from": "n16.cabin_temperature",
+        "to": "n15.cabin_temperature"
+      },
+      {
+        "id": "e16_18c",
+        "from": "n16.cabin_temperature",
+        "to": "n18.cabin_temperature"
+      },
+      {
+        "id": "e02_04",
+        "from": "n02.opaque_skin_area",
+        "to": "n04.opaque_skin_area"
+      },
+      {
+        "id": "e07_13",
+        "from": "n07.band_heat",
+        "to": "n13.heat_terms"
+      },
+      {
+        "id": "e06_13",
+        "from": "n06.frame_heat",
+        "to": "n13.heat_terms"
+      },
+      {
+        "id": "e12_13",
+        "from": "n12.floor_heat",
+        "to": "n13.heat_terms"
+      },
+      {
+        "id": "e18_13",
+        "from": "n18.endwall_heat",
+        "to": "n13.heat_terms"
+      },
+      {
+        "id": "e15g_13",
+        "from": "n15.glazing_heat",
+        "to": "n13.heat_terms"
+      },
+      {
+        "id": "e13_20",
+        "from": "n13.structural_heat",
+        "to": "n20.heat_terms"
+      },
+      {
+        "id": "e15s_20",
+        "from": "n15.solar_heat",
+        "to": "n20.heat_terms"
+      },
+      {
+        "id": "e19_20",
+        "from": "n19.personnel_heat",
+        "to": "n20.heat_terms"
+      },
+      {
+        "id": "e22_20",
+        "from": "n22.equipment_heat",
+        "to": "n20.heat_terms"
+      },
+      {
+        "id": "e13_21",
+        "from": "n13.structural_heat",
+        "to": "n21.structural_heat"
+      },
+      {
+        "id": "e17_21s",
+        "from": "n17.skin_temperature",
+        "to": "n21.skin_temperature"
+      },
+      {
+        "id": "e16_21c",
+        "from": "n16.cabin_temperature",
+        "to": "n21.cabin_temperature"
+      }
+    ],
+    "strategies": {
+      "skin.boundary": "flight_recovery_table_v1",
+      "gap.transfer": "natural_radiation_v1",
+      "insulation.effective": "compressed_effective_thickness",
+      "solar.effective_area": "max_projection_scan_1deg",
+      "solar.transmittance": "layer_reflection_absorption",
+      "floor.transfer": "double_cavity_fin_v1",
+      "partition.transfer": "endwall_b1_26frame_pressurized",
+      "personnel.sensible": "handoff_cold_factor_0_2",
+      "ua.definition": "per_case_structural_delta_t"
+    },
+    "solver": {
+      "gap_delta_r_tolerance": 1e-07,
+      "max_iterations": 60
+    }
+  },
+  "scenario_sets": [
+    {
+      "id": "handoff_envelope_82",
+      "name": "2026-12-20 交接包 82 工况包线",
+      "source": "脱敏派生演示包",
+      "scenarios": [
+        {
+          "id": "ground-冷天--49--115",
+          "label": "地面 冷天 -49  |  -115 m",
+          "mode": "ground",
+          "altitude_m": -115,
+          "ambient_c": -49,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "冷天 -49",
+          "cold": true
+        },
+        {
+          "id": "ground-冷天--49-0",
+          "label": "地面 冷天 -49  |  0 m",
+          "mode": "ground",
+          "altitude_m": 0,
+          "ambient_c": -49,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "冷天 -49",
+          "cold": true
+        },
+        {
+          "id": "ground-冷天--49-1000",
+          "label": "地面 冷天 -49  |  1000 m",
+          "mode": "ground",
+          "altitude_m": 1000,
+          "ambient_c": -49,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "冷天 -49",
+          "cold": true
+        },
+        {
+          "id": "ground-冷天--49-2000",
+          "label": "地面 冷天 -49  |  2000 m",
+          "mode": "ground",
+          "altitude_m": 2000,
+          "ambient_c": -49,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "冷天 -49",
+          "cold": true
+        },
+        {
+          "id": "ground-冷天--49-3000",
+          "label": "地面 冷天 -49  |  3000 m",
+          "mode": "ground",
+          "altitude_m": 3000,
+          "ambient_c": -49,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "冷天 -49",
+          "cold": true
+        },
+        {
+          "id": "ground-冷天--49-4000",
+          "label": "地面 冷天 -49  |  4000 m",
+          "mode": "ground",
+          "altitude_m": 4000,
+          "ambient_c": -49,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "冷天 -49",
+          "cold": true
+        },
+        {
+          "id": "ground-ISA--115",
+          "label": "地面 ISA  |  -115 m",
+          "mode": "ground",
+          "altitude_m": -115,
+          "ambient_c": 15.75,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "ground-ISA-0",
+          "label": "地面 ISA  |  0 m",
+          "mode": "ground",
+          "altitude_m": 0,
+          "ambient_c": 15,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "ground-ISA-1000",
+          "label": "地面 ISA  |  1000 m",
+          "mode": "ground",
+          "altitude_m": 1000,
+          "ambient_c": 8.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "ground-ISA-2000",
+          "label": "地面 ISA  |  2000 m",
+          "mode": "ground",
+          "altitude_m": 2000,
+          "ambient_c": 2,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "ground-ISA-3000",
+          "label": "地面 ISA  |  3000 m",
+          "mode": "ground",
+          "altitude_m": 3000,
+          "ambient_c": -4.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "ground-ISA-4000",
+          "label": "地面 ISA  |  4000 m",
+          "mode": "ground",
+          "altitude_m": 4000,
+          "ambient_c": -11,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus25--115",
+          "label": "地面 ISA+25  |  -115 m",
+          "mode": "ground",
+          "altitude_m": -115,
+          "ambient_c": 40.75,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus25-0",
+          "label": "地面 ISA+25  |  0 m",
+          "mode": "ground",
+          "altitude_m": 0,
+          "ambient_c": 40,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus25-1000",
+          "label": "地面 ISA+25  |  1000 m",
+          "mode": "ground",
+          "altitude_m": 1000,
+          "ambient_c": 33.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus25-2000",
+          "label": "地面 ISA+25  |  2000 m",
+          "mode": "ground",
+          "altitude_m": 2000,
+          "ambient_c": 27,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus25-3000",
+          "label": "地面 ISA+25  |  3000 m",
+          "mode": "ground",
+          "altitude_m": 3000,
+          "ambient_c": 20.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus25-4000",
+          "label": "地面 ISA+25  |  4000 m",
+          "mode": "ground",
+          "altitude_m": 4000,
+          "ambient_c": 14,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus35--115",
+          "label": "地面 ISA+35  |  -115 m",
+          "mode": "ground",
+          "altitude_m": -115,
+          "ambient_c": 50.75,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus35-0",
+          "label": "地面 ISA+35  |  0 m",
+          "mode": "ground",
+          "altitude_m": 0,
+          "ambient_c": 50,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus35-1000",
+          "label": "地面 ISA+35  |  1000 m",
+          "mode": "ground",
+          "altitude_m": 1000,
+          "ambient_c": 43.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus35-2000",
+          "label": "地面 ISA+35  |  2000 m",
+          "mode": "ground",
+          "altitude_m": 2000,
+          "ambient_c": 37,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus35-3000",
+          "label": "地面 ISA+35  |  3000 m",
+          "mode": "ground",
+          "altitude_m": 3000,
+          "ambient_c": 30.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus35-4000",
+          "label": "地面 ISA+35  |  4000 m",
+          "mode": "ground",
+          "altitude_m": 4000,
+          "ambient_c": 24,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus40--115",
+          "label": "地面 ISA+40  |  -115 m",
+          "mode": "ground",
+          "altitude_m": -115,
+          "ambient_c": 55.75,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+40",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus40-0",
+          "label": "地面 ISA+40  |  0 m",
+          "mode": "ground",
+          "altitude_m": 0,
+          "ambient_c": 55,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+40",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus40-1000",
+          "label": "地面 ISA+40  |  1000 m",
+          "mode": "ground",
+          "altitude_m": 1000,
+          "ambient_c": 48.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+40",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus40-2000",
+          "label": "地面 ISA+40  |  2000 m",
+          "mode": "ground",
+          "altitude_m": 2000,
+          "ambient_c": 42,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+40",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus40-3000",
+          "label": "地面 ISA+40  |  3000 m",
+          "mode": "ground",
+          "altitude_m": 3000,
+          "ambient_c": 35.5,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+40",
+          "cold": false
+        },
+        {
+          "id": "ground-ISAplus40-4000",
+          "label": "地面 ISA+40  |  4000 m",
+          "mode": "ground",
+          "altitude_m": 4000,
+          "ambient_c": 29,
+          "cabin_c": 24.0,
+          "mach": null,
+          "weather": "ISA+40",
+          "cold": false
+        },
+        {
+          "id": "air-冷天--55-0",
+          "label": "空中 冷天 -55  |  0 m",
+          "mode": "flight",
+          "altitude_m": 0,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.38,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-1000",
+          "label": "空中 冷天 -55  |  1000 m",
+          "mode": "flight",
+          "altitude_m": 1000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.41,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-2000",
+          "label": "空中 冷天 -55  |  2000 m",
+          "mode": "flight",
+          "altitude_m": 2000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.43,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-3000",
+          "label": "空中 冷天 -55  |  3000 m",
+          "mode": "flight",
+          "altitude_m": 3000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.58,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-4000",
+          "label": "空中 冷天 -55  |  4000 m",
+          "mode": "flight",
+          "altitude_m": 4000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.62,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-5000",
+          "label": "空中 冷天 -55  |  5000 m",
+          "mode": "flight",
+          "altitude_m": 5000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.66,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-6000",
+          "label": "空中 冷天 -55  |  6000 m",
+          "mode": "flight",
+          "altitude_m": 6000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.63,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-7000",
+          "label": "空中 冷天 -55  |  7000 m",
+          "mode": "flight",
+          "altitude_m": 7000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.74,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-8000",
+          "label": "空中 冷天 -55  |  8000 m",
+          "mode": "flight",
+          "altitude_m": 8000,
+          "ambient_c": -55,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-9000",
+          "label": "空中 冷天 -55  |  9000 m",
+          "mode": "flight",
+          "altitude_m": 9000,
+          "ambient_c": -57.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-10000",
+          "label": "空中 冷天 -55  |  10000 m",
+          "mode": "flight",
+          "altitude_m": 10000,
+          "ambient_c": -64.0,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-11000",
+          "label": "空中 冷天 -55  |  11000 m",
+          "mode": "flight",
+          "altitude_m": 11000,
+          "ambient_c": -70,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-冷天--55-12000",
+          "label": "空中 冷天 -55  |  12000 m",
+          "mode": "flight",
+          "altitude_m": 12000,
+          "ambient_c": -70,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "冷天 -55",
+          "cold": true
+        },
+        {
+          "id": "air-ISA-0",
+          "label": "空中 ISA  |  0 m",
+          "mode": "flight",
+          "altitude_m": 0,
+          "ambient_c": 15,
+          "cabin_c": 24.0,
+          "mach": 0.38,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-1000",
+          "label": "空中 ISA  |  1000 m",
+          "mode": "flight",
+          "altitude_m": 1000,
+          "ambient_c": 8.5,
+          "cabin_c": 24.0,
+          "mach": 0.41,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-2000",
+          "label": "空中 ISA  |  2000 m",
+          "mode": "flight",
+          "altitude_m": 2000,
+          "ambient_c": 2,
+          "cabin_c": 24.0,
+          "mach": 0.43,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-3000",
+          "label": "空中 ISA  |  3000 m",
+          "mode": "flight",
+          "altitude_m": 3000,
+          "ambient_c": -4.5,
+          "cabin_c": 24.0,
+          "mach": 0.58,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-4000",
+          "label": "空中 ISA  |  4000 m",
+          "mode": "flight",
+          "altitude_m": 4000,
+          "ambient_c": -11,
+          "cabin_c": 24.0,
+          "mach": 0.62,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-5000",
+          "label": "空中 ISA  |  5000 m",
+          "mode": "flight",
+          "altitude_m": 5000,
+          "ambient_c": -17.5,
+          "cabin_c": 24.0,
+          "mach": 0.66,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-6000",
+          "label": "空中 ISA  |  6000 m",
+          "mode": "flight",
+          "altitude_m": 6000,
+          "ambient_c": -24,
+          "cabin_c": 24.0,
+          "mach": 0.63,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-7000",
+          "label": "空中 ISA  |  7000 m",
+          "mode": "flight",
+          "altitude_m": 7000,
+          "ambient_c": -30.5,
+          "cabin_c": 24.0,
+          "mach": 0.74,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-8000",
+          "label": "空中 ISA  |  8000 m",
+          "mode": "flight",
+          "altitude_m": 8000,
+          "ambient_c": -37,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-9000",
+          "label": "空中 ISA  |  9000 m",
+          "mode": "flight",
+          "altitude_m": 9000,
+          "ambient_c": -43.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-10000",
+          "label": "空中 ISA  |  10000 m",
+          "mode": "flight",
+          "altitude_m": 10000,
+          "ambient_c": -50,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-11000",
+          "label": "空中 ISA  |  11000 m",
+          "mode": "flight",
+          "altitude_m": 11000,
+          "ambient_c": -56.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISA-12000",
+          "label": "空中 ISA  |  12000 m",
+          "mode": "flight",
+          "altitude_m": 12000,
+          "ambient_c": -56.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-0",
+          "label": "空中 ISA+25  |  0 m",
+          "mode": "flight",
+          "altitude_m": 0,
+          "ambient_c": 40,
+          "cabin_c": 24.0,
+          "mach": 0.38,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-1000",
+          "label": "空中 ISA+25  |  1000 m",
+          "mode": "flight",
+          "altitude_m": 1000,
+          "ambient_c": 33.5,
+          "cabin_c": 24.0,
+          "mach": 0.41,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-2000",
+          "label": "空中 ISA+25  |  2000 m",
+          "mode": "flight",
+          "altitude_m": 2000,
+          "ambient_c": 27,
+          "cabin_c": 24.0,
+          "mach": 0.43,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-3000",
+          "label": "空中 ISA+25  |  3000 m",
+          "mode": "flight",
+          "altitude_m": 3000,
+          "ambient_c": 20.5,
+          "cabin_c": 24.0,
+          "mach": 0.58,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-4000",
+          "label": "空中 ISA+25  |  4000 m",
+          "mode": "flight",
+          "altitude_m": 4000,
+          "ambient_c": 14,
+          "cabin_c": 24.0,
+          "mach": 0.62,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-5000",
+          "label": "空中 ISA+25  |  5000 m",
+          "mode": "flight",
+          "altitude_m": 5000,
+          "ambient_c": 7.5,
+          "cabin_c": 24.0,
+          "mach": 0.66,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-6000",
+          "label": "空中 ISA+25  |  6000 m",
+          "mode": "flight",
+          "altitude_m": 6000,
+          "ambient_c": 1,
+          "cabin_c": 24.0,
+          "mach": 0.63,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-7000",
+          "label": "空中 ISA+25  |  7000 m",
+          "mode": "flight",
+          "altitude_m": 7000,
+          "ambient_c": -5.5,
+          "cabin_c": 24.0,
+          "mach": 0.74,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-8000",
+          "label": "空中 ISA+25  |  8000 m",
+          "mode": "flight",
+          "altitude_m": 8000,
+          "ambient_c": -12,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-9000",
+          "label": "空中 ISA+25  |  9000 m",
+          "mode": "flight",
+          "altitude_m": 9000,
+          "ambient_c": -18.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-10000",
+          "label": "空中 ISA+25  |  10000 m",
+          "mode": "flight",
+          "altitude_m": 10000,
+          "ambient_c": -25,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-11000",
+          "label": "空中 ISA+25  |  11000 m",
+          "mode": "flight",
+          "altitude_m": 11000,
+          "ambient_c": -31.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus25-12000",
+          "label": "空中 ISA+25  |  12000 m",
+          "mode": "flight",
+          "altitude_m": 12000,
+          "ambient_c": -31.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+25",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-0",
+          "label": "空中 ISA+35  |  0 m",
+          "mode": "flight",
+          "altitude_m": 0,
+          "ambient_c": 50,
+          "cabin_c": 24.0,
+          "mach": 0.38,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-1000",
+          "label": "空中 ISA+35  |  1000 m",
+          "mode": "flight",
+          "altitude_m": 1000,
+          "ambient_c": 43.5,
+          "cabin_c": 24.0,
+          "mach": 0.41,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-2000",
+          "label": "空中 ISA+35  |  2000 m",
+          "mode": "flight",
+          "altitude_m": 2000,
+          "ambient_c": 37,
+          "cabin_c": 24.0,
+          "mach": 0.43,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-3000",
+          "label": "空中 ISA+35  |  3000 m",
+          "mode": "flight",
+          "altitude_m": 3000,
+          "ambient_c": 30.5,
+          "cabin_c": 24.0,
+          "mach": 0.58,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-4000",
+          "label": "空中 ISA+35  |  4000 m",
+          "mode": "flight",
+          "altitude_m": 4000,
+          "ambient_c": 24,
+          "cabin_c": 24.0,
+          "mach": 0.62,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-5000",
+          "label": "空中 ISA+35  |  5000 m",
+          "mode": "flight",
+          "altitude_m": 5000,
+          "ambient_c": 17.5,
+          "cabin_c": 24.0,
+          "mach": 0.66,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-6000",
+          "label": "空中 ISA+35  |  6000 m",
+          "mode": "flight",
+          "altitude_m": 6000,
+          "ambient_c": 11,
+          "cabin_c": 24.0,
+          "mach": 0.63,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-7000",
+          "label": "空中 ISA+35  |  7000 m",
+          "mode": "flight",
+          "altitude_m": 7000,
+          "ambient_c": 4.5,
+          "cabin_c": 24.0,
+          "mach": 0.74,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-8000",
+          "label": "空中 ISA+35  |  8000 m",
+          "mode": "flight",
+          "altitude_m": 8000,
+          "ambient_c": -2,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-9000",
+          "label": "空中 ISA+35  |  9000 m",
+          "mode": "flight",
+          "altitude_m": 9000,
+          "ambient_c": -8.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-10000",
+          "label": "空中 ISA+35  |  10000 m",
+          "mode": "flight",
+          "altitude_m": 10000,
+          "ambient_c": -15,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-11000",
+          "label": "空中 ISA+35  |  11000 m",
+          "mode": "flight",
+          "altitude_m": 11000,
+          "ambient_c": -21.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+35",
+          "cold": false
+        },
+        {
+          "id": "air-ISAplus35-12000",
+          "label": "空中 ISA+35  |  12000 m",
+          "mode": "flight",
+          "altitude_m": 12000,
+          "ambient_c": -21.5,
+          "cabin_c": 24.0,
+          "mach": 0.79,
+          "weather": "ISA+35",
+          "cold": false
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source_id": "sanitized-handoff-derived",
+    "visibility": "public",
+    "content_hash": "426fc95c1b587738ae4afb9943c1bc8a9b04dbf0ba680926026a510e00d9fa36"
+  }
+}
