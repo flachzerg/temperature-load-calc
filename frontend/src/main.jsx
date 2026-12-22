@@ -13,6 +13,7 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs";
 import {Choice} from "./controls";
 import {MethodInputs} from "./fields";
 import {MethodResults, Overview} from "./results";
+import {WorkflowWorkbench} from "./workflow";
 import {METHODS, STORAGE_KEY, materialize, numeric, request, saveFile, update, versionProject} from "./model";
 import "./styles.css";
 
@@ -217,9 +218,10 @@ function ContextBar({scenario, zones, zoneIndex, onZone, record, stale}) {
 
 /**
  * Run the schema-driven case editors, calculation results and report exports.
+ * @param {object} props Classic project source, visibility and shared project controls.
  * @returns {React.JSX.Element} The workbench and its active dialog.
  */
-function App() {
+function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
   const [schema, setSchema] = useState(null);
   const [project, setProject] = useState(null);
   const [versionIndex, setVersionIndex] = useState(0);
@@ -233,7 +235,6 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState("");
   const saved = useRef(null);
-  const fileControl = useRef(null);
   const generation = useRef(0);
   const requestIndex = useRef(0);
   const version = project?.scenario_sets[versionIndex];
@@ -276,7 +277,7 @@ function App() {
       if (generation.current !== edits || requestIndex.current !== call) return;
       setBatch(result);
       setSnapshot(submitted);
-      status("计算完成 · " + result.cases.length + " 个工况", "ok");
+      status("计算完成  |  " + result.cases.length + " 个工况", "ok");
     } catch (cause) {
       if (requestIndex.current === call && generation.current === edits) status(cause.message, "error", true);
     } finally {
@@ -299,20 +300,14 @@ function App() {
   }
 
   useEffect(() => {
-    /** Fetch the input contract and reopen the last valid saved project if available. */
+    /** Load the classic schema only when a v1 workspace is first opened. */
     async function boot() {
       try {
-        const [contract, example] = await Promise.all([request("/api/schema"), request("/api/example")]);
+        const [contract, input] = await Promise.all([request("/api/schema"), initialProject || request("/api/example")]);
         setSchema(contract);
-        let input = example;
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          const candidate = JSON.parse(stored);
-          await request("/api/validate", {project: candidate});
-          input = candidate;
-        }
         const next = load(input);
         await run(next, next.scenario_sets[0].id);
+        if (!initialProject) onStored(localStorage.getItem(STORAGE_KEY));
       } catch (cause) {
         status(cause.message, "error");
       }
@@ -325,7 +320,7 @@ function App() {
     generation.current += 1;
     setProject((prior) => update(prior, field, value));
     setSnapshot(null);
-    status("参数已修改 · 重新计算以更新结果", "dirty");
+    status("参数已修改  |  重新计算以更新结果", "dirty");
   }
 
   /** Switch version and immediately calculate its independent input snapshot. */
@@ -404,21 +399,6 @@ function App() {
     setView("environment");
   }
 
-  /** Read the selected engineering JSON file with duplicate key checks on the server. */
-  async function openProject(event) {
-    const file = event.target.files[0];
-    event.target.value = "";
-    if (!file) return;
-    try {
-      const opened = await request("/api/open", {text: await file.text()});
-      const next = load(opened.project);
-      setView("overview");
-      await run(next, next.scenario_sets[0].id);
-    } catch (cause) {
-      status(cause.message, "error");
-    }
-  }
-
   /** Validate, persist and download the complete engineering project. */
   async function saveProject() {
     if (!project) return;
@@ -426,7 +406,9 @@ function App() {
     try {
       await request("/api/validate", {project: copy});
       saved.current = copy;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
+      const text = JSON.stringify(copy);
+      localStorage.setItem(STORAGE_KEY, text);
+      onStored(text, true);
       saveFile(JSON.stringify(copy, null, 2) + "\n", "thermal-load-project.json");
       status("已保存工程 JSON");
     } catch (cause) {
@@ -449,12 +431,12 @@ function App() {
       });
       change(["scenario_sets", versionIndex, "solar_profiles"], imported.project.scenario_sets[0].solar_profiles);
       setDialog("");
-      status("已导入辐照廓线 · 可在工况中引用", "dirty");
+      status("已导入辐照廓线  |  可在工况中引用", "dirty");
       return;
     }
     const name = String(fields.get("name")).trim();
     const next = structuredClone(saved.current);
-    if (next.scenario_sets.some((item) => item.id === id)) throw new Error("版本 ID 已存在 · " + id);
+    if (next.scenario_sets.some((item) => item.id === id)) throw new Error("版本 ID 已存在  |  " + id);
     if (dialog === "import") {
       const base = {...next, scenario_sets: [structuredClone(version)]};
       const imported = await request("/api/import", {
@@ -468,7 +450,9 @@ function App() {
       next.scenario_sets.push(copied);
     }
     await request("/api/validate", {project: next});
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const text = JSON.stringify(next);
+    localStorage.setItem(STORAGE_KEY, text);
+    onStored(text, true);
     saved.current = next;
     const versions = project.scenario_sets.map((item, index) =>
       dialog === "copy" && index === versionIndex ? next.scenario_sets[index] : item);
@@ -495,23 +479,19 @@ function App() {
     }
   }
 
-  return <>
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 md:px-6">
-      <div className="flex items-center gap-3">
-        <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Plane size={19} /></div>
-        <div><div className="font-semibold">座舱热载荷</div><div className="text-xs text-muted-foreground">稳态计算工作台</div></div>
+  return <section className="project-workspace classic-workspace" hidden={!active}>
+    {active && <header className="project-header">
+      {projectTools}
+      <strong className="classic-badge">v1 经典兼容模式</strong>
+      <div className="workflow-actions">
+        <Button id="save-project" variant="outline" size="sm" aria-label="保存工程 JSON" title="保存工程 JSON"
+          disabled={!project} onClick={saveProject}><Save /><span>保存工程 JSON</span></Button>
+        <Button id="calculate" size="sm" aria-label="计算本批工况" disabled={!version || busy}
+          onClick={() => run(project, version.id)}><span>计算本批工况</span><ArrowUpRight /></Button>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-        <Button id="open-project" variant="outline" size="sm" className="px-2 sm:px-3"
-          onClick={() => fileControl.current.click()}><FolderOpen /> 打开工程</Button>
-        <Button id="save-project" variant="outline" size="sm" aria-label="保存工程 JSON" className="px-2 sm:px-3"
-          disabled={!project} onClick={saveProject}><Save /> <span>保存工程<span className="hidden sm:inline"> JSON</span></span></Button>
-        <Button id="calculate" size="sm" aria-label="计算本批工况" className="px-2 sm:px-3" disabled={!version || busy}
-          onClick={() => run(project, version.id)}><span>计算本批<span className="hidden sm:inline">工况</span></span> <ArrowUpRight /></Button>
-      </div>
-      <input type="file" id="project-file" ref={fileControl} accept=".json,application/json" hidden onChange={openProject} />
-    </header>
-    {version && schema ? <div className="mx-auto grid w-full max-w-[1800px] xl:min-h-[calc(100dvh-64px)] xl:grid-cols-[250px_minmax(0,1fr)]">
+    </header>}
+    <div className="classic-scroll">
+    {version && schema ? <div className="mx-auto grid min-h-full w-full max-w-[1800px] xl:grid-cols-[250px_minmax(0,1fr)]">
       <Sidebar {...{project, versionIndex, caseIndex, view}} onView={(next) => { setMethodTab("inputs"); setView(next); }} onVersion={switchVersion}
         onCase={setCaseIndex} onDialog={setDialog} onCopy={copyCase} busy={busy}
         onValidate={() => validateVersion()} onVersionDownload={() => validateVersion(true)}
@@ -529,7 +509,7 @@ function App() {
         <div className={"min-h-9 " + (note.state === "error"
           ? "my-2 rounded-md border border-destructive/30 bg-red-50 px-3 text-destructive"
           : note.state === "dirty" ? "text-amber-800" : "text-muted-foreground")}>
-          <p id="status" data-state={note.state} role={note.state === "error" ? "alert" : "status"}
+          <p id={active ? "status" : undefined} data-state={note.state} role={note.state === "error" ? "alert" : "status"}
             className="wrap-anywhere py-2 text-xs leading-relaxed">{note.text}</p>
           {invalidCase && <Button type="button" size="xs" variant="outline" className="mb-2" onClick={openInvalidCase}>
             打开有误工况
@@ -554,8 +534,91 @@ function App() {
         } results={view !== "project" && <MethodResults key={view + "." + scenario.id + "." + zone.id}
             {...{view, scenario, zone}} result={zoneResult} formulas={batch?.formulas} stale={!snapshot} />} />}
       </main>
-    </div> : <p id="status" role="status" className="p-5 text-sm">{note.text}</p>}
+    </div> : <p id={active ? "status" : undefined} role={note.state === "error" ? "alert" : "status"} className="p-5 text-sm">{note.text}</p>}
+    </div>
     {dialog && <VersionDialog key={dialog} mode={dialog} onClose={() => setDialog("")} onSave={saveVersion} />}
+  </section>;
+}
+
+/** Name imported projects from their own metadata, falling back to their filename. @param {object} project @param {string} fileName */
+function projectName(project, fileName) {
+  const name = project.name || project.project_name || project.title || project.aircraft?.name || project.scenario_sets?.[0]?.name || fileName;
+  return String(name).replace(/\s*\u00b7\s*/g, " ");
+}
+
+/** Keep the two editors independent and route validated JSON to the matching schema. @returns {React.JSX.Element} */
+function App() {
+  const [selected, setSelected] = useState("v2");
+  const [sessions, setSessions] = useState({v2: {id: "v2"}});
+  const [files, setFiles] = useState({});
+  const [openError, setOpenError] = useState("");
+  const [opening, setOpening] = useState(false);
+  const fileControl = useRef(null);
+  const classic = selected.endsWith("v1");
+
+  /** Offer the last saved snapshot separately from the unmodified classic example. @param {string|null} text @param {boolean} update */
+  function offerSaved(text, update = false) {
+    if (text) setFiles(old => !update && old["saved-v1"] ? old
+      : {...old, "saved-v1": {text, label: "上次保存的工程 | v1 经典"}});
+  }
+
+  /** Switch between live editors without resetting the other schema's selection or history. @param {string} id @param {object} [file] */
+  function activate(id, file) {
+    const version = id.endsWith("v1") ? "v1" : "v2";
+    setOpenError("");
+    setSelected(id);
+    setSessions(old => ({...old, [version]: {id, ...file}}));
+  }
+
+  /** Validate the original text before touching the current editor. @param {File|object} file @param {string} [savedId] */
+  async function openProject(file, savedId) {
+    setOpening(true);
+    setOpenError("");
+    try {
+      const {project} = await request("/api/open", {text: savedId ? file.text : await file.text()});
+      const version = project.schema_version;
+      if (![1, 2].includes(version)) throw new Error("不支持的工程版本");
+      const id = savedId || "file-v" + version;
+      const label = projectName(project, file.name) + (version === 1 ? " | v1 经典" : " | v2");
+      const entry = {project, label, key: crypto.randomUUID()};
+      setFiles(old => ({...old, [id]: entry}));
+      activate(id, entry);
+    } catch (cause) {
+      setOpenError("打开工程失败 / " + cause.message);
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  const projectTools = <div className="project-tools">
+    <Plane className="project-plane" size={30} aria-hidden="true"/>
+    <select data-testid="project-switcher" aria-label="切换工程" value={selected} disabled={opening}
+      onChange={event => {
+        const id = event.target.value;
+        const session = sessions[id.endsWith("v1") ? "v1" : "v2"];
+        if (session?.id === id) activate(id, session);
+        else if (files[id]?.text) openProject(files[id], id);
+        else activate(id, files[id]);
+      }}>
+      <option value="v2">2026-12-20 座舱结构交接包 | v2</option>
+      <option value="v1">Challenger 3500 演示机 | v1 经典</option>
+      {Object.entries(files).map(([id, file]) => <option key={id} value={id}>{file.label}</option>)}
+    </select>
+    <button type="button" id="open-project" className="button" aria-label="打开工程" title="打开工程" disabled={opening}
+      onClick={() => fileControl.current.click()}><FolderOpen size={15}/><span>打开工程</span></button>
+  </div>;
+
+  return <>
+    <input type="file" id="project-file" ref={fileControl} accept=".json,application/json" hidden onChange={event => {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (file) openProject(file);
+    }}/>
+    <WorkflowWorkbench key={sessions.v2.key || "v2"} active={!classic} initialProject={sessions.v2.project} projectTools={projectTools}/>
+    {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic}
+      initialProject={sessions.v1.project} projectTools={projectTools} onStored={offerSaved}/>}
+    {openError && <div className="project-message is-error" role="alert">{openError}
+      <button type="button" onClick={() => setOpenError("")}>关闭</button></div>}
   </>;
 }
 

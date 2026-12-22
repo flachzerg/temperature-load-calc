@@ -22,12 +22,26 @@ export const OPTIONS = {
 };
 export const STORAGE_KEY = "temperature-load-project-v1";
 
-/** Send a JSON API request and preserve field-level diagnostics. */
-export async function request(path, body, download = false) {
-  const response = await fetch(path, body === undefined ? {} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+/**
+ * Send a JSON API request and preserve node and field diagnostics across the HTTP boundary.
+ * @param {string} path
+ * @param {object} [body]
+ * @param {boolean} [download]
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<object|Blob>}
+ */
+export async function request(path, body, download = false, signal) {
+  const response = await fetch(path, body === undefined ? {signal} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal,
   });
-  if (!response.ok) throw new Error((await response.json()).error || ("HTTP " + response.status));
+  if (!response.ok) {
+    const payload = response.headers.get("content-type")?.includes("json")
+      ? await response.json() : {error: await response.text()};
+    const error = new Error(payload.error || payload.errors?.join(" / ") || ("HTTP " + response.status));
+    Object.assign(error, {status: response.status, nodeId: payload.node_id, errors: payload.errors,
+      scenarioId: payload.scenario_id, port: payload.port});
+    throw error;
+  }
   return download ? response.blob() : response.json();
 }
 

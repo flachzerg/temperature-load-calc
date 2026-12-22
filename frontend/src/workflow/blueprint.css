@@ -1,0 +1,85 @@
+.blueprint-mini, .blueprint-section {
+  --bp-ink: #28585f;
+  --bp-paper: #f3f9f9;
+  --bp-grid: #4a898d10;
+  --bp-gain: #b45417;
+  --bp-loss: #0875a0;
+}
+.blueprint-mini, .bp-sheet {
+  background-color: var(--bp-paper);
+  background-image: linear-gradient(var(--bp-grid) 1px, transparent 1px), linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px);
+  background-size: 12px 12px;
+}
+.blueprint-mini, .bp-sheet svg {
+  display: block;
+  fill: none;
+  stroke: var(--bp-ink);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.blueprint-mini {
+  width: 44px;
+  height: 32px;
+  flex: none;
+  pointer-events: none;
+  border-radius: 6px;
+  background-size: 6px 6px;
+  box-shadow: inset 0 0 0 1px #d5e6e6;
+}
+.bp-metal { fill: #a5c9c7; }
+.bp-glass { fill: #e1f2f5; }
+.bp-dim { stroke: #608a8e; stroke-width: 1; }
+.bp-nominal { stroke: #35656d; stroke-dasharray: 5 3; }
+.bp-ray { stroke: #997335; stroke-width: 1.5; }
+.bp-flow, .bp-watts { color: #56717e; }
+.bp-flow[data-flow="in"], .bp-watts[data-flow="in"] { color: var(--bp-gain); }
+.bp-flow[data-flow="out"], .bp-watts[data-flow="out"] { color: var(--bp-loss); }
+.bp-flow { stroke: currentColor; stroke-width: 2.4; }
+.blueprint-mini .bp-flow { stroke-width: 1.8; }
+.bp-flow[data-flow="neutral"] { stroke-dasharray: 2 3; }
+.bp-flow.bp-omitted { stroke: #395966; stroke-dasharray: 3 4; opacity: .64; }
+.blueprint-section {
+  overflow: hidden;
+  border: 1px solid #c7dcdb;
+  border-radius: 9px;
+  background: #e6f1f0;
+  color: var(--bp-ink);
+}
+.blueprint-section summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding-inline: 11px;
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+}
+.blueprint-section summary::-webkit-details-marker { display: none; }
+.blueprint-section summary:focus-visible { outline: 2px solid #49878a; outline-offset: -2px; }
+.blueprint-section summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+}
+.blueprint-section[open] summary::before { transform: translateY(-2px) rotate(45deg); }
+.blueprint-section summary strong { flex: none; font-weight: 650; }
+.blueprint-section summary span { margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bp-sheet { height: 120px; overflow-x: auto; scrollbar-width: thin; }
+.bp-sheet svg { width: 100%; min-width: 354px; height: 100%; }
+.bp-sheet text {
+  fill: var(--bp-ink);
+  stroke: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.bp-sheet .bp-value, .bp-sheet .bp-watts { font-weight: 650; font-size: 13px; }
+.bp-sheet .bp-watts { fill: currentColor; }
+.bp-sheet .bp-note { fill: #734e1e; font-weight: 650; }
+.bp-sheet p { display: grid; place-items: center; height: 100%; margin: 0; font-size: 13px; color: #51656c; }
+.bp-sheet[aria-busy="true"] p { background: #eaf3f3b8; color: #155b60; }
