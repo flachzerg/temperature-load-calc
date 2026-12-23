@@ -47,14 +47,13 @@ function FieldGrid({specs, values, errors, disabled, onChange, prefix = ""}) {
 }
 
 /** Render progressive inline method / applicability / source documentation. @param {object} props */
-export function StrategyInfoCard({spec, fixed = false}) {
+export function StrategyInfoCard({spec}) {
   if (!spec) return null;
   return <article className="strategy-spec-card strat-info-card" data-testid="strategy-spec-card">
     <header>
       <strong>{cleanStrategyText(spec.title)}</strong>
-      <span className="strat-info-badge">{fixed ? "固定方法" : spec.badge === "builtin" || !spec.badge ? "内置" : cleanStrategyText(spec.badge)}</span>
+      {spec.badge && spec.badge !== "builtin" && <span className="strat-info-badge">{cleanStrategyText(spec.badge)}</span>}
     </header>
-    {fixed && <p className="strat-fixed-note">当前仅注册一种计算方法，注册更多算法后可在此直接切换。</p>}
     {spec.description && <div className="strategy-spec-block">
       <h4>物理方法</h4>
       <p>{cleanStrategyText(spec.description)}</p>
@@ -126,13 +125,11 @@ export function StrategySection({
     <header className="strat-sec-head">
       <div className="strat-sec-title">
         <h4>{cleanStrategyText(slot.label)}</h4>
-        {nonDefault && <span className="strat-nondefault-tag" title="当前选择偏离接口默认算法">◆ 非默认</span>}
-        {mode === "fixed" && <span className="strat-fixed-tag">固定方法</span>}
       </div>
       <div className="strat-sec-actions">
         {nonDefault && !disabled && <button type="button" className="strat-icon-btn strat-reset-btn"
-          data-strategy-reset={slot.interface_id} title="恢复接口默认策略"
-          onClick={restoreDefault}><RotateCcw size={12}/><span>默认</span></button>}
+          data-strategy-reset={slot.interface_id} title="恢复默认策略" aria-label="恢复默认策略"
+          onClick={restoreDefault}><RotateCcw size={12}/></button>}
         {showCompare && others.length > 0 && <button type="button" role="switch" aria-checked={compareEnabled}
           className={`strat-ab-pill ${compareEnabled ? "is-on" : ""}`}
           data-strategy-ab-toggle={slot.interface_id}
@@ -156,7 +153,6 @@ export function StrategySection({
 
     {mode === "fixed" && selectedSpec && <div className="strat-fixed-row" data-strategy-id={selectedSpec.id}>
       <span className="strat-fixed-name">{cleanStrategyText(selectedSpec.title)}</span>
-      <span className="strat-badge-soft">{selectedSpec.badge === "builtin" || !selectedSpec.badge ? "内置" : cleanStrategyText(selectedSpec.badge)}</span>
     </div>}
 
     {(mode === "segmented" || mode === "grid") && <div
@@ -229,7 +225,7 @@ export function StrategySection({
       {fieldErrors?._compare && <small className="strat-field-error" role="alert">{fieldErrors._compare}</small>}
     </div>}
 
-    {infoOpen && <StrategyInfoCard spec={activeSpec} fixed={mode === "fixed"}/>}
+    {infoOpen && <StrategyInfoCard spec={activeSpec}/>}
 
     {!compact && sharedOwners.length > 1 && <p className="strat-shared-note">
       与 {sharedOwners.map(owner => owner.title).join("、")} 共享此策略

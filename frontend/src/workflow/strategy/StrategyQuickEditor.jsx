@@ -199,7 +199,7 @@ export function StrategyQuickEditor({
 
     <div className="strat-quick-body">
       {isFixed ? <>
-        <StrategyInfoCard spec={fixedSpec} fixed/>
+        <StrategyInfoCard spec={fixedSpec}/>
         {paramLink && onNavigateParamGroup && <div className="strat-quick-footer is-fixed">
           <button type="button" className="button" onClick={() => {
             onClose();

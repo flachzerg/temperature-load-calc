@@ -36,7 +36,6 @@ export function StrategyStrip({slots, draft, compare, issues, activeInterfaceId,
       >
         <span className="wf-strat-name">{cleanStrategyText(slot.label)}</span>
         <span className="wf-strat-meta">
-          {nonDefault && <span className="wf-strat-diamond" aria-label="非默认">◆</span>}
           <span className="wf-strat-val">{valueText}</span>
           {isCompared && <span className="wf-strat-ab">A/B</span>}
           {switchable ? <ChevronDown size={11} className="wf-strat-icon"/> : <Info size={11} className="wf-strat-icon"/>}
@@ -56,7 +55,7 @@ export function StrategyStrip({slots, draft, compare, issues, activeInterfaceId,
     >
       <span className="wf-strat-name">其他 {overflow.length} 项策略</span>
       <span className="wf-strat-meta">
-        {overflowNonDefault > 0 && <span className="wf-strat-val">{overflowNonDefault} 项非默认</span>}
+        {overflowNonDefault > 0 && <span className="wf-count-badge is-amber">{overflowNonDefault}</span>}
         <ChevronRight size={11} className="wf-strat-icon"/>
       </span>
     </button>}
