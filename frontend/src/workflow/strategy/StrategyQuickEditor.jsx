@@ -83,6 +83,8 @@ export function StrategyQuickEditor({
     };
   }, [anchor]);
 
+  useEffect(() => () => { submittingReq.current?.abort(); }, []);
+
   useEffect(() => {
     /** Close on outside click (ignoring WorkflowSelect portal menus) and Escape. */
     function onPointerDown(event) {
@@ -105,7 +107,6 @@ export function StrategyQuickEditor({
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
-      submittingReq.current?.abort();
     };
   }, [anchor, onClose, saving]);
 
