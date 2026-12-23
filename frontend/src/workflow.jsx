@@ -3,6 +3,7 @@ import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
 import {getDomainUI} from "./workbench/domainUI";
+import {GenericProductionLines, TnoProductionRail} from "./workbench/production";
 import {useResolvedModel} from "./workbench/state/usePreview";
 import {GenericDomainPanels, GenericCases, GenericEnvelope, joinResults} from "./workbench/views/GenericDomainPanels";
 import {strategyFieldSpecs} from "./workflow/strategy/strategyModel";
@@ -88,7 +89,7 @@ function signature(project, scenarioSetId, compare) {
 }
 
 /** Keep weather sections and user filters mounted across sidebar and workspace changes. @param {object} props */
-function Cases({cases, current, onChoose, collapsed, onToggle, notify, blueprint}) {
+function Cases({cases, current, onChoose, collapsed, onToggle, notify, blueprint, embedded = false}) {
   const [filter, setFilter] = useState("");
   const [scope, setScope] = useState("all");
   const [sort, setSort] = useState(null);
@@ -134,15 +135,7 @@ function Cases({cases, current, onChoose, collapsed, onToggle, notify, blueprint
     requestAnimationFrame(() => active.current?.scrollIntoView({block: "nearest"}));
   }
 
-  return <aside className="workflow-case-list" aria-label="工况记录">
-    <header>
-      {!collapsed && <><b>工况</b><span>{rows.length !== cases.length && rows.length + " / "}{cases.length}</span></>}
-      <Button variant="ghost" size="sm" type="button" data-testid="toggle-case-rail" aria-expanded={!collapsed} aria-label={toggle} title={toggle + "  ["} onClick={onToggle}>
-        {collapsed ? <PanelLeftOpen size={16}/> : <PanelLeftClose size={16}/>}
-      </Button>
-    </header>
-    {!collapsed && blueprint && <div className="left-rail-blueprint">{blueprint}</div>}
-    <div className="case-tree" hidden={collapsed}>
+  const tree = <div className="case-tree" hidden={collapsed}>
       <Label><Search size={14}/><Input type="search" aria-label="搜索工况" placeholder="筛选天气或高度" value={filter}
         onChange={event => setFilter(event.target.value)}/></Label>
       <SlidingTabContainer activeKey={scope} variant="pill" className="case-scopes" role="group" aria-label="工况模式">
@@ -177,7 +170,17 @@ function Cases({cases, current, onChoose, collapsed, onToggle, notify, blueprint
           <strong>{row.pending ? "待算" : formatWatts(row.total_w).replace(" W", "")}</strong>
         </Button>)}
       </section>)}{!rows.length && <p className="empty-state">没有匹配的工况</p>}</div>
-    </div>
+    </div>;
+  if (embedded) return tree;
+  return <aside className="workflow-case-list" aria-label="工况记录">
+    <header>
+      {!collapsed && <><b>工况</b><span>{rows.length !== cases.length && rows.length + " / "}{cases.length}</span></>}
+      <Button variant="ghost" size="sm" type="button" data-testid="toggle-case-rail" aria-expanded={!collapsed} aria-label={toggle} title={toggle + "  ["} onClick={onToggle}>
+        {collapsed ? <PanelLeftOpen size={16}/> : <PanelLeftClose size={16}/>}
+      </Button>
+    </header>
+    {!collapsed && blueprint && <div className="left-rail-blueprint">{blueprint}</div>}
+    {tree}
   </aside>;
 }
 
@@ -250,7 +253,7 @@ const SIDEBAR_MIN = 360;
 const SIDEBAR_DEFAULT = 440;
 const SIDEBAR_MAX = 860;
 const RAIL = 36;
-const LEFT = 224;
+const LEFT = 300;
 const CENTER = 512;
 const SIDEBAR_STORAGE_KEY = "temperature-load:workflow-sidebar-width";
 
@@ -344,15 +347,17 @@ function prepareDraft(graph, entries) {
 }
 
 /** Mount one editor and retain its document and calculation baseline by instance. @param {object} props */
-export function WorkflowWorkbench({active, initialProject, projectTools, preset, sessionKey, sessions}) {
+export function WorkflowWorkbench({active, initialProject, projectTools, preset, sessionKey, sessions, fleetCatalog}) {
   const metadata = useMemo(() => ({...preset, parameter_catalog: adaptParameterCatalog(preset.parameter_catalog)}), [preset]);
   const ui = getDomainUI(preset.domain_id);
   const generic = !metadata.parameter_catalog;
   const projection = metadata.view_projection;
   const Overview = ui.overview;
+  const ProductionLines = ui.productionLines;
   const EnvelopeView = ui.envelopeView;
   const CaseList = generic ? GenericCases : Cases;
   const [mode, setMode] = useState("studio");
+  const [railTab, setRailTab] = useState("lines");
   const [editMode, setEditMode] = useState("engineering");
   const [navigation, setNavigation] = useState(null);
   const [modifiedNodeIds, setModifiedNodeIds] = useState(() => new Set());
@@ -371,8 +376,10 @@ export function WorkflowWorkbench({active, initialProject, projectTools, preset,
   const overlay = studioW < CENTER + RAIL + SIDEBAR_MIN;
   const rightMax = overlay ? Math.min(SIDEBAR_DEFAULT, studioW) : Math.min(SIDEBAR_MAX, studioW - CENTER - RAIL);
   const sidebarWidth = Math.min(requestedWidth, rightMax);
-  const leftWidth = Overview ? 248 : LEFT;
-  const autoCollapsedLeft = !!sidebarTab && (sidebarWidth >= 680 || studioW < CENTER + leftWidth + sidebarWidth);
+  const leftWidth = LEFT;
+  const rightOccupied = overlay ? RAIL : (sidebarTab ? sidebarWidth : RAIL);
+  const narrowLeftOverlay = studioW < CENTER + leftWidth + RAIL;
+  const autoCollapsedLeft = (!!sidebarTab && sidebarWidth >= 680) || (!narrowLeftOverlay && studioW < CENTER + leftWidth + rightOccupied);
   const collapsed = manualCollapsed || autoCollapsedLeft;
   useLayoutEffect(() => {
     if (sidebarTab) setLastSidebarTab(sidebarTab);
@@ -389,7 +396,7 @@ export function WorkflowWorkbench({active, initialProject, projectTools, preset,
 
   /** Make room before expanding the left rail. */
   function toggleLeft() {
-    if (autoCollapsedLeft) {
+    if (autoCollapsedLeft && sidebarTab) {
       if (studioW < CENTER + leftWidth + SIDEBAR_MIN) setSidebarTab(null);
       else resizeSidebar(Math.min(SIDEBAR_DEFAULT, studioW - CENTER - leftWidth));
     }
@@ -742,6 +749,18 @@ export function WorkflowWorkbench({active, initialProject, projectTools, preset,
     current={drawingCase} {...{project, stale}}
     onSelectNode={(id, port, part) => selectNode(id, port, part)}
     onHoverPart={setBlueprintHover}/>;
+  const railExtremes = useMemo(() => !generic ? envelopeExtremes(cases) : run?.envelope_summary?.extremes || {}, [generic, cases, run]);
+  const railExtremeLabels = useMemo(() => !generic ? extremeLabels
+    : Object.fromEntries((projection?.extremes || []).map(item => [item.id, item.label])), [generic, projection]);
+  const productionContent = project && (ProductionLines
+    ? <ProductionLines {...{project, resolved, catalog: metadata, current: drawingCase, stale, busy}}
+        blueprint={blueprintElement} onCommitProject={commitProject} onSelectNode={selectNode}
+        onNavigateEditor={tab => setSidebarTab(tab)} onHoverPart={setBlueprintHover}/>
+    : <GenericProductionLines {...{project, catalog: metadata, current: drawingCase, scenarioSetId, stale, busy}}
+        onCommitProject={commitProject} onSelectNode={selectNode} onNavigateEditor={tab => setSidebarTab(tab)}/>);
+  const casesContent = <CaseList embedded view={projection} {...{cases, current, collapsed, project, scenarioSetId, busy}}
+    onSwitch={id => { edit({type: "edit", project, scenarioSetId: id, compare}); calculate(project, id, compare); }}
+    onChoose={chooseCase} onToggle={toggleLeft} notify={setNotice}/>;
   return <section className="project-workspace workflow-workbench" data-active={active} data-testid="workflow-workbench" data-domain-id={preset.domain_id} hidden={!active}>
     {active && <header className="project-header">
       {projectTools}
@@ -807,8 +826,10 @@ export function WorkflowWorkbench({active, initialProject, projectTools, preset,
         data-sidebar-expanded={!!sidebarTab}
         style={{"--workflow-sidebar-width": `${sidebarWidth}px`}}>
         <div id="workflow-canvas-pane" className="workflow-execution" data-collapsed={collapsed} data-has-blueprint={!!blueprintElement || undefined} data-testid="workflow-execution">
-          <CaseList view={projection} blueprint={blueprintElement} {...{cases, current, collapsed, project, scenarioSetId, busy}}
-            onSwitch={id => { edit({type: "edit", project, scenarioSetId: id, compare}); calculate(project, id, compare); }} onChoose={chooseCase} onToggle={toggleLeft} notify={setNotice}/>
+          <TnoProductionRail collapsed={collapsed} onToggle={toggleLeft} railTab={railTab} onRailTabChange={setRailTab}
+            cases={cases} current={drawingCase} view={projection} generic={generic} stale={stale} busy={busy}
+            onChooseCase={chooseCase} extremes={railExtremes} extremeLabels={railExtremeLabels}
+            fleetCatalog={fleetCatalog} productionContent={productionContent} casesContent={casesContent}/>
           <div className="workflow-main" role={active ? "main" : undefined} data-selected-node={selected} data-selected-port={selectedPort}>
             <Canvas projection={projection} generic={generic} moduleIcon={ui.moduleIcon || (!generic ? BlueprintMini : undefined)}
               {...{project, scenarioSetId, compare, serializePayload, draft, core, catalog, current: drawingCase, traces,

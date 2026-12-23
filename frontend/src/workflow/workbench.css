@@ -259,10 +259,10 @@
   box-shadow: 0 0 0 1px var(--workflow-brand);
 }
 .workflow-execution {
-  display: grid; grid-template-columns: 224px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  display: grid; grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
   transition: grid-template-columns 180ms var(--ease);
 }
-.workflow-execution[data-has-blueprint=true] { grid-template-columns: 248px minmax(0, 1fr); }
+.workflow-execution[data-has-blueprint=true] { grid-template-columns: 300px minmax(0, 1fr); }
 .workflow-execution[data-collapsed=true] { grid-template-columns: 36px minmax(0, 1fr); }
 .workflow-main {
   grid-column: 2; container: workflow-stage / inline-size; display: flex; flex-direction: column;
@@ -462,9 +462,9 @@
   position: absolute; z-index: 14; inset: 0 0 0 auto; width: var(--workflow-sidebar-width);
   grid-column: auto; border-left: 1px solid var(--workflow-border); box-shadow: -8px 0 28px #192c3322;
 }
-@media (max-width: 771px) {
+@media (max-width: 848px) {
   .workflow-execution { position: relative; grid-template-columns: 36px minmax(0, 1fr); }
-  .workflow-execution[data-collapsed=false] .workflow-case-list { position: absolute; z-index: 10; inset: 0 auto 0 0; width: 224px; box-shadow: 4px 0 18px #192c3317; }
+  .workflow-execution[data-collapsed=false] .workflow-case-list { position: absolute; z-index: 10; inset: 0 auto 0 0; width: 300px; box-shadow: 4px 0 18px #192c3317; }
 }
 @media (max-width: 1160px) {
   .project-tools .button span, .workflow-actions #save-project span { display: none; }

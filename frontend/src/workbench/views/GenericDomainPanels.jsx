@@ -32,8 +32,17 @@ function display(value) {
 }
 
 /** Select an operating point independently of its display name. @param {object} props */
-export function GenericCases({cases, current, collapsed, onChoose, onToggle, view, project, scenarioSetId, onSwitch, busy, blueprint}) {
+export function GenericCases({cases, current, collapsed, onChoose, onToggle, view, project, scenarioSetId, onSwitch, busy, blueprint, embedded = false}) {
   const metric = view.metrics[0];
+  const list = !collapsed && <div className="case-scroll wb-case-list">
+    {project.scenario_sets.length > 1 && <WorkflowSelect value={scenarioSetId} disabled={busy} aria-label="工况集"
+      options={project.scenario_sets.map(set => ({value: set.id, label: set.name || set.id}))} onChange={onSwitch}/>}
+    {cases.map(row => <Button key={row.scenario_id} variant="ghost" data-case-id={row.scenario_id}
+      aria-pressed={row === current} onClick={() => onChoose(row.scenario_id)}>
+      <span>{display(row.label || row.scenario_id)}</span><b>{row.pending ? "待计算" : metric && display(row[metric.key]) + " " + metric.unit}</b>
+    </Button>)}
+  </div>;
+  if (embedded) return list;
   return <aside className="workflow-case-list" aria-label="工况记录">
     <header>{!collapsed && <><b>工况</b><Badge variant="secondary">{cases.length}</Badge></>}
       <Button variant="ghost" size="icon-sm" data-testid="toggle-case-rail" aria-expanded={!collapsed}
@@ -42,14 +51,7 @@ export function GenericCases({cases, current, collapsed, onChoose, onToggle, vie
       </Button>
     </header>
     {!collapsed && blueprint && <div className="left-rail-blueprint">{blueprint}</div>}
-    {!collapsed && <div className="case-scroll wb-case-list">
-      {project.scenario_sets.length > 1 && <WorkflowSelect value={scenarioSetId} disabled={busy} aria-label="工况集"
-        options={project.scenario_sets.map(set => ({value: set.id, label: set.name || set.id}))} onChange={onSwitch}/>}
-      {cases.map(row => <Button key={row.scenario_id} variant="ghost" data-case-id={row.scenario_id}
-        aria-pressed={row === current} onClick={() => onChoose(row.scenario_id)}>
-        <span>{display(row.label || row.scenario_id)}</span><b>{row.pending ? "待计算" : metric && display(row[metric.key]) + " " + metric.unit}</b>
-      </Button>)}
-    </div>}
+    {list}
   </aside>;
 }
 

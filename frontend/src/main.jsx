@@ -17,7 +17,7 @@ import {WorkflowWorkbench} from "./workflow";
 import {WorkflowSelect} from "./workflow/Select";
 import {METHODS, STORAGE_KEY, materialize, numeric, request, saveFile, update, versionProject} from "./model";
 import {TooltipProvider} from "@/components/ui/tooltip";
-import {registerDomainUI} from "./workbench/domainUI";
+import {getDomainUI, registerDomainUI} from "./workbench/domainUI";
 import {registerThermalCabinUI} from "./domains/thermal_cabin/index.js";
 import "./styles.css";
 import "./workbench/workbench.css";
@@ -650,16 +650,26 @@ function App() {
     const title = projectOptions.find(item => item.value === selected)?.label;
     if (title) document.title = title + " / 计算工作台";
   }, [selected, presets, files]);
+  /** Switch to any catalog preset, classic workspace, or opened file without losing unsaved drafts. @param {string} id */
+  function selectProjectById(id) {
+    const targetSession = sessions[["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2"];
+    if (targetSession?.id === id) activate(id, targetSession);
+    else if (files[id]?.text) openProject(files[id], id);
+    else activate(id, files[id]);
+  }
+  const fleetCatalog = {
+    presets,
+    files,
+    selectedId: selected,
+    disabled: opening,
+    onSelect: selectProjectById,
+    getSilhouette: item => getDomainUI(item?.domain_id)?.catalogSilhouette?.(item) ?? null,
+  };
   const projectTools = <div className="project-tools">
     <LayoutGrid className="project-plane" size={30} aria-hidden="true"/>
     <WorkflowSelect data-testid="project-switcher" aria-label="切换工程" className="project-switcher-select"
       value={selected} disabled={opening} options={projectOptions}
-      onChange={id => {
-        const session = sessions[["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2"];
-        if (session?.id === id) activate(id, session);
-        else if (files[id]?.text) openProject(files[id], id);
-        else activate(id, files[id]);
-      }}/>
+      onChange={selectProjectById}/>
     <Button variant="ghost" size="sm" type="button" id="open-project" className="button" aria-label="打开工程" title="打开工程" disabled={opening}
       onClick={() => fileControl.current.click()}><FolderOpen size={15}/><span>打开工程</span></Button>
   </div>;
@@ -671,7 +681,7 @@ function App() {
       if (file) openProject(file);
     }}/>
     {preset && <WorkflowWorkbench key={sessionKey} sessionKey={sessionKey} sessions={workflowSessions}
-      active={!classic} initialProject={session.project} preset={preset} projectTools={projectTools}/>}
+      active={!classic} initialProject={session.project} preset={preset} projectTools={projectTools} fleetCatalog={fleetCatalog}/>}
     {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic}
       initialProject={sessions.v1.project} projectTools={projectTools} onStored={offerSaved}/>}
     {openError && <div className="project-message is-error" role="alert">{openError}

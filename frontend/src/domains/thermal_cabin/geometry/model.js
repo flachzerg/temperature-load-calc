@@ -18,7 +18,9 @@ export function update(model, group, id, patch) {
 
 /** Mirror the solver's project, instance, segment and branch gates. @param {object} model @param {object} floor */
 export function floorActive(model, floor) {
+  const segment = model.segments?.find(item => item.id === floor.segment_id);
   return model.project_floor_enabled !== false && floor.project_floor_enabled !== false &&
+    (!segment || segment.floor_enabled !== false) &&
     floor.segment_floor_enabled !== false && floor.branch_enabled !== false;
 }
 
