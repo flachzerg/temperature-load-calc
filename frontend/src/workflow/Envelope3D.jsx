@@ -1,0 +1,281 @@
+import React, {useEffect, useMemo, useRef, useState} from "react";
+import {RotateCcw} from "lucide-react";
+import {
+  defaultCamera, envelopeModel, extremeLabels, layoutLabels, normalizeCamera, projectPoints, projection, xAxes, zAxes,
+} from "./envelopeModel";
+import {WorkflowSelect} from "./Select";
+import {SlidingTabContainer} from "./TabsBar";
+import {formatValue} from "./values";
+
+const presets = { "3d": "3D 透视", xz: "温度-热量", yz: "海拔-热量", xy: "温度-海拔" };
+const ticks = [0, .25, .5, .75, 1];
+const colors = {hot: "#d47b0b", cold: "#087da2", neutral: "#327c78"};
+
+/** Encode signed load as a warm or cool ink. @param {number} v */
+function ink(v) {
+  return v > 0 ? colors.hot : v < 0 ? colors.cold : colors.neutral;
+}
+
+/** Convert a projected point list to SVG coordinates. @param {object[]} points */
+function coords(points) {
+  return points.map(p => p.x + "," + p.y).join(" ");
+}
+
+/** Place a coordinate in the plane normal to the given axis. @param {number} axis @param {number} k @param {number} u @param {number} v */
+function plane(axis, k, u, v) {
+  const xyz = [u, v];
+  xyz.splice(axis, 0, k);
+  return xyz;
+}
+
+/** Draw the far coordinate walls, dropping edge-on walls in orthographic views. @param {object} props */
+function Grid({project, walls, hidden}) {
+  return walls.map((k, axis) => {
+    if (hidden !== undefined && axis !== hidden) return null;
+    const at = (u, v) => project(plane(axis, k, u, v));
+    return <g className="ev-grid" key={axis}>
+      <polygon points={coords([at(0, 0), at(1, 0), at(1, 1), at(0, 1)])}/>
+      {ticks.map(t => <React.Fragment key={t}>
+        <polyline points={coords([at(t, 0), at(t, 1)])}/>
+        <polyline points={coords([at(0, t), at(1, t)])}/>
+      </React.Fragment>)}
+    </g>;
+  });
+}
+
+/** Label a visible cube edge in its projected orientation. @param {object} props */
+function Axis({project, axis, base, model, vertical, view, yaw}) {
+  const at = t => project(base.map((v, i) => i === axis ? t : v));
+  const from = at(0), to = at(1), mid = at(.5);
+  const [lo, hi] = model.bounds[axis];
+  let angle = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
+  if (angle > 90) angle -= 180;
+  if (angle < -90) angle += 180;
+  const side = !vertical && view === "3d" ? (axis === 0 ? (yaw < 0 ? 1 : -1) : yaw < 0 ? -1 : 1) : 0;
+  const x = mid.x - (vertical ? 74 : -side * 12), y = mid.y + (vertical ? 0 : 54);
+  return <g className="ev-axis">
+    <polyline points={coords([from, to])}/>
+    {ticks.map(t => {
+      const p = at(t);
+      const value = lo * (1 - t) + hi * t;
+      const dx = vertical ? -10 : side * 10;
+      const dy = vertical ? 5 : side ? 21 : 22;
+      const anchor = vertical ? "end" : side < 0 ? "end" : side > 0 ? "start" : "middle";
+      return <g key={t} transform={"translate(" + p.x + " " + p.y + ")"}>
+        <line x2={vertical ? -6 : 0} y2={vertical ? 0 : 6}/>
+        <text x={dx} y={dy} textAnchor={anchor}>
+          {Math.abs(value) >= 1e6 ? value.toExponential(1) : formatValue(value, 2)}
+        </text>
+      </g>;
+    })}
+    <text className="ev-axis-title" textAnchor="middle" transform={"translate(" + x + " " + y + ") rotate(" + angle + ")"}>{model.axes[axis]}</text>
+  </g>;
+}
+
+/** Show a unit-correct zero slice only when zero belongs to the data interval. @param {object} props */
+function ZeroPlane({project, model, ua, view}) {
+  const points = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => project([x, y, model.zero]));
+  const left = points.reduce((a, b) => a.x < b.x ? a : b);
+  return <g className="ev-zero" data-testid="envelope-zero-plane">
+    <polygon points={coords(points)}/>
+    <text x={left.x + 10} y={left.y + (view === "xy" ? -12 : -10)}>
+      {ua ? "零热导基准面" : "零热流基准面"} Z = 0 {model.unit}
+    </text>
+  </g>;
+}
+
+/** Render the cube in painter order, retaining true anchors for offset targets. @param {object} props */
+function Drawing({camera, model, layers, winners, currentCaseId, hover, onHover, onPivot, ua}) {
+  const project = projection(camera);
+  const {view, yaw, pitch} = camera;
+  const hidden = {xy: 2, xz: 1, yz: 0}[view];
+  const walls = [yaw < 0 ? 1 : 0, 1, pitch < 0 ? 1 : 0];
+  const visible = p => layers[p.row.mode];
+  const points = projectPoints(model.points.filter(visible), project);
+  const byId = new Map(points.map(p => [p.id, p]));
+  const labels = Object.entries(extremeLabels).map(([key, label]) =>
+    ({key, label, point: byId.get(winners[key]?.scenario_id)})).filter(item => item.point);
+  const marked = new Set(labels.map(item => item.point.id));
+  for (const p of points) {
+    if (p.clipped) labels.push({key: "clip-" + p.id, label: p.value > 0 ? "超出上限" : "低于下限", point: p});
+  }
+  const active = byId.get(hover);
+  const faces = layers.surface ? model.triangles.filter(face => visible(face[0])).map(face => {
+    const vertices = face.map(p => project(p.xyz));
+    return {vertices, depth: vertices.reduce((sum, p) => sum + p.depth, 0), value: face.reduce((sum, p) => sum + p.value / 3, 0)};
+  }).sort((a, b) => a.depth - b.depth) : [];
+  return <>
+    <Grid {...{project, walls, hidden}}/>
+    {faces.map(({vertices, value}, i) => <polygon key={i} className="ev-face" points={coords(vertices)}
+      fill={ink(value)} stroke={ink(value)} fillOpacity={.12 + .26 * Math.min(1, Math.abs(value) / (Math.max(...model.bounds[2].map(Math.abs)) || 1))}/>)}
+    {layers.zero && model.zero !== null && <ZeroPlane {...{model, project, ua, view}}/>}
+    {model.tracks.filter(track => visible(track[0])).map(track => <polyline className="ev-track" key={track[0].id}
+      data-mode={track[0].row.mode} points={coords(track.map(p => project(p.xyz)))}/>)}
+    {hidden !== 0 && <Axis {...{model, project, view, yaw}} axis={0} base={[0, 0, walls[2]]}/>}
+    {hidden !== 1 && <Axis {...{model, project, view, yaw}} axis={1} vertical={view === "xy"}
+      base={[view === "xy" ? 0 : 1 - walls[0], 0, walls[2]]}/>}
+    {hidden !== 2 && <Axis {...{model, project, view, yaw}} axis={2} base={[0, yaw < 0 && view === "3d" ? 1 : 0, 0]} vertical/>}
+    {active && layers.feet && walls.map((wall, i) => {
+      const foot = project(active.xyz.map((value, axis) => i === axis ? wall : value));
+      return <g className="ev-foot" key={i}>
+        <polyline points={coords([active, active.anchor, foot])}/><circle cx={foot.x} cy={foot.y} r="3"/>
+      </g>;
+    })}
+    {layoutLabels(labels).map(({key, label, point, x, y}) => <g className="ev-tag" key={key} style={{color: ink(point.value)}}>
+      <line x1={point.x} y1={point.y} x2={x + 9} y2={y + 22}/>
+      <rect x={x} y={y} width="142" height="40" rx="4"/>
+      <text x={x + 6} y={y + 16}>{label}</text>
+      <text x={x + 6} y={y + 34}>{point.value > 0 ? "+" : ""}{Math.abs(point.value) >= 1e6 ?
+        point.value.toExponential(3) : formatValue(point.value, 1)} {model.unit}</text>
+    </g>)}
+    {points.map(p => {
+      const selected = p.id === hover || p.id === currentCaseId;
+      const r = selected || marked.has(p.id) ? 7 : 4.6;
+      return <g key={p.id} tabIndex={0} role="button" data-scenario-id={p.id} data-mode={p.row.mode}
+        className="ev-point" aria-label={p.row.label + " " + p.value + " " + model.unit} aria-current={selected}
+        onPointerEnter={() => onHover(p.id)} onPointerLeave={() => onHover(null)}
+        onFocus={() => onHover(p.id)} onBlur={() => onHover(null)} onClick={() => onPivot(p.id)}
+        onKeyDown={e => {if (e.key === "Enter" || e.key === " ") {e.preventDefault(); onPivot(p.id);}}}>
+        <circle cx={p.x} cy={p.y} r="8" fill="transparent"/>
+        {selected && <circle cx={p.x} cy={p.y} r="11" className="ev-ring"/>}
+        {p.row.mode === "ground"
+          ? <rect x={p.x - r} y={p.y - r} width={r * 2} height={r * 2} rx="1.6" fill={selected ? "#155b60" : ink(p.value)}/>
+          : <circle cx={p.x} cy={p.y} r={r} fill={selected ? "#155b60" : ink(p.value)}/>}
+      </g>;
+    })}
+  </>;
+}
+
+/** Keep engineering details on the opposite side of the pointer. @param {object} props */
+function PointCard({point, ua}) {
+  const row = point.row;
+  return <div className="ev-tooltip" role="tooltip" style={point.x > 400 ? {left: "4%"} : {right: "4%"}}>
+    <strong>{row.label}</strong>
+    <span>环境 {formatValue(row.ambient_c, 2)} °C　海拔 {formatValue(row.altitude_m, 2)} m　蒙皮 {formatValue(row.t_skin_c, 2)} °C</span>
+    <span>总载荷 <b>{formatValue(row.total_w, 1)} W</b>　驾驶舱 {formatValue(row.cockpit_w, 1)} W　客舱 {formatValue(row.cabin_w, 1)} W</span>
+    {ua && <span>等效热导 UA {row.ua_total_w_k} W/K</span>}
+    <span>{row.status === "passed" ? "已收敛" : "未收敛"}{row.opposite_sign_zones && " / 两舱冷热相反"}{row.small_delta_t && " / 小温差"}　<b>单击进入主流程 →</b></span>
+  </div>;
+}
+
+/** Render an interactive SVG surface with local drag preview and parent-owned camera memory. @param {object} props */
+export function Envelope3D({rows, winners, currentCaseId, camera, onCameraChange, hover, onHover, onPivot}) {
+  const [x, setX] = useState("ambient_c");
+  const [z, setZ] = useState("total_w");
+  const [robust, setRobust] = useState(true);
+  const [layers, setLayers] = useState({surface: true, zero: true, ground: true, flight: true, feet: true});
+  const [local, setLocal] = useState(defaultCamera);
+  const [preview, setPreview] = useState(null);
+  const drag = useRef(null), svg = useRef(null), suppressClick = useRef(false);
+  const cam = normalizeCamera(preview ?? camera ?? local);
+  const model = useMemo(() => envelopeModel(rows, {x, z, robust}), [rows, x, z, robust]);
+  const ua = z === "ua_total_w_k";
+  const active = model.points.find(p => p.id === hover && layers[p.row.mode]);
+  const counts = rows.filter(row => !row.pending);
+  const toggles = {surface: "包络曲面", zero: ua ? "零热导面" : "零热流面",
+    ground: "地面 " + counts.filter(p => p.mode === "ground").length,
+    flight: "空中 " + counts.filter(p => p.mode === "flight").length, feet: "垂足投影"};
+
+  /** Commit complete camera objects for both controlled and legacy callers. @param {object} next */
+  function commit(next) {
+    const value = normalizeCamera(next);
+    setLocal(value);
+    onCameraChange?.(value);
+  }
+
+  useEffect(() => {
+    const element = svg.current;
+    /** Prevent the outer workspace from scrolling while zooming the drawing. @param {WheelEvent} event */
+    function wheel(event) {
+      event.preventDefault();
+      if (!drag.current) commit({...cam, zoom: cam.zoom * Math.exp(-event.deltaY * .0015)});
+    }
+    element.addEventListener("wheel", wheel, {passive: false});
+    return () => element.removeEventListener("wheel", wheel);
+  });
+
+  /** Defer pointer capture to the stable SVG container until drag movement exceeds jitter. @param {React.PointerEvent} event */
+  function start(event) {
+    if (event.button !== 0 || drag.current) return;
+    suppressClick.current = false;
+    drag.current = {id: event.pointerId, x: event.clientX, y: event.clientY, cam};
+  }
+
+  /** Ignore click jitter before leaving an orthographic preset and capturing on the SVG root. @param {React.PointerEvent} event */
+  function move(event) {
+    const start = drag.current;
+    if (!start || event.pointerId !== start.id) return;
+    const dx = event.clientX - start.x, dy = event.clientY - start.y;
+    if (!start.next && Math.hypot(dx, dy) < 4) return;
+    if (!start.next && svg.current?.setPointerCapture) {
+      try {
+        svg.current.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic pointer events without an active browser pointer can still drag in-element.
+      }
+    }
+    const {view, yaw, pitch} = start.cam;
+    start.next = normalizeCamera({view: "3d", zoom: start.cam.zoom,
+      yaw: (view === "3d" ? yaw : view === "yz" ? 85 : 0) + dx * .38,
+      pitch: (view === "3d" ? pitch : view === "xy" ? 85 : 0) + dy * .34});
+    suppressClick.current = true;
+    setPreview(start.next);
+  }
+
+  /** Publish only finished drags to avoid rebuilding the workbench per pixel. @param {React.PointerEvent} event */
+  function end(event) {
+    const active = drag.current;
+    if (!active || event.pointerId !== active.id) return;
+    drag.current = null;
+    setPreview(null);
+    if (svg.current?.hasPointerCapture?.(event.pointerId)) {
+      try {
+        svg.current.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore if capture was already implicitly released on pointerup.
+      }
+    }
+    if (active.next && event.type === "pointerup") commit(active.next);
+  }
+
+  return <section className="ev-plot" aria-label="三维包络" data-testid="envelope-3d">
+    <div className="ev-controls">
+      <div className="ev-buttons">
+        <WorkflowSelect aria-label="Z 轴" compact value={z}
+          options={Object.entries(zAxes).map(([key, label]) => ({value: key, label: "Z 轴 " + label}))}
+          onChange={setZ}/>
+        <WorkflowSelect aria-label="X 轴" compact value={x}
+          options={Object.entries(xAxes).map(([key, label]) => ({value: key, label: "X 轴 " + label}))}
+          onChange={setX}/>
+      </div>
+      <div className="ev-buttons">
+        <SlidingTabContainer activeKey={cam.view} variant="pill" className="ev-segments">{Object.entries(presets).map(([view, label]) =>
+          <button type="button" key={view} aria-pressed={cam.view === view} data-view={view}
+            onClick={() => commit({...defaultCamera, view, zoom: cam.zoom})}>{label}</button>)}</SlidingTabContainer>
+        <button type="button" onClick={() => commit(defaultCamera)}><RotateCcw size={13}/>重置视角</button>
+      </div>
+      {ua && <SlidingTabContainer activeKey={robust ? "robust" : "full"} variant="pill" className="ev-segments">
+        <button type="button" title="限制小温差极值对纵轴的拉伸" aria-pressed={robust} onClick={() => setRobust(true)}>稳健缩放</button>
+        <button type="button" aria-pressed={!robust} onClick={() => setRobust(false)}>全范围缩放</button>
+      </SlidingTabContainer>}
+    </div>
+    <div className="ev-stage">
+      <svg ref={svg} viewBox="0 0 800 580" data-view={cam.view} data-yaw={cam.yaw} data-pitch={cam.pitch} data-zoom={cam.zoom}
+        aria-label="温度、海拔与热载荷坐标系" onPointerDown={start} onPointerMove={move} onPointerUp={end}
+        onPointerCancel={end} onLostPointerCapture={end} onClickCapture={event => {
+          if (event.detail && suppressClick.current) event.stopPropagation();
+        }}>
+        {!!model.points.length && <Drawing {...{model, layers, winners, currentCaseId, onHover, onPivot, ua}}
+          camera={cam} hover={preview ? null : hover}/>}
+      </svg>
+      {active && !preview && <PointCard point={{...active, ...projection(cam)(active.xyz)}} ua={ua}/>}
+      {!model.points.length && <div className="ev-empty">{ua ? "当前工况没有已定义的 UA" : "暂无已计算的工况"}
+        {ua && <button type="button" onClick={() => setZ("total_w")}>切回整机热载荷</button>}</div>}
+    </div>
+    <footer className="ev-layers">{Object.entries(toggles).map(([key, label]) =>
+      <label key={key}><input type="checkbox" checked={layers[key]} data-layer={key}
+        onChange={e => setLayers({...layers, [key]: e.target.checked})}/>{label}</label>)}
+      <small>左键拖动旋转　滚轮缩放</small>
+    </footer>
+  </section>;
+}

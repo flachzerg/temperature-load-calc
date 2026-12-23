@@ -1,132 +1,365 @@
-import React, {useState} from "react";
-import {AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, ExternalLink, Search, ThermometerSnowflake, ThermometerSun} from "lucide-react";
-import {EnvelopePlot} from "./EnvelopePlot";
-import {formatValue, formatWatts} from "./values";
+import React, {Fragment, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {Columns3, ExternalLink, Maximize2, Minimize2, Redo2, Search, Trash2, Undo2} from "lucide-react";
+import {formatValue} from "./values";
+import {Envelope3D} from "./Envelope3D";
+import {WorkflowSelect} from "./Select";
+import {SlidingTabContainer} from "./TabsBar";
+import {ariaSort, nextMultiSort, SortButton, sortRows} from "./TableSort";
+import {envelopeExtremes, extremeLabels, joinScenarios, uaNumerator} from "./envelopeModel";
+import {editScenario, parseScenarioCsv, ranges, scenarioLabel, scenarioNumber, serializeScenarioCsv} from "./scenarioCsv";
 import "./envelope.css";
 
-/** Draw signed zone contributions without inventing a destination for missing splits. @param {object} props */
-export function HeatFlowSankey({caseResult, onSelect}) {
-  const sources = caseResult?.sankey?.sources || [];
-  const zones = [["cockpit_w", "驾驶舱"], ["cabin_w", "客舱"]];
-  const height = Math.max(254, sources.length * 34 + 18);
-  const max = Math.max(1, ...sources.map(s => Math.abs(s.total_w ?? s.value)));
-  const excluded = caseResult?.sankey?.excluded || [];
-  return <div className="sankey-card" data-testid="workflow-sankey">
-    <div className="sankey-card-header"><h3>热流分解</h3><span>{caseResult?.label}</span></div>
-    {sources.length ? <svg className="sankey-svg" viewBox={`0 0 810 ${height}`} role="img" aria-label="分舱热流">
-      {sources.map((row, i) => {
-        const y = 22 + i * (height - 18) / sources.length;
-        const total = row.total_w ?? row.value;
-        return <g className="sankey-flow" key={row.id || i} onClick={() => onSelect(row, caseResult.scenario_id)}>
-          <title>{row.label} / {formatWatts(total)}</title>
-          <text x="5" y={y + 4}>{String(row.label || row.id).slice(0, 11)}</text>
-          <text x="220" y={y + 4} textAnchor="end">{formatWatts(total)}</text>
-          {zones.map(([key, name], j) => {
-            const power = row[key] ?? (j === 1 && row.cockpit_w != null ? total - row.cockpit_w : null);
-            const target = height * (j ? .72 : .28);
-            if (power == null || !power) return null;
-            return <path key={key} d={`M 232 ${y} C 376 ${y}, 448 ${target}, 570 ${target}`} fill="none"
-              stroke={power < 0 ? "#1684a0" : j ? "#1d7a5f" : "#b56824"} opacity=".62"
-              strokeWidth={Math.max(1.7, Math.min(22, Math.abs(power) / max * 22))}>
-              <title>{name} / {formatWatts(power)}</title></path>;
-          })}
-        </g>;
-      })}
-      {zones.map(([key, name], i) => <g key={key} transform={`translate(570 ${height * (i ? .72 : .28)})`}>
-        <rect y="-26" width="92" height="52" rx="8" fill="#eaf3f3" stroke="#63938f"/>
-        <text x="46" y="4" textAnchor="middle">{name}</text><text x="108" y="4">{formatWatts(caseResult[key])}</text>
-      </g>)}
-    </svg> : <p className="empty-state">当前工况暂无热流数据</p>}
-    <p className="sankey-hint">点击热流定位节点 {excluded.map(item => ` / ${item.label} ${item.reason}`)}</p>
+export {HeatBreakdown as HeatFlowSankey} from "./HeatBreakdown";
+
+const inputColumns = [
+  ["label", "工况"], ["ambient_c", "环境", "°C"], ["altitude_m", "海拔", "m"], ["cabin_c", "舱温", "°C"],
+  ["mach", "Ma"], ["mode", "模式"], ["weather", "天气"], ["cold", "冷天"], ["total_w", "总载荷", "W"],
+];
+const columns = [
+  ["label", "工况"], ["weather", "天气"], ["altitude_m", "高度", "m"], ["t_skin_c", "蒙皮", "°C"],
+  ["delta_t_k", "ΔT", "K"], ["structural_applied_w", "结构", "W"], ["solar_applied_w", "太阳", "W"],
+  ["personnel_applied_w", "人员", "W"], ["equipment_applied_w", "设备", "W"],
+  ["custom_applied_w", "调整", "W"], ["cockpit_w", "驾驶舱", "W"], ["cabin_w", "客舱", "W"],
+  ["total_w", "总载荷", "W"], ["ua_total_w_k", "UA", "W/K"], ["status", "状态"],
+];
+const fixed = new Set(["label", "total_w", "ua_total_w_k", "status"]);
+const matrixMemory = new WeakMap();
+
+/** Format signed loads while retaining small nonzero terms. @param {number} value @param {number} digits */
+function signed(value, digits = 1) {
+  return (value > 0 ? "+" : "") + formatValue(value, digits);
+}
+
+/** Display the reported UA, with a distinct undefined state at zero temperature difference. @param {object} item */
+function uaValue(item) {
+  return !item.zero_delta_t && Number.isFinite(item.ua_total_w_k) ? formatValue(item.ua_total_w_k, 2) : "/";
+}
+
+/** Render the physical numerator without substituting post-adjustment contributions. @param {object} props */
+function Numerator({item}) {
+  const breakdown = item.ua_numerator_breakdown;
+  const sum = uaNumerator(item);
+  return <div className="em-appendix">
+    <strong>附录 A 小温差 UA 分子拆解（ΔT = {signed(item.delta_t_k, 3)} K）</strong>
+    {sum !== null ? <>
+      <span>围护壁面 Φ<sub>wall</sub> = {signed(breakdown.wall_w, 2)} W</span> +
+      <span>气密地板 Φ<sub>floor</sub> = {signed(breakdown.floor_w, 2)} W</span> +
+      <span>端隔板 Φ<sub>partition</sub> = {signed(breakdown.partition_w, 2)} W</span> =
+      <b>UA 物理分子合计 {signed(sum, 2)} W</b>
+      → <b>UA = {uaValue(item)} W/K</b>
+    </> : "暂无分项数据"}
+    <small>已计入结构热流 {signed(item.structural_applied_w, 2)} W。小温差会放大各传热边界的差异。</small>
   </div>;
 }
 
-const EXTREMES = [["ground_hot", "地面最热"], ["air_hot", "空中最热"], ["cold_extreme", "冷天最冷"]];
-const COLUMNS = [
-  ["altitude_m", "高度", "m"], ["t_skin_c", "蒙皮温度", "°C"], ["ua_total_w_k", "结构 UA", "W/K"],
-  ["cockpit_w", "驾驶舱", "W"], ["cabin_w", "客舱", "W"], ["total_w", "总载荷", "W"],
-];
-
-/** Sort finite measurements first in either direction, preserving ties and undefined UA order.
- * @param {object} a @param {object} b @param {object} sort */
-function compareCases(a, b, {key, direction}) {
-  const validA = Number.isFinite(a[key]);
-  const validB = Number.isFinite(b[key]);
-  if (!validA || !validB) return Number(validB) - Number(validA);
-  return (a[key] - b[key]) * direction;
+/** Resolve a comparable cell value for envelope sorting across both input and result modes. @param {object} row @param {string} key */
+function envelopeSortValue(row, key) {
+  if (key === "mode") return row.mode === "ground" ? "地面" : "空中";
+  if (key === "cold") return Boolean(row.cold);
+  if (key === "mach" && row.mode === "ground") return null;
+  return row[key];
 }
 
-/** Browse the full case set independently from the weather switches in the plot. @param {object} props */
-function CaseMatrix({cases, currentCaseId, extremes, onPivot}) {
-  const [filter, setFilter] = useState("");
-  const [scope, setScope] = useState("all");
-  const [sort, setSort] = useState(null);
-  const extremeIds = new Set(EXTREMES.map(([key]) => extremes[key]?.scenario_id).filter(Boolean));
+/** Render one measurement or interactive status cell. @param {object} props */
+const MatrixCell = React.memo(function MatrixCell({item, column, expanded}) {
+  const [key, , unit] = column;
+  const value = item[key];
+  if (key === "label") return <b>{item.label || item.weather}</b>;
+  if (key === "weather") return value || "—";
+  if (item.pending) return key === "status" || key === "total_w" ? "待计算" : "—";
+  if (key === "status") return <span className="em-status" data-ok={value === "passed"}>
+    {value === "passed" ? "已收敛" : "未收敛"}</span>;
+  if (key === "ua_total_w_k") return <>{uaValue(item)}
+    {item.zero_delta_t ? <span className="em-zero">零温差</span> : item.small_delta_t &&
+      <button type="button" className="em-small" aria-expanded={expanded}>小温差</button>}</>;
+  if (key === "total_w") return <strong style={{color: value < 0 ? "#0e7490" : value > 0 ? "#b45309" : undefined}}>{signed(value)}</strong>;
+  if (unit === "W") return signed(value);
+  return key === "delta_t_k" ? signed(value, 2) : formatValue(value, 2);
+});
+
+/** Edit locally until blur so each complete field change occupies one history entry. @param {object} props */
+function InputCell({item, column, disabled, update, onError}) {
+  const [key, label] = column;
+  const [draft, setDraft] = useState(null);
+  const name = item.label + " " + label;
+  const value = item[key];
+  if (key === "label" || key === "total_w") return <MatrixCell {...{item, column}}/>;
+  const common = {"aria-label": name, "data-field": key, disabled};
+  if (key === "cold") return <input {...common} type="checkbox" checked={!!value} onChange={e => update(item.id, key, e.target.checked)}/>;
+  if (key === "mode") return <WorkflowSelect {...common} compact className="ev-table-select"
+    value={value} options={[{value: "ground", label: "地面"}, {value: "flight", label: "空中"}]}
+    onChange={val => update(item.id, key, val)}/>;
+  if (key === "mach" && item.mode === "ground") return "—";
+  const [min, max] = ranges[key] ?? [];
+  return <input {...common} type={key === "weather" ? "text" : "number"} min={min} max={max}
+    step={key === "weather" ? undefined : "any"} value={draft ?? value ?? ""} title={String(value ?? "")}
+    onChange={event => setDraft(event.target.value)}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === "Enter") event.currentTarget.blur();
+      if (event.key === "Escape") {event.preventDefault(); setDraft(null);}
+    }}
+    onBlur={() => {
+      if (draft === null) return;
+      setDraft(null);
+      let next;
+      try {
+        next = key === "weather" ? draft : scenarioNumber(key, draft);
+        if (key === "weather" && !draft.trim()) throw new RangeError("天气不能为空");
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        onError(item.label + "，" + error.message + "。已恢复原值");
+        return;
+      }
+      if (value !== next) update(item.id, key, next);
+    }}/>;
+}
+
+/** Download the unrounded project inputs, independent of sort, filters and results. @param {object[]} scenarios */
+function downloadScenarios(scenarios) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([serializeScenarioCsv(scenarios)], {type: "text/csv;charset=utf-8"}));
+  link.download = "scenarios.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/** Keep results and editable scenarios aligned by ID across recalculation, import and history. @param {object} props */
+export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCameraChange, stale, busy,
+  onCommitScenarios, onRecalculate, onPivot, onUndo, onRedo}) {
+  const inputs = scenarioSet?.scenarios;
+  const sameSet = !scenarioSet?.id || !result?.scenario_set_id || scenarioSet.id === result.scenario_set_id;
+  const cases = useMemo(() => joinScenarios(inputs, sameSet ? result?.cases ?? [] : []), [inputs, result, sameSet]);
+  const winners = useMemo(() => envelopeExtremes(cases), [cases]);
+  const ids = new Set(Object.values(winners).map(row => row?.scenario_id));
+  const scroll = useRef(null), file = useRef(null), added = useRef(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [hover, setHover] = useState(null);
+  const [view, setView] = useState(() => matrixMemory.get(result)?.view ?? {
+    editing: !!inputs, full: false, query: "", scope: "all", weather: "", sort: [], hidden: [], expanded: null,
+  });
+  const {query, scope, weather, sort, hidden, expanded, full} = view;
+  const editing = view.editing && !!inputs;
+  const disabled = busy || loading || !onCommitScenarios;
+  const visible = editing ? inputColumns : columns.filter(([key]) => !hidden.includes(key));
+  const passed = cases.filter(row => !row.pending && row.status === "passed").length;
+  const fullLabel = full ? "返回图表" : "全宽表格";
+  const Expand = full ? Minimize2 : Maximize2;
+  useLayoutEffect(() => {
+    const saved = matrixMemory.get(result);
+    if (saved) {
+      scroll.current.scrollTop = saved.top;
+      scroll.current.scrollLeft = saved.left;
+    }
+  }, [result]);
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    return () => {
+      if (result) matrixMemory.set(result, {view, top: element.scrollTop, left: element.scrollLeft});
+    };
+  }, [result, view]);
+  useLayoutEffect(() => {
+    if (added.current) {
+      const cell = scroll.current.querySelector("tbody tr:last-child input");
+      cell?.scrollIntoView({block: "nearest", inline: "nearest"});
+      cell?.focus({preventScroll: true});
+      added.current = null;
+    }
+  }, [inputs]);
+
+  /** Reset the visible range when changing queries or tabs. @param {object} patch */
+  function filter(patch) {
+    scroll.current.scrollTop = 0;
+    if ("editing" in patch) scroll.current.scrollLeft = 0;
+    setHover(null);
+    setView({...view, ...patch});
+  }
+
+  /** Cycle asc -> desc -> none; Shift-click appends secondary sort keys. @param {string} key @param {boolean} multiple */
+  function toggleSort(key, multiple) {
+    const visibleKeys = new Set(visible.map(([colKey]) => colKey));
+    const scoped = sort.filter(entry => visibleKeys.has(entry.key));
+    filter({sort: nextMultiSort(scoped, key, multiple)});
+  }
+
+  /** Reveal a hovered point's row without moving the document or resetting the filters. @param {string|null} id */
+  function hoverPoint(id) {
+    setHover(id);
+    if (id === null) return;
+    const pane = scroll.current;
+    const row = [...pane.querySelectorAll("tr[data-scenario-id]")].find(node => node.dataset.scenarioId === id);
+    if (!row) return;
+    const {top, bottom} = row.getBoundingClientRect();
+    const bounds = pane.getBoundingClientRect();
+    const edge = bounds.top + pane.querySelector("thead").offsetHeight;
+    if (top < edge) pane.scrollTop += top - edge;
+    else if (bottom > bounds.bottom) pane.scrollTop += bottom - bounds.bottom;
+  }
+
+  /** Publish one transaction and let the parent reconcile its active ID. @param {object[]} next */
+  function commit(next) {
+    if (!next.length) return;
+    setError("");
+    setHover(null);
+    onCommitScenarios(next);
+  }
+
+  /** Replace only the changed input, preserving unmodeled project fields. @param {string} id @param {string} key @param {unknown} value */
+  function update(id, key, value) {
+    commit(inputs.map(row => row.id === id ? editScenario(row, {[key]: value}) : row));
+  }
+
+  /** Append an immediately editable, valid operating point with an independent ID. */
+  function add() {
+    const row = {id: crypto.randomUUID(), mode: "ground", weather: "自定义", ambient_c: 15,
+      altitude_m: 0, cabin_c: 24, mach: null, cold: false};
+    row.label = scenarioLabel(row);
+    added.current = row.id;
+    filter({editing: true, scope: "all", query: "", weather: "", sort: [], expanded: null});
+    commit([...inputs, row]);
+  }
+
+  /** Parse the entire file before submitting any changes. @param {File} selected */
+  async function importFile(selected) {
+    if (!selected) return;
+    setLoading(true);
+    let next;
+    try {
+      next = parseScenarioCsv(await selected.text());
+    } catch (cause) {
+      if (!(cause instanceof RangeError || cause instanceof SyntaxError || cause instanceof DOMException)) throw cause;
+      setError("导入失败，原工况已保留。" + cause.message);
+      return;
+    } finally {
+      setLoading(false);
+    }
+    filter({editing: true, scope: "all", query: "", weather: "", expanded: null});
+    commit(next);
+  }
+
+  const term = query.trim().toLowerCase();
+  const weathers = [...new Set(cases.map(row => row.weather).filter(Boolean))];
+  const selectedWeather = weathers.includes(weather) ? weather : "";
+  const matches = cases.filter(item => (!selectedWeather || item.weather === selectedWeather) &&
+    [item.label, item.weather, item.altitude_m, item.scenario_id].join(" ").toLowerCase().includes(term));
   const scopes = [
-    ["all", "全部", cases],
-    ["ground", "地面", cases.filter(item => item.mode === "ground")],
-    ["flight", "空中", cases.filter(item => item.mode === "flight")],
-    ["extreme", "极值", cases.filter(item => extremeIds.has(item.scenario_id))],
+    ["all", "全部", matches], ["ground", "地面", matches.filter(item => item.mode === "ground")],
+    ["flight", "空中", matches.filter(item => item.mode === "flight")],
+    ["extreme", "极值", matches.filter(item => ids.has(item.scenario_id))],
+    ["opposite", "冷热相反", matches.filter(item => item.opposite_sign_zones)],
+    ["small-delta", "小温差 UA", matches.filter(item => item.small_delta_t)],
+    ["unconverged", "未收敛", matches.filter(item => !item.pending && item.status !== "passed")],
   ];
-  const query = filter.trim().toLowerCase();
-  const rows = scopes.find(([id]) => id === scope)[2].filter(item =>
-    [item.label, item.scenario_id, item.weather, item.altitude_m].join(" ").toLowerCase().includes(query));
-  if (sort) rows.sort((a, b) => compareCases(a, b, sort));
+  const activeKeys = new Set(visible.map(([colKey]) => colKey));
+  const activeSort = sort.filter(entry => activeKeys.has(entry.key));
+  const rawRows = scopes.find(([id]) => id === scope)[2];
+  const rows = activeSort.length ? sortRows(rawRows, activeSort, envelopeSortValue) : rawRows;
 
-  return <section className="matrix-card" aria-label="工况矩阵">
-    <header className="matrix-header">
-      <h3>工况矩阵 <small>{rows.length} / {cases.length}</small></h3>
-      <div className="em-filters" role="group" aria-label="工况范围">
-        {scopes.map(([id, label, items]) => <button type="button" key={id} data-scope={id}
-          aria-pressed={scope === id} onClick={() => setScope(id)}>{label} <b>{items.length}</b></button>)}
-      </div>
-      <label className="matrix-search"><Search size={15}/><input type="search" value={filter} onChange={event => setFilter(event.target.value)}
-        placeholder="搜索工况、天气或高度" aria-label="筛选工况"/></label>
-    </header>
-    <div className="matrix-scroll"><table className="envelope-table">
-      <thead><tr><th scope="col">工况</th><th scope="col">天气</th>
-        {COLUMNS.map(([key, label, unit]) => {
-          const direction = sort?.key === key ? sort.direction : 0;
-          const Icon = direction === 1 ? ArrowUp : direction === -1 ? ArrowDown : ArrowUpDown;
-          return <th key={key} scope="col" aria-sort={direction === 1 ? "ascending" : direction === -1 ? "descending" : "none"}>
-            <button type="button" data-sort={key} onClick={() => setSort({key, direction: direction === 1 ? -1 : 1})}>
-              {label} / {unit}<Icon size={13} aria-hidden="true"/>
-            </button>
-          </th>;
-        })}
-        <th scope="col">状态</th><th scope="col">操作</th></tr></thead>
-      <tbody>{rows.map(item => <tr key={item.scenario_id} data-scenario-id={item.scenario_id} aria-current={item.scenario_id === currentCaseId}>
-        <td><b>{item.label || item.scenario_id}</b></td><td>{item.weather || "—"}</td>
-        <td>{formatValue(item.altitude_m, 2)}</td><td>{formatValue(item.t_skin_c, 2)}</td>
-        <td>{Number.isFinite(item.ua_total_w_k) ? formatValue(item.ua_total_w_k, 2) : "/"}</td>
-        <td>{formatWatts(item.cockpit_w)}</td><td>{formatWatts(item.cabin_w)}</td>
-        <td><strong className={item.total_w < 0 ? "em-negative" : item.total_w > 0 ? "em-positive" : ""}>{formatWatts(item.total_w)}</strong></td>
-        <td>{item.status === "passed" ? <Check size={15} aria-label="通过"/> : <AlertTriangle size={15} aria-label="警告"/>}</td>
-        <td><button type="button" className="table-action" onClick={() => onPivot(item.scenario_id)}><ExternalLink size={13}/>画布透视</button></td>
-      </tr>)}</tbody>
-    </table>{!rows.length && <p className="empty-state">没有匹配的工况</p>}</div>
-  </section>;
-}
-
-/** Link signed extremes, the envelope plot and the matrix to the same canvas focus. @param {object} props */
-export function EnvelopeView({result, currentCaseId, onPivot}) {
-  const cases = result?.cases || [];
-  const extremes = result?.envelope_summary?.extremes || {};
   return <div className="workflow-envelope envelope-analysis" data-testid="workflow-envelope">
-    <div className="envelope-kpis">{EXTREMES.map(([key, label]) => {
-      const item = extremes[key];
-      const available = Boolean(item?.scenario_id) && Number.isFinite(item.total_w);
-      const Icon = key === "cold_extreme" ? ThermometerSnowflake : ThermometerSun;
-      return <button type="button" key={key} className="envelope-kpi" data-extreme={key}
-        disabled={!available} aria-current={available && item.scenario_id === currentCaseId}
-        onClick={() => onPivot(item.scenario_id)}>
-        <span><Icon size={17}/>{label}</span>
-        <strong>{available ? formatWatts(item.total_w) : "无数据"}</strong>
-        <small>{available && (item.label || item.scenario_id)}</small>
-        {available && <ExternalLink size={14} aria-hidden="true"/>}
-      </button>;
-    })}</div>
-    <EnvelopePlot cases={cases} currentCaseId={currentCaseId} extremes={extremes} onSelect={onPivot}/>
-    <CaseMatrix cases={cases} currentCaseId={currentCaseId} extremes={extremes} onPivot={onPivot}/>
+    <div className="envelope-kpis">
+      <h3>设计控制包络</h3>
+      {Object.entries(extremeLabels).map(([key, label]) => {
+        const item = winners[key];
+        return <button type="button" key={key} data-extreme={key} className="envelope-kpi"
+          disabled={!item} aria-current={!!item && item.scenario_id === currentCaseId} onClick={() => onPivot(item.scenario_id)}>
+          <span>{label}<small title={item?.label}>{item?.label || "暂无工况"}</small></span>
+          <strong>{item ? signed(item.total_w) + " W" : "—"}</strong>
+        </button>;
+      })}
+      <span>共 {cases.length} 工况　{passed === cases.length && passed ? "全部收敛" : passed + " 已收敛"}</span>
+    </div>
+    <div className="ev-workspace" data-full={full}>
+      <div className="ev-chart" hidden={full}>
+        <Envelope3D {...{winners, currentCaseId, camera, onCameraChange, hover, onPivot}} rows={cases} onHover={hoverPoint}/>
+      </div>
+      <section className="matrix-card" aria-label="工况矩阵">
+        <header className="matrix-header">
+          {inputs && <SlidingTabContainer activeKey={editing ? "edit" : "results"} variant="pill" className="ev-segments">
+            <button type="button" aria-pressed={editing} onClick={() => filter({editing: true})}>编辑工况输入</button>
+            <button type="button" aria-pressed={!editing} onClick={() => filter({editing: false})}>结果明细</button>
+          </SlidingTabContainer>}
+          <label className="matrix-search"><Search size={14}/><input type="search" value={query}
+            onChange={event => filter({query: event.target.value})} placeholder="筛选工况" aria-label="筛选工况"/></label>
+          <button type="button" title={fullLabel} aria-label={fullLabel} aria-pressed={full} onClick={() => setView({...view, full: !full})}>
+            <Expand size={14}/>{fullLabel}</button>
+        </header>
+        {inputs && <div className="ev-actions">
+          <button type="button" disabled={disabled} onClick={add}>+ 新增工况</button>
+          <button type="button" disabled={disabled} onClick={() => file.current.click()}>导入 CSV</button>
+          <input hidden type="file" accept=".csv,text/csv" ref={file} aria-label="工况 CSV 文件"
+            onChange={e => {const selected = e.target.files[0]; e.target.value = ""; importFile(selected);}}/>
+          <button type="button" disabled={!inputs.length} onClick={() => downloadScenarios(inputs)}>导出 CSV</button>
+          <span className="ev-spacer"/>
+          <button type="button" disabled={disabled || !onUndo} aria-label="撤销" title="撤销" onClick={() => onUndo()}><Undo2 size={14}/></button>
+          <button type="button" disabled={disabled || !onRedo} aria-label="重做" title="重做" onClick={() => onRedo()}><Redo2 size={14}/></button>
+        </div>}
+        <div className="ev-filter-row">
+          <div className="em-filters" role="group" aria-label="工况范围">
+            {scopes.map(([id, label, items]) => <button type="button" key={id} data-scope={id}
+              aria-pressed={scope === id} onClick={() => filter({scope: id, ...(id === "small-delta" ? {editing: false} : {})})}>
+              {label} <b>{items.length}</b></button>)}
+          </div>
+          <WorkflowSelect aria-label="天气" compact align="right" className="ev-weather-select"
+            value={selectedWeather}
+            options={[{value: "", label: "全部天气"}, ...weathers.map(name => ({value: name, label: name}))]}
+            onChange={val => filter({weather: val})}/>
+        {!editing && <details className="em-columns" onKeyDown={event => { if (event.key === "Escape") event.currentTarget.open = false; }}
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}>
+          <summary><Columns3 size={14}/>列配置</summary>
+          <div>{columns.filter(([key]) => !fixed.has(key)).map(([key, label]) =>
+            <label key={key}><input type="checkbox" checked={!hidden.includes(key)} onChange={event =>
+              setView({...view, hidden: event.target.checked ? hidden.filter(id => id !== key) : [...hidden, key],
+                sort: sort.filter(entry => entry.key !== key)})}/>{label}</label>)}</div>
+        </details>}
+        </div>
+        {error && <div role="alert" className="ev-error">{error}<button type="button" onClick={() => setError("")}>关闭</button></div>}
+        <div className="matrix-scroll" ref={scroll}>
+          <table className="envelope-table" data-editing={editing}>
+            <thead><tr>{visible.map(([key, label, unit]) => {
+              const index = activeSort.findIndex(entry => entry.key === key);
+              const direction = activeSort[index]?.direction;
+              const align = key === "label" ? "left" : key === "cold" ? "center" : "right";
+              return <th key={key} data-column={key} scope="col" aria-sort={ariaSort(direction)}>
+                <SortButton direction={direction} align={align} order={activeSort.length > 1 && index >= 0 ? index + 1 : 0}
+                  data-sort={key} title="点击排序（升序 / 降序 / 恢复），按住 Shift 追加多列排序"
+                  onClick={event => toggleSort(key, event.shiftKey)}>
+                  {label}{unit && " " + unit}
+                </SortButton>
+              </th>;
+            })}<th scope="col" data-column="action">操作</th></tr></thead>
+            <tbody>{rows.map(item => {
+              const id = item.scenario_id;
+              const open = !editing && expanded === id && item.small_delta_t;
+              return <Fragment key={id}>
+                <tr data-scenario-id={id} aria-current={id === currentCaseId} data-small-delta={item.small_delta_t}
+                  data-hover={hover === id} onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
+                  onClick={() => {if (!editing && item.small_delta_t) setView({...view, expanded: open ? null : id});}}>
+                  {visible.map(column => <td key={column[0]} data-column={column[0]} title={column[0] === "label" ? item.label : undefined}>
+                    {editing ? <InputCell {...{item, column, disabled, update}} onError={setError}/>
+                      : <MatrixCell item={item} column={column} expanded={!!open}/>}
+                  </td>)}
+                  <td data-column="action"><div>
+                    <button type="button" className="table-action" title="进入主流程" aria-label={"进入主流程 " + item.label}
+                      onClick={event => {event.stopPropagation(); onPivot(id);}}><ExternalLink size={14}/></button>
+                    {editing && <button type="button" title="删除工况" aria-label={"删除工况 " + item.label}
+                      disabled={disabled || inputs.length <= 1} onClick={() => commit(inputs.filter(row => row.id !== id))}>
+                      <Trash2 size={14}/></button>}
+                  </div></td>
+                </tr>
+                {open && <tr><td colSpan={visible.length + 1}><Numerator item={item}/></td></tr>}
+              </Fragment>;
+            })}</tbody>
+          </table>
+          {!rows.length && <p className="empty-state">没有匹配的工况</p>}
+        </div>
+        <footer className="ev-status" data-stale={!!stale} role="status">
+          <span>{rows.length} / {cases.length} 工况</span>
+          {loading ? "正在校验 CSV" : busy ? "计算中" : stale ? "输入已修改，结果待更新" : editing ? "回车或离开单元格提交" : "按住 Shift 追加排序列"}
+          {stale && <button type="button" data-workflow-action="recalculate-envelope" disabled={busy || loading || !onRecalculate}
+            onClick={() => onRecalculate()}>重新计算包线</button>}
+        </footer>
+      </section>
+    </div>
   </div>;
 }

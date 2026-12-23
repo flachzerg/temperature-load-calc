@@ -1,75 +1,183 @@
-import React, {useCallback, useEffect, useMemo, useReducer, useRef, useState} from "react";
-import {AlertTriangle, BookOpen, Check, Download, GitCompare, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Save, Search, Waypoints} from "lucide-react";
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState} from "react";
+import {AlertTriangle, Bookmark, ChevronDown, BookOpen, Check, ChartBar, GitCompare, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Redo2, Undo2, Save, Search, Table2} from "lucide-react";
 import {request, saveFile} from "./model";
 import {Canvas} from "./workflow/Canvas";
-import {EnvelopeView, HeatFlowSankey} from "./workflow/Envelope";
+import {SlidingTabContainer} from "./workflow/TabsBar";
+import {ariaSort, nextSingleSort, SortButton, sortRows} from "./workflow/TableSort";
+import {collectPendingChanges} from "./workflow/parameterDiff";
+import {categoryForModule, moduleForNode, projectModules} from "./workflow/pipelineModel";
+import {defaultCamera, envelopeExtremes, extremeLabels, joinScenarios} from "./workflow/envelopeModel";
+import {ParameterPanel} from "./workflow/ParameterPanel";
+import {HeatBreakdown} from "./workflow/HeatBreakdown";
+import {EnvelopeView} from "./workflow/Envelope";
 import {Inspector} from "./workflow/Inspector";
-import {InputGroups, TraceDetail} from "./workflow/Formula";
-import {Delivery, ExportMenu, formats} from "./workflow/Delivery";
-import {arrange, calculationInput, catalogFor, nameOf} from "./workflow/graph";
+import {displayText, InputGroups, TraceDetail} from "./workflow/Formula";
+import {ExportPopover, formats} from "./workflow/Delivery";
+import {arrange, calculationInput, catalogFor, nameOf, normalizeEdges} from "./workflow/graph";
+import {AircraftBlueprint} from "./workflow/AircraftBlueprint";
 import {formatValue, formatWatts, traceFor} from "./workflow/values";
 import "./workflow/workbench.css";
 import "./workflow/canvas.css";
 import "./workflow/panels.css";
+import "./workflow/parameter-panel.css";
+import "./workflow/heat-breakdown.css";
+import "./workflow/strategy/strategy.css";
 
 /** Record whole edit transactions. Calculation snapshots exclude camera and card positions. @param {object} state @param {object} action */
 function historyReducer(state, action) {
   const {past, present, future} = state;
   if (action.type === "undo") return past.length ? {past: past.slice(0, -1), present: past.at(-1), future: [present, ...future]} : state;
   if (action.type === "redo") return future.length ? {past: [...past, present], present: future[0], future: future.slice(1)} : state;
-  const next = {draft: action.draft, compare: action.compare};
+  const {project, scenarioSetId, compare} = action;
+  const next = {project, scenarioSetId, compare};
   return {past: action.type === "reset" ? [] : [...past.slice(-99), present], present: next, future: []};
 }
 
-/** Fingerprint the submitted engineering inputs, excluding canvas-only coordinates. @param {object} preset @param {object} draft @param {object} compare */
-function signature(preset, draft, compare) {
-  const {default_project: project, default_scenario_set_id: scenarioSetId} = preset;
-  const input = calculationInput(draft);
-  const workflow = {...input, nodes: input.nodes.map(({position, ...node}) => node)};
-  return JSON.stringify([project.aircraft, scenarioSetId, project.scenario_sets.find(set => set.id === scenarioSetId), workflow, compare]);
+/** Serialize one snapshot for the solver, preview, plan and editable JSON. @param {object} project @param {string} scenarioSetId @param {object|null} compare @param {object} extra */
+function serializePayload(project, scenarioSetId, compare, extra = {}) {
+  const workflow = calculationInput(project.workflow);
+  return {
+    ...extra,
+    project: {...project, workflow},
+    workflow,
+    scenario_set_id: scenarioSetId,
+    comparison_enabled: Boolean(compare),
+    ...(compare ? {compare_strategies: compare} : {}),
+  };
 }
 
-const extremeKeys = [["ground_hot", "地面最热"], ["air_hot", "空中最热"], ["cold_extreme", "冷天最冷"]];
+/** Ignore only presentation coordinates, default-equivalent strategy omissions and inactive strategy fields when comparing engineering inputs.
+ * @param {object} project @param {string} scenarioSetId @param {object|null} compare */
+function signature(project, scenarioSetId, compare) {
+  const input = calculationInput(project.workflow);
+  const strategies = {...(input.strategies || {})};
+  for (const node of project.workflow?.nodes || []) {
+    for (const slot of node.strategy_slots || []) {
+      if (!strategies[slot.interface_id] && slot.default_strategy_id) {
+        strategies[slot.interface_id] = slot.default_strategy_id;
+      }
+    }
+  }
+  const directActive = strategies["solar.effective_area"] === "direct_projection"
+    || (compare?.interface_id === "solar.effective_area" && [compare.strategy_a, compare.strategy_b].includes("direct_projection"));
+  const prescribedActive = strategies["skin.boundary"] === "prescribed"
+    || (compare?.interface_id === "skin.boundary" && [compare.strategy_a, compare.strategy_b].includes("prescribed"));
+  const normalizedStrategies = Object.fromEntries(Object.keys(strategies).sort().map(key => [key, strategies[key]]));
+  const nodes = input.nodes.map(({position, ...node}) => {
+    if (!node.config) return node;
+    const cfg = {...node.config};
+    if (node.type === "glazing.solve" && !directActive) {
+      delete cfg.azimuth_deg;
+      delete cfg.elevation_deg;
+    }
+    if (node.type === "environment.skin_solar" && !prescribedActive) {
+      delete cfg.skin_c;
+    }
+    return {...node, config: cfg};
+  });
+  const workflow = {...input, strategies: normalizedStrategies, nodes};
+  return JSON.stringify([project.aircraft, project.scenario_sets, scenarioSetId, workflow, compare || null]);
+}
 
-/** Keep the selected case visible without scrolling the document or changing the camera. @param {object} props */
-function Cases({cases, extremes, current, onChoose, collapsed, onToggle, filter, setFilter}) {
+/** Keep weather sections and user filters mounted across sidebar and workspace changes. @param {object} props */
+function Cases({cases, current, onChoose, collapsed, onToggle, notify}) {
+  const [filter, setFilter] = useState("");
+  const [scope, setScope] = useState("all");
+  const [sort, setSort] = useState(null);
+  const [folded, setFolded] = useState(new Set());
+  const [bookmarks, setBookmarks] = useState(true);
   const active = useRef(null);
   const query = filter.trim().toLowerCase();
-  const rows = cases.filter(row => [row.label, row.scenario_id, row.altitude_m].join(" ").toLowerCase().includes(query));
-  useEffect(() => {
-    const element = active.current;
-    if (!element || collapsed) return;
-    const list = element.parentElement;
-    if (element.offsetTop < list.scrollTop || element.offsetTop + element.clientHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = element.offsetTop - list.clientHeight / 2;
+  const rows = cases.filter(row => (scope === "all" || row.mode === scope) &&
+    [row.label, row.weather, row.scenario_id, row.altitude_m].join(" ").toLowerCase().includes(query));
+  const groups = new Map();
+  for (const row of rows) {
+    const key = (row.mode === "ground" ? "地面 " : "空中 ") + row.weather;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  if (sort) {
+    for (const [key, items] of groups) {
+      groups.set(key, sortRows(items, sort, {
+        altitude_m: row => row.altitude_m,
+        t_skin_c: row => row.t_skin_c,
+        total_w: row => (row.pending ? null : row.total_w),
+      }));
     }
-  }, [current, filter, collapsed]);
+  }
+  const caseColumns = [["altitude_m", "高度 m"], ["t_skin_c", "蒙皮温 °C"], ["total_w", "总载荷 W"]];
+  const extremes = envelopeExtremes(cases);
   const toggle = collapsed ? "展开工况栏" : "收起工况栏";
+  useLayoutEffect(() => {
+    active.current?.scrollIntoView({block: "nearest"});
+  }, [current?.scenario_id]);
+
+  /** Reveal a bookmark even when the user reselects the same row. @param {object} item */
+  function bookmark(item) {
+    if (!rows.includes(item)) {
+      setFilter(""); setScope("all");
+      notify("已清除工况筛选，显示选中的极值工况");
+    }
+    const key = (item.mode === "ground" ? "地面 " : "空中 ") + item.weather;
+    const next = new Set(folded);
+    next.delete(key);
+    setFolded(next);
+    onChoose(item.scenario_id);
+    requestAnimationFrame(() => active.current?.scrollIntoView({block: "nearest"}));
+  }
+
   return <aside className="workflow-case-list" aria-label="工况记录">
     <header>
-      {!collapsed && <><b>工况记录</b><span>{rows.length} / {cases.length}</span></>}
-      <button type="button" data-testid="toggle-case-rail" aria-expanded={!collapsed} aria-label={toggle} title={toggle} onClick={onToggle}>
+      {!collapsed && <><b>工况</b><span>{rows.length !== cases.length && rows.length + " / "}{cases.length}</span></>}
+      <button type="button" data-testid="toggle-case-rail" aria-expanded={!collapsed} aria-label={toggle} title={toggle + "  ["} onClick={onToggle}>
         {collapsed ? <PanelLeftOpen size={16}/> : <PanelLeftClose size={16}/>}
       </button>
     </header>
-    {!collapsed && <>
-      <div className="case-extremes">{extremeKeys.map(([key, label]) => {
-        const item = extremes?.[key];
-        return <button type="button" key={key} data-case-extreme={key} disabled={!item?.scenario_id}
-          title={item ? item.label + " / " + formatWatts(item.total_w) : "无对应工况"}
-          aria-pressed={!!item && item.scenario_id === current?.scenario_id}
-          onClick={() => { setFilter(""); onChoose(item.scenario_id); }}>{label}</button>;
-      })}</div>
-      <label><Search size={14}/><input type="search" aria-label="搜索工况" placeholder="搜索工况或高度" value={filter}
+    <div className="case-tree" hidden={collapsed}>
+      <label><Search size={14}/><input type="search" aria-label="搜索工况" placeholder="筛选天气或高度" value={filter}
         onChange={event => setFilter(event.target.value)}/></label>
-      <div className="case-scroll">{rows.map(row => <button type="button" key={row.scenario_id} ref={row === current ? active : null}
-        data-workflow-case={row.scenario_id} aria-current={row === current ? "true" : undefined}
-        className={`workflow-case-row ${row === current ? "selected" : ""}`} onClick={() => onChoose(row.scenario_id)}>
-        <b title={row.label || row.scenario_id}>{row.label || row.scenario_id}</b>
-        <small>{formatValue(row.t_skin_c, 1)} °C / {row.altitude_m ?? "—"} m</small><strong>{formatWatts(row.total_w)}</strong>
-      </button>)}{!rows.length && <p className="empty-state">{cases.length ? "没有匹配的工况" : "暂无工况结果"}</p>}</div>
-    </>}
+      <SlidingTabContainer activeKey={scope} variant="pill" className="case-scopes" role="group" aria-label="工况模式">
+        {Object.entries({all: "全部", flight: "空中", ground: "地面"}).map(([id, label]) =>
+          <button key={id} type="button" data-case-scope={id} aria-pressed={id === scope} onClick={() => setScope(id)}>{label}</button>)}
+      </SlidingTabContainer>
+      <div className="case-extremes">
+        <button type="button" aria-expanded={bookmarks} onClick={() => setBookmarks(!bookmarks)}>
+          <Bookmark size={14}/>环控选型极值<ChevronDown size={14}/></button>
+        {bookmarks && Object.entries(extremeLabels).map(([key, label]) => {
+          const item = extremes[key];
+          return <button type="button" key={key} data-case-extreme={key} disabled={!item}
+            title={item?.label || "无对应工况"} aria-pressed={!!item && item === current}
+            onClick={() => bookmark(item)}><i/>{label}<strong>{formatWatts(item?.total_w)}</strong></button>;
+        })}
+      </div>
+      <div className="case-head" role="row">{caseColumns.map(([key, label]) => {
+        const dir = sort?.key === key ? sort.direction : undefined;
+        return <span key={key} role="columnheader" aria-sort={ariaSort(dir)}>
+          <SortButton direction={dir} align="right" data-case-sort={key}
+            onClick={() => setSort(prev => nextSingleSort(prev, key))}>{label}</SortButton>
+        </span>;
+      })}</div>
+      <div className="case-scroll">{[...groups].map(([key, items]) => <section key={key}>
+        <button className="weather-group" type="button" aria-expanded={!folded.has(key)} onClick={() => setFolded(toggleSet(folded, key))}>
+          <ChevronDown size={13}/><span>{key}</span><span className="wf-count-badge">{items.length}</span></button>
+        {!folded.has(key) && items.map(row => <button type="button" key={row.scenario_id} ref={row === current ? active : null}
+          data-workflow-case={row.scenario_id} aria-current={row === current ? "true" : undefined} title={row.label}
+          className="workflow-case-row" onClick={() => onChoose(row.scenario_id)}>
+          <span title={String(row.altitude_m)}>{formatValue(row.altitude_m, 4)}</span>
+          <span>{formatValue(row.t_skin_c, 1)}</span>
+          <strong>{row.pending ? "待算" : formatWatts(row.total_w).replace(" W", "")}</strong>
+        </button>)}
+      </section>)}{!rows.length && <p className="empty-state">没有匹配的工况</p>}</div>
+    </div>
   </aside>;
+}
+
+/** Return a fresh disclosure set for one toggled key. @param {Set} previous @param {string} key */
+function toggleSet(previous, key) {
+  const next = new Set(previous);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
 }
 
 /** Cache traces by run and case. A delayed response can never replace a different selection. @param {object} run @param {object} current @param {object} draft */
@@ -80,7 +188,7 @@ function useTraces(run, current, draft) {
   const key = run?.run_id + "/" + current?.scenario_id;
   const detail = run?.active_case_detail;
   const initial = detail?.scenario_id === current?.scenario_id ? detail?.node_traces : current?.node_traces;
-  const traces = cache[key] || initial;
+  const traces = current?.pending ? null : cache[key] || initial;
   useEffect(() => { setCache({}); setErrors({}); }, [run]);
   const getTrace = useCallback(async id => {
     const node = draft?.nodes.find(item => item.id === id);
@@ -111,7 +219,7 @@ function Comparison({run, current, stale, busy, recalculate, configure}) {
   return <section className="dock-comparison" data-testid="workflow-ab-comparison">
     <header>
       <b>{!ab ? "暂无 A/B 对比" : matches ? "当前工况 / " + current.label
-        : "当前对比结果属于工况 " + (source?.label || run.active_case_id)}</b>
+        : "当前对比结果属于工况 " + (source?.label || "上次计算")}</b>
       {stale && <span>配置已变更，以下为上次计算结果</span>}
       {(!matches || stale || !ab) && <button type="button" className="button button-primary" disabled={busy}
         onClick={recalculate}>重算当前工况对比</button>}
@@ -129,75 +237,98 @@ function Comparison({run, current, stale, busy, recalculate, configure}) {
   </section>;
 }
 
-const dockTabs = [["trace", "计算书", BookOpen], ["sankey", "热流 Sankey", Waypoints], ["compare", "策略 A/B", GitCompare], ["export", "导出中心", Download]];
-const SIDEBAR_MIN = 280;
-const SIDEBAR_DEFAULT = 380;
-const SIDEBAR_COLLAPSE_THRESHOLD = 140;
+const dockTabs = [["params", "参数", Table2], ["trace", "公式过程", BookOpen], ["breakdown", "热流构成", ChartBar], ["compare", "策略对比", GitCompare]];
+const SIDEBAR_MIN = 360;
+const SIDEBAR_DEFAULT = 440;
+const SIDEBAR_MAX = 860;
+const RAIL = 36;
+const LEFT = 224;
+const CENTER = 512;
 const SIDEBAR_STORAGE_KEY = "temperature-load:workflow-sidebar-width";
 
 /** Read the persisted right sidebar width without failing in restricted storage contexts. */
 function initialSidebarWidth() {
   try {
     const saved = Number(window.localStorage.getItem(SIDEBAR_STORAGE_KEY));
-    if (Number.isFinite(saved) && saved >= SIDEBAR_MIN && saved <= 900) return Math.round(saved);
-  } catch { /* ignore storage restrictions */ }
+    if (Number.isSafeInteger(saved) && saved >= SIDEBAR_MIN) return Math.min(saved, SIDEBAR_MAX);
+  } catch (cause) {
+    if (cause.name !== "SecurityError") throw cause;
+  }
   return SIDEBAR_DEFAULT;
 }
 
-/** Render a collapsible right-hand result sidebar paired with a Limix-style drag splitter. @param {object} props */
-function Dock({tab, setTab, lastTab, run, current, selectedNode, trace, traceError, stale, busy, download, select, recalculate, configure}) {
+/** Keep independent scroll containers alive even while the dock is collapsed. @param {object} props */
+function Dock({tab, setTab, lastTab, run, current, selectedNode, trace, traceError, stale, busy, draft, catalog, parameters, select, recalculate, configure, onHoverHeat}) {
   const expanded = !!tab;
-  const label = current?.label || current?.scenario_id;
+  const label = displayText(current?.label);
   const status = busy ? "计算中" : stale ? "结果已过期" : !current ? "未计算" : current.status === "passed" ? "通过" : "需复核";
-  const openTab = id => setTab(old => old === id ? null : id);
+  const openTab = id => setTab(id);
+  const siblingSteps = useMemo(() => {
+    if (!selectedNode || !draft) return [];
+    const stages = projectModules(draft, catalog);
+    const mod = stages.flatMap(stage => stage.modules).find(item => item.nodeIds.includes(selectedNode.id));
+    if (!mod || mod.nodeIds.length <= 1) return [];
+    return mod.nodeIds.map(id => {
+      const node = draft.nodes.find(item => item.id === id);
+      return node ? {id: node.id, title: displayText(nameOf(node))} : null;
+    }).filter(Boolean);
+  }, [selectedNode, draft, catalog]);
   return <aside id="workflow-sidebar-pane" className="workflow-dock" data-testid="workflow-dock" aria-label="工况计算结果" data-expanded={expanded}>
-    {!expanded ? <div className="dock-rail">
+    {!expanded && <div className="dock-rail">
       <button type="button" className="dock-rail-toggle" data-testid="toggle-right-sidebar" aria-expanded={false}
-        aria-label="展开右侧结果栏" title="展开右侧结果栏" onClick={() => setTab(lastTab || "trace")}>
+        aria-label="展开右侧结果栏" title="展开右侧结果栏  ]" onClick={() => setTab(lastTab || "params")}>
         <PanelRightOpen size={16}/>
       </button>
       <div className="dock-rail-tabs">{dockTabs.map(([id, title, Icon]) => <button key={id} type="button"
         aria-expanded={false} aria-label={title} title={title} data-dock-tab={id} onClick={() => openTab(id)}>
         <Icon size={16}/></button>)}</div>
-    </div> : <>
-      <header className="dock-header">
+    </div>}
+      {expanded && <header className="dock-header">
         <div className="dock-title-row">
           <b title={label}>{label || "暂无工况"}</b>
           <small data-ok={status === "通过"}>{status}</small>
           <button type="button" className="dock-collapse" data-testid="toggle-right-sidebar" aria-expanded={true}
-            aria-label="收起右侧结果栏" title="收起右侧结果栏" onClick={() => setTab(null)}>
+            aria-label="收起右侧结果栏" title="收起右侧结果栏  ]" onClick={() => setTab(null)}>
             <PanelRightClose size={16}/>
           </button>
         </div>
         <div className="dock-summary">
-          <div><span>总载荷</span><strong>{formatWatts(current?.total_w)}</strong></div>
-          <div><span>驾驶舱</span><b>{formatWatts(current?.cockpit_w)}</b></div>
-          <div><span>客舱</span><b>{formatWatts(current?.cabin_w)}</b></div>
-          <div><span>UA</span><b>{formatValue(current?.ua_total_w_k, 2)} W/K</b></div>
+          <div><span>总计</span><strong>{formatWatts(current?.total_w)}</strong></div>
+          <div><span>驾</span><b>{formatWatts(current?.cockpit_w)}</b></div>
+          <div><span>客</span><b>{formatWatts(current?.cabin_w)}</b></div>
+          <div><span>UA</span><b>{formatValue(current?.ua_total_w_k, 2)}</b></div>
         </div>
-        {selectedNode && <button type="button" className="dock-node" onClick={() => setTab("trace")}
-          title={"查看计算书 / " + nameOf(selectedNode)}>当前节点 / {nameOf(selectedNode)}</button>}
-        <div className="dock-tabs">{dockTabs.map(([id, title, Icon]) => <button key={id} type="button"
-          aria-expanded={tab === id} data-dock-tab={id} onClick={() => openTab(id)}>
-          <Icon size={14}/><span>{title}</span></button>)}</div>
-      </header>
-      <div key={tab === "trace" ? tab + selectedNode?.id + current?.scenario_id : tab} className="dock-content">
-        {tab === "trace" && (selectedNode ? <section className="wf-trace" id="workflow-formula-trace">
-          <aside><h3>{nameOf(selectedNode)} / {stale ? "上次结果" : "执行过程"}</h3><InputGroups {...{trace, current}}/></aside>
+        <SlidingTabContainer activeKey={tab} variant="underline" className="dock-tabs" role="tablist" aria-label="右侧分析面板">
+          {dockTabs.map(([id, title, Icon]) => <button key={id} type="button" role="tab" aria-selected={tab === id}
+            aria-expanded={tab === id} data-dock-tab={id} onClick={() => openTab(id)}>
+            <Icon size={14}/><span>{title}</span></button>)}
+        </SlidingTabContainer>
+      </header>}
+      <div className="dock-content" data-dock-content="params" hidden={tab !== "params"}>{parameters}</div>
+      <div className="dock-content" data-dock-content="trace" hidden={tab !== "trace"} key={selectedNode?.id}>
+        {siblingSteps.length > 1 && <div className="dock-substeps" role="group" aria-label="模块内步骤切换">
+          {siblingSteps.map(step => <button key={step.id} type="button" data-substep-id={step.id}
+            aria-pressed={step.id === selectedNode?.id} onClick={() => select(step.id)}>{step.title}</button>)}
+        </div>}
+        {selectedNode ? <section className="wf-trace" id="workflow-formula-trace">
+          <aside><h3>{displayText(nameOf(selectedNode))} / {stale ? "上次结果" : "公式过程"}</h3><InputGroups {...{trace, current}}/></aside>
           <TraceDetail trace={trace} error={traceError} expression={selectedNode.config?.expression}/>
-        </section> : <p className="empty-state">在画布中选择节点，查看输入、公式和迭代记录。</p>)}
-        {tab === "sankey" && <HeatFlowSankey caseResult={current} onSelect={row => select(row.node_id)}/>}
-        {tab === "compare" && <Comparison {...{run, current, stale, busy, recalculate, configure}}/>}
-        {tab === "export" && <Delivery {...{run, current, stale, busy, download}}/>}
+        </section> : <p className="empty-state">在画布中选择模块或节点，即可在此查看输入、公式推导与迭代过程。</p>}
       </div>
-    </>}
+      <div className="dock-content" data-dock-content="breakdown" hidden={tab !== "breakdown"}>
+        <HeatBreakdown caseResult={current} draft={draft} onSelectNode={select} onHoverHeat={onHoverHeat}/>
+      </div>
+      <div className="dock-content" data-dock-content="compare" hidden={tab !== "compare"}>
+        <Comparison {...{run, current, stale, busy, recalculate, configure}}/>
+      </div>
   </aside>;
 }
 
 /** Bind registry ports to editable instances and fill in only missing positions. @param {object} graph @param {object[]} entries */
 function prepareDraft(graph, entries) {
   const nodes = graph.nodes.map(node => ({enabled: true, ...node, ...entries.find(item => item.type === node.type)}));
-  const draft = {solver: {}, strategies: {}, ...graph, nodes};
+  const edges = normalizeEdges(graph.edges || []);
+  const draft = {solver: {}, strategies: {}, ...graph, nodes, edges};
   if (nodes.every(node => Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y))) return draft;
   const positions = new Map(arrange(draft).nodes.map(node => [node.id, node.position]));
   return {...draft, nodes: nodes.map(node => Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y)
@@ -208,35 +339,61 @@ function prepareDraft(graph, entries) {
 export function WorkflowWorkbench({active, initialProject, projectTools}) {
   const [metadata, setMetadata] = useState(null);
   const [mode, setMode] = useState("studio");
-  const [collapsed, setCollapsed] = useState(() => window.matchMedia("(max-width: 840px)").matches);
-  const [sidebarTab, setSidebarTabState] = useState(() => window.matchMedia("(max-width: 960px)").matches ? null : "trace");
-  const [lastSidebarTab, setLastSidebarTab] = useState("trace");
-  const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
+  const [editMode, setEditMode] = useState("engineering");
+  const [navigation, setNavigation] = useState(null);
+  const [modifiedNodeIds, setModifiedNodeIds] = useState(() => new Set());
+  const [envelopeCamera, setEnvelopeCamera] = useState(defaultCamera);
+  const [blueprintHover, setBlueprintHover] = useState(null);
+  const [selectedPort, setSelectedPort] = useState("");
+  const [sidebarTab, setSidebarTab] = useState(() => window.innerWidth < CENTER + RAIL + SIDEBAR_MIN ? null : "params");
+  const [lastSidebarTab, setLastSidebarTab] = useState("params");
+  const [requestedWidth, setRequestedWidth] = useState(initialSidebarWidth);
+  const [studioW, setStudioW] = useState(window.innerWidth);
+  const [manualCollapsed, setManualCollapsed] = useState(() => window.innerWidth < CENTER + RAIL + SIDEBAR_MIN);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const studioRef = useRef(null);
-  const lastReadableWidth = useRef(sidebarWidth);
-  const setSidebarTab = useCallback(action => {
-    setSidebarTabState(prev => {
-      const next = typeof action === "function" ? action(prev) : action;
-      if (next) setLastSidebarTab(next);
-      return next;
-    });
-  }, []);
-  const maxSidebarWidth = useCallback(() => {
-    const width = studioRef.current?.getBoundingClientRect().width || window.innerWidth;
-    return Math.max(SIDEBAR_MIN, Math.round(width * 0.65));
-  }, []);
-  const persistSidebarWidth = useCallback(value => {
-    lastReadableWidth.current = value;
-    try { window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(value)); } catch { /* ignore */ }
-  }, []);
-  const resizeSidebar = useCallback((value, remember = true) => {
-    const next = Math.max(SIDEBAR_MIN, Math.min(maxSidebarWidth(), Math.round(value)));
-    lastReadableWidth.current = next;
-    setSidebarWidth(next);
-    if (remember) persistSidebarWidth(next);
-  }, [maxSidebarWidth, persistSidebarWidth]);
+  const lastReadableWidth = useRef(requestedWidth);
   const envelope = mode === "envelope";
+  const overlay = studioW < CENTER + RAIL + SIDEBAR_MIN;
+  const rightMax = overlay ? Math.min(SIDEBAR_DEFAULT, studioW) : Math.min(SIDEBAR_MAX, studioW - CENTER - RAIL);
+  const sidebarWidth = Math.min(requestedWidth, rightMax);
+  const autoCollapsedLeft = !!sidebarTab && (sidebarWidth >= 680 || studioW < CENTER + LEFT + sidebarWidth);
+  const collapsed = manualCollapsed || autoCollapsedLeft;
+  useLayoutEffect(() => {
+    if (sidebarTab) setLastSidebarTab(sidebarTab);
+    setBlueprintHover(null);
+  }, [sidebarTab, mode]);
+  useLayoutEffect(() => {
+    if (!studioRef.current || !active || envelope) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width) setStudioW(Math.floor(entry.contentRect.width));
+    });
+    observer.observe(studioRef.current);
+    return () => observer.disconnect();
+  }, [active, envelope, metadata]);
+
+  /** Make room before expanding the left rail. */
+  function toggleLeft() {
+    if (autoCollapsedLeft) {
+      if (studioW < CENTER + LEFT + SIDEBAR_MIN) setSidebarTab(null);
+      else resizeSidebar(Math.min(SIDEBAR_DEFAULT, studioW - CENTER - LEFT));
+    }
+    setManualCollapsed(!collapsed);
+  }
+
+  /** Store the actual readable width when the drag finishes. @param {number} value */
+  function persistSidebarWidth(value) {
+    try { window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(value)); }
+    catch (cause) { setNotice("侧栏宽度未保存 / " + cause.message); }
+  }
+
+  /** Resolve the rail transition from the raw pointer or keyboard target. @param {number} value @param {boolean} remember */
+  function resizeSidebar(value, remember = true) {
+    const next = Math.max(SIDEBAR_MIN, Math.min(rightMax, Math.round(value)));
+    lastReadableWidth.current = next;
+    setRequestedWidth(next);
+    if (remember) persistSidebarWidth(next);
+  }
   const [issues, setIssues] = useState({});
   const reportIssue = useCallback(cause => {
     if (cause.nodeId) setIssues(old => ({...old, [cause.nodeId]: cause.message}));
@@ -251,19 +408,36 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
   }, []);
   const [preset, setPreset] = useState(null);
   const [history, dispatch] = useReducer(historyReducer, {past: [], present: {}, future: []});
-  const {draft, compare} = history.present;
+  const {project, scenarioSetId, compare} = history.present;
+  const draft = project?.workflow;
+  const initialProjectRef = useRef(null);
+  const requestSeq = useRef(0);
+  const currentDocument = useRef(null);
+  useLayoutEffect(() => { currentDocument.current = history.present; }, [history.present]);
   const [run, setRun] = useState(null);
+  const [lastRunSnapshot, setLastRunSnapshot] = useState(null);
   const [caseId, setCaseId] = useState("");
-  const [filter, setFilter] = useState("");
-  const [selected, select] = useState("");
+  const [selected, setSelected] = useState("");
+  const select = useCallback((id, port = "") => { setSelected(id || ""); setSelectedPort(id ? port || "" : ""); }, []);
   const [editor, setEditor] = useState(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const pendingRef = useRef(null);
   const catalog = useMemo(() => catalogFor(metadata?.node_catalog || []), [metadata]);
-  const core = useMemo(() => new Set(preset?.workflow.nodes.map(n => n.id)), [preset]);
-  const stale = useMemo(() => !!run && run.signature !== signature(preset, draft, compare), [run, preset, draft, compare]);
-  const current = run?.cases.find(item => item.scenario_id === caseId) || run?.cases[0];
+  const stale = useMemo(() => !!run && run.signature !== signature(project, scenarioSetId, compare),
+    [run, project, scenarioSetId, compare]);
+  const selectedScenarioSet = project?.scenario_sets.find(set => set.id === scenarioSetId);
+  const cases = useMemo(() => joinScenarios(selectedScenarioSet?.scenarios ?? [],
+    run?.scenario_set_id && run.scenario_set_id !== scenarioSetId ? [] : run?.cases ?? []),
+  [selectedScenarioSet, scenarioSetId, run]);
+  const current = cases.find(item => item.scenario_id === caseId) ?? cases[0];
+  useLayoutEffect(() => {
+    if (caseId !== (current?.scenario_id ?? "")) setCaseId(current?.scenario_id ?? "");
+  }, [current, caseId]);
+  const drawingCase = current && !current.pending && current.scenario_id === run?.active_case_detail?.scenario_id
+    ? run.active_case_detail : current;
   const selectedNode = draft?.nodes.find(node => node.id === selected);
   const editing = draft?.nodes.find(node => node.id === editor?.id);
   const {traces, getTrace, traceError} = useTraces(run, current, draft);
@@ -276,24 +450,27 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  /** Fit the first preset once. Keep the last good result mounted across recalculations and failures. @param {object} source @param {object} workflow @param {object} comparison */
-  async function calculate(source, workflow, comparison) {
+  /** Accept only the newest result for the current document. @param {object} source @param {string} setId @param {object|null} comparison @param {string} focus */
+  async function calculate(source, setId, comparison, focus) {
+    const seq = ++requestSeq.current;
     setBusy(true); setError(""); setNotice("");
     try {
-      const payload = {project: source.default_project, workflow: calculationInput(workflow), scenario_set_id: source.default_scenario_set_id};
-      if (comparison) payload.compare_strategies = comparison;
-      if (caseId) Object.assign(payload, {scenario_id: caseId, single_case_only: false});
+      const validFocus = focus && source.scenario_sets.find(set => set.id === setId)?.scenarios.some(row => row.id === focus);
+      const payload = serializePayload(source, setId, comparison, validFocus ? {scenario_id: focus, single_case_only: false} : {});
       const response = await request("/api/workflow/calculate", payload);
+      if (seq !== requestSeq.current) return;
       if (!response.run_id || !response.cases?.length) throw new Error("计算响应缺少运行编号或工况");
       setIssues({});
-      setRun({...response, signature: signature(source, workflow, comparison)});
-      setCaseId(old => response.cases.some(item => item.scenario_id === old) ? old : response.active_case_id || response.cases[0].scenario_id);
+      setRun({...response, signature: signature(source, setId, comparison)});
+      setLastRunSnapshot({project: structuredClone(source), scenarioSetId: setId, compare: comparison ? structuredClone(comparison) : null});
+      setCaseId(old => validFocus && response.cases.some(item => item.scenario_id === old) ? old : response.active_case_id || response.cases[0].scenario_id);
     } catch (cause) {
+      if (seq !== requestSeq.current) return;
       reportIssue(cause);
       if (cause.nodeId) select(cause.nodeId);
       setError("计算失败 / " + cause.message);
     }
-    finally { setBusy(false); }
+    finally { if (seq === requestSeq.current) setBusy(false); }
   }
 
   useEffect(() => {
@@ -301,71 +478,158 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
     /** Fetch the actual registry; no legacy batch is substituted on errors. */
     async function start() {
       try {
-        const response = await request("/api/workflows");
-        if (!response.presets?.length || !response.node_catalog?.length) throw new Error("缺少预设或节点目录");
+        const bootstrap = await request("/api/workflows");
+        if (!(bootstrap?.api_version === 4 && Array.isArray(bootstrap?.parameter_catalog?.groups) &&
+          bootstrap.parameter_catalog.groups.length > 0)) {
+          throw new Error("前后端版本不匹配或参数目录缺失。请关闭占用当前端口的旧服务进程，重新启动 v4 服务并刷新页面。");
+        }
+        if (!bootstrap.presets?.length || !bootstrap.node_catalog?.length) throw new Error("缺少预设或节点目录");
         if (!live) return;
-        setMetadata(response);
-        const base = response.presets.find(item => item.id === "handoff-cabin-20261220");
+        setMetadata(bootstrap);
+        const base = bootstrap.presets.find(item => item.id === "handoff-cabin-20261220");
         if (!base) throw new Error("缺少座舱结构预设");
-        const source = initialProject ? {...base, default_project: initialProject,
-          default_scenario_set_id: initialProject.scenario_sets[0].id} : base;
-        const workflow = prepareDraft(source.default_project.workflow, catalogFor(response.node_catalog));
-        setPreset(source);
-        dispatch({type: "reset", draft: workflow, compare: null});
-        calculate(source, workflow, null);
+        const source = initialProject || base.default_project;
+        const setId = initialProject ? source.scenario_sets[0].id : base.default_scenario_set_id;
+        const next = {...source, workflow: prepareDraft(source.workflow, catalogFor(bootstrap.node_catalog))};
+        initialProjectRef.current = next;
+        setPreset(base);
+        setRun(null); setLastRunSnapshot(null); setEditor(null); select(""); setNavigation(null);
+        dispatch({type: "reset", project: next, scenarioSetId: setId, compare: null});
+        calculate(next, setId, null);
       } catch (cause) { if (live) { setBusy(false); setError("工作流目录加载失败 / " + cause.message); } }
     }
     start();
-    return () => { live = false; };
+    return () => { live = false; requestSeq.current++; };
   }, [initialProject]);
 
   /** Clear transient messages on any undoable document operation. @param {object} action */
   function edit(action) {
-    const next = action.draft ?? (action.type === "undo" ? history.past.at(-1) : history.future[0])?.draft;
-    if (next && Object.keys(issues).length) {
+    const target = action.project ?? (action.type === "undo" ? history.past.at(-1) : history.future[0])?.project;
+    if (!target) return;
+    requestSeq.current++;
+    setBusy(false);
+    const next = target.workflow;
+    if (Object.keys(issues).length) {
       const edited = new Set(draft.nodes.filter(n => !next.nodes.some(v => v.id === n.id && v.config === n.config && v.enabled === n.enabled)).map(n => n.id));
-      if (draft.edges !== next.edges || draft.strategies !== next.strategies) setIssues({});
+      if (project.aircraft !== target.aircraft || draft.edges !== next.edges || draft.strategies !== next.strategies) setIssues({});
       else for (const id of edited) clearIssue(id);
     }
-    setError(""); setNotice(""); dispatch(action);
+    setError(""); setNotice(""); setEditor(null); setBlueprintHover(null); dispatch(action);
   }
   /** Commit a staged document and preserve active comparison unless explicitly changed. @param {object} next @param {object} comparison */
-  function commit(next, comparison = compare) {
-    edit({type: "edit", draft: next, compare: comparison});
+  function commitProject(next, comparison = compare) {
+    edit({type: "edit", project: next, scenarioSetId, compare: comparison});
   }
-  /** Open the selected node without changing the viewport. @param {string} id @param {string} slot */
-  function open(id, slot) {
+  /** Open the selected node without changing the viewport, carrying any unsaved quick-editor draft.
+   * @param {string} id @param {string} [slot] @param {object|null} [initialDraft] */
+  function open(id, slot, initialDraft = null) {
     if (busy || !id) return;
-    select(id); setEditor({id, slot});
+    setBlueprintHover(null);
+    select(id); setEditor({id, slot, initialDraft});
   }
-  /** Pivot back to the graph, preserving all edits. @param {string} id */
+  /** Preserve the search and mode filters when pivoting from the envelope. @param {string} id */
   function chooseCase(id) {
-    setCaseId(id);
-    if (envelope) setFilter("");
+    if (cases.some(row => row.scenario_id === id)) setCaseId(id);
     setMode("studio");
   }
-  /** Use an explicit scope for both the toolbar and dock. @param {string} format @param {boolean} single */
-  async function download(format, single = false) {
+
+  /** Replace only the selected set and reject late imports targeting a superseded revision. @param {object[]} scenarios */
+  function commitScenarios(scenarios) {
+    if (!scenarios.length) { setNotice("请至少保留一个工况"); return; }
+    if (currentDocument.current !== history.present) { setNotice("工程已变更，请重新导入工况"); return; }
+    commitProject({...project, scenario_sets: project.scenario_sets.map(set =>
+      set.id === scenarioSetId ? {...set, scenarios} : set)});
+  }
+
+  /** Keep a comparison aligned with its active strategy, including parameterized transactions. @param {object} workflow */
+  function commitWorkflow(workflow) {
+    const slot = compare?.interface_id;
+    const strategy = workflow.strategies?.[slot];
+    let next = compare;
+    if (slot && strategy && strategy !== draft.strategies?.[slot]) {
+      next = {...compare, strategy_a: strategy, strategy_b: compare.strategy_b === strategy ? compare.strategy_a : compare.strategy_b};
+    }
+    commitProject({...project, workflow}, next);
+  }
+
+  /** Sync selected node and quiet parameter anchor without forcing a tab switch away from trace/breakdown/compare. @param {string} id @param {string} [port] @param {string} [part] */
+  function selectNode(id, port = "", part) {
+    select(id, port);
+    if (!id) return;
+    const node = draft?.nodes.find(n => n.id === id);
+    if (!node) return;
+    const category = categoryForModule(moduleForNode(node.type, port));
+    if (category) {
+      const group = {
+        "partition.endwall": "bulkheads", "floor.solve": "floor", "geometry.layout": "segments",
+        "structure.fin_region": "frames", "structure.skin_band": "wall", "environment.skin_solar": "boundary",
+        "glazing.solve": port === "solar_heat" ? "glazing_optical" : "glazing_conduction",
+        "loads.equipment": "equipment", "loads.personnel": "personnel", "surface.net_area": "stringer",
+      }[node.type] || "solver";
+      setNavigation({category, group, nodeId: id, part});
+    }
+    if (!sidebarTab) setSidebarTab(lastSidebarTab || "params");
+  }
+
+  /** Open a formula without disturbing parameter filters. @param {string} id @param {string} port */
+  function selectStep(id, port = "") {
+    select(id, port); setSidebarTab("trace");
+  }
+
+  const undo = history.past.length ? () => edit({type: "undo"}) : undefined;
+  const redo = history.future.length ? () => edit({type: "redo"}) : undefined;
+  useEffect(() => {
+    if (!active || !draft) return;
+    /** Respect native text editing, IME composition and every open modal. @param {KeyboardEvent} event */
+    function keyboard(event) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey ||
+        event.target.isContentEditable || event.target.closest?.("input,textarea,select") ||
+        document.querySelector('dialog[open], [aria-modal="true"], [data-testid="strategy-quick-editor"]')) return;
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey && !event.altKey) {
+        if (key === "z" && !event.shiftKey) undo?.();
+        else if (key === "z" || key === "y" && !event.shiftKey) redo?.();
+        else if (!event.shiftKey && ["1", "2"].includes(key)) setMode(key === "1" ? "studio" : "envelope");
+        else return;
+      } else if (event.altKey && !event.ctrlKey && !event.shiftKey && /^[1-4]$/.test(key)) {
+        setMode("studio"); setSidebarTab(dockTabs[Number(key) - 1][0]);
+      } else if (!event.ctrlKey && !event.altKey && !event.shiftKey && !envelope) {
+        if (key === "[") toggleLeft();
+        else if (key === "]") setSidebarTab(sidebarTab ? null : lastSidebarTab);
+        else return;
+      } else return;
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", keyboard);
+    return () => window.removeEventListener("keydown", keyboard);
+  });
+
+  /** Export one case or the envelope with its own worked example. @param {string} format @param {object} options */
+  async function download(format, options) {
     if (!run || stale || busy) return;
+    const seq = requestSeq.current;
     try {
-      const payload = {run_id: run.run_id, format};
-      if (single) payload.scenario_id = current.scenario_id;
+      const payload = {run_id: run.run_id, format, scope: options?.scope || "envelope",
+        representative_scenario_id: options?.representativeScenarioId};
+      if (payload.scope === "case") payload.scenario_id = current.scenario_id;
       const file = await request("/api/workflow/export", payload, true);
+      if (seq !== requestSeq.current) return;
       saveFile(file, formats.find(item => item[0] === format)[3]);
       setNotice("已导出 " + format.toUpperCase());
-    } catch (cause) { setError("导出失败 / " + cause.message); }
+    } catch (cause) { if (seq === requestSeq.current) setError("导出失败 / " + cause.message); }
   }
   /** Save the editable input independently of result freshness or server redaction. */
   function saveProject() {
-    const activeProject = preset.default_project;
-    const input = {...activeProject, workflow: calculationInput(draft)};
+    const input = serializePayload(project, scenarioSetId, compare).project;
     saveFile(JSON.stringify(input, null, 2) + "\n", "thermal-load-project-v2.json");
     setNotice("已保存可编辑工程 JSON");
   }
 
-  /** Re-run the envelope with the currently selected comparison focus. */
+  /** Re-run the envelope with the latest committed document and active comparison focus. */
   function recalculate() {
-    calculate(preset, draft, compare);
+    setPendingOpen(false);
+    const latest = currentDocument.current?.project ? currentDocument.current : {project, scenarioSetId, compare};
+    calculate(latest.project, latest.scenarioSetId, latest.compare, caseId);
   }
 
   /** Open the interface responsible for the current comparison. */
@@ -376,43 +640,195 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
     else setNotice("当前工作流中没有对应的策略节点");
   }
 
-  const count = run?.cases?.length ?? preset?.default_project?.scenario_sets?.[0]?.scenarios?.length;
+  // Avoid re-rendering every editable cell on pointer movement over the drawing or a module.
+  const parameters = useMemo(() => project && <ParameterPanel catalog={metadata.parameter_catalog} project={project}
+    baselineProject={preset.default_project} initialProject={initialProjectRef.current} {...{busy, navigation}}
+    onHover={setBlueprintHover} onModifiedNodes={setModifiedNodeIds} onEditProject={next => commitProject(next)}
+    onImportResult={(updatedProject, updatedWorkflow) => {
+      if (currentDocument.current !== history.present) {
+        setNotice("工程已变更，请重新导入参数");
+        return;
+      }
+      commitProject({...updatedProject, workflow: prepareDraft(updatedWorkflow, catalog)});
+    }} onOpenFormula={selectStep} notify={setNotice}/>,
+  [metadata, preset, history.present, busy, navigation, catalog, issues]);
+  const count = cases.length;
+  const core = useMemo(() => new Set(preset?.default_project?.workflow?.nodes?.map(node => node.id) || []), [preset]);
+  const canEditTopology = editMode === "orchestration";
+  const customized = useMemo(() => {
+    const base = preset?.default_project?.workflow;
+    if (!draft || !base) return false;
+    const baseNodes = new Set(base.nodes.map(node => node.id));
+    const baseEdges = new Set(base.edges.map(edge => edge.from + "->" + edge.to));
+    return draft.nodes.length !== base.nodes.length || draft.edges.length !== base.edges.length ||
+      draft.nodes.some(node => !baseNodes.has(node.id)) || draft.edges.some(edge => !baseEdges.has(edge.from + "->" + edge.to));
+  }, [draft, preset]);
+  const highlightedNodeIds = useMemo(() => new Set(
+    blueprintHover?.nodeId && ["param", "blueprint", "heat"].includes(blueprintHover.source) ? [blueprintHover.nodeId] : []
+  ), [blueprintHover]);
+  const pendingChanges = useMemo(() => {
+    if (!stale || !metadata?.parameter_catalog || !project) return [];
+    const baseline = lastRunSnapshot?.project || preset?.default_project;
+    return collectPendingChanges({
+      catalog: metadata.parameter_catalog,
+      nodeCatalog: catalog,
+      project,
+      baselineProject: baseline,
+      scenarioSetId,
+      baselineScenarioSetId: lastRunSnapshot?.scenarioSetId || scenarioSetId,
+      compare,
+      baselineCompare: lastRunSnapshot?.compare ?? null,
+    });
+  }, [stale, metadata, catalog, project, lastRunSnapshot, preset, scenarioSetId, compare]);
+  const effectiveModifiedNodeIds = useMemo(() => {
+    const ids = new Set(modifiedNodeIds);
+    for (const change of pendingChanges) {
+      if (change.nodeId) ids.add(change.nodeId);
+      if (Array.isArray(change.nodeIds)) {
+        for (const nid of change.nodeIds) ids.add(nid);
+      }
+    }
+    return ids;
+  }, [modifiedNodeIds, pendingChanges]);
+  const tracked = useMemo(() => new Set([...highlightedNodeIds, ...effectiveModifiedNodeIds]), [highlightedNodeIds, effectiveModifiedNodeIds]);
+
+  useEffect(() => {
+    if (!stale || !pendingChanges.length) setPendingOpen(false);
+  }, [stale, pendingChanges.length]);
+  useEffect(() => {
+    if (!pendingOpen) return;
+    /** Close the top-bar pending changes popover on outside click or Escape. @param {Event} event */
+    function onPointerDown(event) {
+      if (!pendingRef.current?.contains(event.target)) setPendingOpen(false);
+    }
+    function onKeyDown(event) {
+      if (event.key === "Escape") setPendingOpen(false);
+    }
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [pendingOpen]);
+
+  /** Jump directly to a pending parameter, strategy, node or scenario edit from the pending changes list. @param {object} item */
+  function inspectPendingChange(item) {
+    if (!item) return;
+    setPendingOpen(false);
+    if (item.kind === "scenario") {
+      setMode("envelope");
+      return;
+    }
+    if (item.kind === "strategy" && item.nodeId) {
+      open(item.nodeId, item.slotId);
+      return;
+    }
+    if (item.kind === "param") {
+      if (item.nodeId) select(item.nodeId);
+      setSidebarTab("params");
+      if (item.category && item.group) {
+        setNavigation({category: item.category, group: item.group, nodeId: item.nodeId, ts: Date.now()});
+      }
+      return;
+    }
+    if (item.nodeId) selectNode(item.nodeId);
+  }
+
   const state = error || (!busy && !run) ? "error" : busy ? "normal" : stale ? "dirty" : "ok";
   const status = error ? "操作失败" : busy ? "运行中" : !run ? "尚无结果" : stale ? "待重算" : `${count} 工况完成`;
+  const blueprintElement = project && <AircraftBlueprint
+    target={blueprintHover || (selected ? {source: "node", nodeId: selected, port: selectedPort} : null)}
+    current={drawingCase} {...{project, stale}}
+    onSelectNode={(id, port, part) => selectNode(id, port, part)}
+    onHoverPart={setBlueprintHover}/>;
   return <section className="project-workspace workflow-workbench" data-active={active} data-testid="workflow-workbench" hidden={!active}>
     {active && <header className="project-header">
       {projectTools}
-      <nav className="workflow-mode-pills" aria-label="工作台视图">
-        <button type="button" data-workflow-mode="studio" aria-pressed={!envelope} onClick={() => setMode("studio")}>工作流画布</button>
-        <button type="button" data-workflow-mode="envelope" aria-pressed={envelope} onClick={() => setMode("envelope")} disabled={!run}>
-          包线分析 ({count ?? "…"})</button>
-      </nav>
+      <div className="workflow-nav-cluster">
+        <SlidingTabContainer as="nav" activeKey={mode} variant="underline" className="workflow-mode-pills" aria-label="工作台视图">
+          <button type="button" data-workflow-mode="studio" aria-pressed={!envelope} onClick={() => setMode("studio")}>计算流程</button>
+          <button type="button" data-workflow-mode="envelope" aria-pressed={envelope} onClick={() => setMode("envelope")} disabled={!draft}>
+            <span>包线分析</span>{Number.isFinite(count) && <span className="wf-count-badge">{count}</span>}</button>
+        </SlidingTabContainer>
+        {!envelope && <SlidingTabContainer activeKey={editMode} variant="pill" className="workflow-edit-toggle" role="group" aria-label="流程操作模式">
+          <button type="button" data-workflow-edit-mode="engineering" aria-pressed={!canEditTopology} onClick={() => setEditMode("engineering")}>工程模式</button>
+          <button type="button" data-workflow-edit-mode="orchestration" aria-pressed={canEditTopology} onClick={() => setEditMode("orchestration")}>编排模式</button>
+        </SlidingTabContainer>}
+      </div>
       <div className="workflow-actions">
-        <div id="status" role="status" className="workflow-status-strip" data-state={state}
-          title={error || (stale ? "配置已变更，重算后解锁导出" : status)}>
-          {busy ? <LoaderCircle className="spin" size={14}/> : error || stale ? <AlertTriangle size={14}/> : <Check size={14}/>}
-          <span>{status}</span>
+        <div className="workflow-status-anchor" ref={pendingRef}>
+          {stale && pendingChanges.length > 0 && !busy && !error ? <button id="status" type="button" role="status"
+            className="workflow-status-strip is-clickable" data-state={state}
+            aria-expanded={pendingOpen} aria-haspopup="dialog"
+            title="点击查看待重算修改项" onClick={() => setPendingOpen(value => !value)}>
+            <AlertTriangle size={14}/>
+            <span>{status}</span>
+            <span className="wf-count-badge is-amber">{pendingChanges.length}</span>
+            <ChevronDown size={13} className={pendingOpen ? "is-flipped" : ""}/>
+          </button> : <div id="status" role="status" className="workflow-status-strip" data-state={state}
+            title={error || (stale ? "配置已变更，重算后解锁导出" : status)}>
+            {busy ? <LoaderCircle className="spin" size={14}/> : error || stale ? <AlertTriangle size={14}/> : <Check size={14}/>}
+            <span>{status}</span>
+          </div>}
+          {pendingOpen && stale && pendingChanges.length > 0 && <div className="workflow-pending-popover"
+            data-testid="pending-changes-banner" role="dialog" aria-label="待重算修改列表">
+            <header>
+              <strong>待重算修改</strong>
+              <span className="wf-count-badge is-amber">{pendingChanges.length}</span>
+              <button type="button" className="wf-pending-run" disabled={busy} onClick={recalculate}>
+                <Play size={12} fill="currentColor"/>立即重算
+              </button>
+            </header>
+            <div className="wf-pending-rows">
+              {pendingChanges.map(item => <button key={item.id} type="button" className="wf-pending-row"
+                data-pending-change={item.id} onClick={() => inspectPendingChange(item)}>
+                <span className="wf-pending-name">{item.label}</span>
+                <span className="wf-pending-val">{item.beforeText} → {item.afterText}{item.unit ? " " + item.unit : ""}</span>
+              </button>)}
+            </div>
+          </div>}
+        </div>
+        <div className="history-actions" hidden={envelope}>
+          <button type="button" disabled={!undo || busy} aria-label="撤销" title="撤销 Ctrl+Z" onClick={undo}><Undo2 size={15}/></button>
+          <button type="button" disabled={!redo || busy} aria-label="重做" title="重做 Ctrl+Y" onClick={redo}><Redo2 size={15}/></button>
         </div>
         <button id="save-project" type="button" className="button" aria-label="保存工程 JSON" title="保存工程 JSON"
-          disabled={!draft} onClick={saveProject}><Save size={15}/><span>保存工程 JSON</span></button>
-        <ExportMenu disabled={!run || stale || busy} single={!envelope} download={download}/>
-        <button type="button" className="button button-primary" data-workflow-action="run" aria-label="运行工作流"
-          onClick={recalculate} disabled={busy || !draft}><Play size={14}/><span>{busy ? "运行中…" : "运行工作流"}</span></button>
+          disabled={!draft} onClick={saveProject}><Save size={15}/><span>保存工程</span></button>
+        <ExportPopover {...{run, current, stale, busy, download}}/>
       </div>
     </header>}
     <div className="workflow-stage">
-      {(error || notice) && <div className={`project-message ${error ? "is-error" : ""}`} role={error ? "alert" : "status"}>
-        {error || notice}{draft && <button type="button" onClick={() => { setError(""); setNotice(""); }}>关闭</button>}</div>}
+      {(error || notice) && <div className={`project-message ${error ? "is-error" : ""} ${error && !draft ? "bootstrap-error" : ""}`} role={error ? "alert" : "status"}>
+        {displayText(error || notice)}{draft && <button type="button" onClick={() => { setError(""); setNotice(""); }}>关闭</button>}</div>}
       {draft && <div ref={studioRef} className="workflow-studio" hidden={envelope}
+        data-auto-collapsed-left={autoCollapsedLeft} data-overlay={overlay}
         data-resizing={resizingSidebar || undefined}
         data-sidebar-expanded={!!sidebarTab}
         style={{"--workflow-sidebar-width": `${sidebarWidth}px`}}>
         <div id="workflow-canvas-pane" className="workflow-execution" data-collapsed={collapsed} data-testid="workflow-execution">
-          <Cases {...{filter, setFilter}} cases={run?.cases || []} extremes={run?.envelope_summary?.extremes} current={current} onChoose={chooseCase}
-            collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)}/>
-          <Canvas {...{active: active && !envelope, draft, core, catalog, current, traces, issues, selected, select, open, commit, history,
-            busy, stale, getTrace, modal: !!editor, locked: busy, notify: setNotice}}
-            undo={() => edit({type: "undo"})} redo={() => edit({type: "redo"})}/>
+          <Cases {...{cases, current, collapsed}} onChoose={chooseCase} onToggle={toggleLeft} notify={setNotice}/>
+          <div className="workflow-main" role={active ? "main" : undefined} data-selected-node={selected} data-selected-port={selectedPort}>
+            <Canvas
+              {...{project, scenarioSetId, compare, serializePayload, draft, core, catalog, current: drawingCase, traces,
+                selected, selectedPort, open, history, undo: () => undo?.(), redo: () => redo?.(),
+                active: active && !envelope, modal: !!editing, locked: busy, busy, stale, getTrace, notify: setNotice,
+                issues, tracked, canEditTopology, customized, highlightedNodeIds, recalculate}}
+              modifiedNodeIds={effectiveModifiedNodeIds}
+              pendingCount={pendingChanges.length}
+              select={selectNode}
+              commit={commitWorkflow}
+              commitProject={commitProject}
+              enterDeveloper={() => setEditMode("orchestration")}
+              blueprint={blueprintElement}
+              onHoverNode={id => setBlueprintHover(id ? {source: "node", nodeId: id} : null)}
+              onNavigateParamGroup={(category, group, nodeId) => {
+                if (nodeId) select(nodeId);
+                setSidebarTab("params");
+                setNavigation({category, group, nodeId, ts: Date.now()});
+              }}
+            />
+          </div>
         </div>
         {sidebarTab && <div
           className="workflow-sidebar-resize"
@@ -422,15 +838,14 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
           aria-label="调整右侧结果栏宽度"
           aria-orientation="vertical"
           aria-valuemin={SIDEBAR_MIN}
-          aria-valuemax={maxSidebarWidth()}
+          aria-valuemax={rightMax}
           aria-valuenow={Math.round(sidebarWidth)}
           aria-controls="workflow-canvas-pane workflow-sidebar-pane"
           onPointerDown={event => {
             if (event.button !== 0) return;
             event.preventDefault();
-            if (!document.activeElement?.closest('iframe, input, textarea, [contenteditable="true"]')) {
-              event.currentTarget.focus();
-            }
+            event.currentTarget.focus();
+            lastReadableWidth.current = sidebarWidth;
             event.currentTarget.setPointerCapture(event.pointerId);
             setResizingSidebar(true);
           }}
@@ -439,15 +854,6 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
             const box = studioRef.current.getBoundingClientRect();
             if (box.width <= 0) return;
             const rawWidth = box.right - event.clientX;
-            if (rawWidth < SIDEBAR_COLLAPSE_THRESHOLD) {
-              setSidebarWidth(lastReadableWidth.current);
-              setSidebarTab(null);
-              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                event.currentTarget.releasePointerCapture(event.pointerId);
-              }
-              setResizingSidebar(false);
-              return;
-            }
             resizeSidebar(rawWidth, false);
           }}
           onPointerUp={event => {
@@ -463,10 +869,11 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
           onKeyDown={event => {
             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
               event.preventDefault();
-              resizeSidebar(sidebarWidth + (event.key === "ArrowLeft" ? 24 : -24));
+              const widen = event.key === "ArrowLeft";
+              resizeSidebar(sidebarWidth + (widen ? 24 : -24));
             } else if (event.key === "Home") {
               event.preventDefault();
-              resizeSidebar(maxSidebarWidth());
+              resizeSidebar(rightMax);
             } else if (event.key === "End") {
               event.preventDefault();
               resizeSidebar(SIDEBAR_MIN);
@@ -474,16 +881,23 @@ export function WorkflowWorkbench({active, initialProject, projectTools}) {
           }}
         />}
         <Dock tab={sidebarTab} setTab={setSidebarTab} lastTab={lastSidebarTab}
-          {...{run, current, selectedNode, trace, stale, busy, download, select, recalculate, configure}} traceError={traceError(selected)}/>
+          {...{run, current, selectedNode, trace, stale, busy, draft, catalog, recalculate, configure}} select={selectNode} onHoverHeat={setBlueprintHover} traceError={traceError(selected) || issues[selected]}
+          parameters={parameters}/>
       </div>}
-      {envelope && run && <div className="envelope-scroll">
-        <EnvelopeView result={run} currentCaseId={current?.scenario_id} onPivot={chooseCase}/>
+      {selectedScenarioSet && <div className="envelope-scroll" hidden={!envelope}>
+        <EnvelopeView scenarioSet={selectedScenarioSet} result={run} currentCaseId={current?.scenario_id}
+          camera={envelopeCamera} onCameraChange={setEnvelopeCamera} stale={stale || !run} busy={busy}
+          onCommitScenarios={commitScenarios} onRecalculate={recalculate} onPivot={chooseCase} onUndo={undo} onRedo={redo}/>
       </div>}
     </div>
-    {editing && <Inspector key={editing.id} node={editing} initialSlot={editor.slot} {...{draft, preset, current, trace, stale}}
+    {editing && <Inspector key={editing.id} node={editing} initialSlot={editor.slot} initialDraft={editor.initialDraft} {...{project, scenarioSetId, serializePayload, current, trace, stale, canEditTopology}}
       onNavigate={id => open(id)}
       traceError={traceError(editing.id)} comparison={compare} onIssue={reportIssue} clearIssue={clearIssue}
       onClose={() => { clearIssue(editing.id); setEditor(null); }}
-      onApply={(next, comparison) => { clearIssue(editing.id); commit(next, comparison); setEditor(null); }}/>}
+      onApply={(next, comparison) => {
+        if (currentDocument.current !== history.present) return;
+        clearIssue(editing.id);
+        commitProject(next, comparison);
+      }}/>}
   </section>;
 }

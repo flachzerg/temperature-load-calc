@@ -111,10 +111,25 @@ export function category(node) {
   return ["environment", "scenario", "boundary", "loads"].includes(node.group) ? CATEGORIES[2] : CATEGORIES[1];
 }
 
+/** Normalize legacy React Flow edges (source/target/sourceHandle/targetHandle) into canonical {id, from, to}. @param {object[]} edges */
+export function normalizeEdges(edges = []) {
+  const seen = new Set();
+  return edges.map((edge, index) => {
+    const from = edge.from ?? (edge.source ? (edge.sourceHandle ? `${edge.source}.${edge.sourceHandle}` : edge.source) : "");
+    const to = edge.to ?? (edge.target ? (edge.targetHandle ? `${edge.target}.${edge.targetHandle}` : edge.target) : "");
+    let id = edge.id || `e_${from.replace(/[^a-zA-Z0-9_]/g, "_")}_${to.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+    if (seen.has(id)) id = `${id}_${index + 1}`;
+    seen.add(id);
+    const {source: _s, target: _t, sourceHandle: _sh, targetHandle: _th, ...rest} = edge;
+    return {...rest, id, from, to};
+  });
+}
+
 /** Split a typed endpoint into its instance and port names. @param {string} value */
 export function endpoint(value) {
-  const dot = value.lastIndexOf(".");
-  return dot < 0 ? {id: value, port: ""} : {id: value.slice(0, dot), port: value.slice(dot + 1)};
+  const text = String(value || "");
+  const dot = text.lastIndexOf(".");
+  return dot < 0 ? {id: text, port: ""} : {id: text.slice(0, dot), port: text.slice(dot + 1)};
 }
 
 /** Maintain stable snap positions for both keyboard and pointer edits. @param {number} n */
@@ -262,8 +277,8 @@ export function portsFor(draft, spec, intent) {
   const target = to && endpoint(to);
   const src = source && draft.nodes.find(n => n.id === source.id);
   const dst = target && draft.nodes.find(n => n.id === target.id);
-  const output = src?.outputs.find(p => p.name === source.port);
-  const input = dst?.inputs.find(p => p.name === target.port);
+  const output = src?.outputs?.find(p => p.name === source.port);
+  const input = dst?.inputs?.find(p => p.name === target.port);
   if (from && to) {
     if (!output || !input) return null;
     // Formulas are global in the registry, but can explicitly relay a signed W term.
@@ -286,8 +301,8 @@ function compatibleEdges(draft, from, to) {
   const origin = draft.nodes.find(n => n.id === source.id);
   const destination = draft.nodes.find(n => n.id === target.id);
   if (!origin || !destination || source.id === target.id) return null;
-  const output = origin.outputs.find(p => p.name === source.port);
-  const input = destination.inputs.find(p => p.name === target.port);
+  const output = origin.outputs?.find(p => p.name === source.port);
+  const input = destination.inputs?.find(p => p.name === target.port);
   if (!canFeed(origin, output, destination, input)) return null;
   if (draft.edges.some(e => e.from === from && e.to === to)) return null;
   let edges = input.cardinality === "many" ? draft.edges : draft.edges.filter(e => e.to !== to);
@@ -393,31 +408,91 @@ export function createStep(draft, spec, intent, center) {
   return next && {next, id};
 }
 
-/** Bypass deleted one-in/one-out transforms in one undoable document edit. @param {Workflow} draft @param {string[]} ids @param {string[]} edgeIds */
-export function removeSteps(draft, ids, edgeIds = []) {
+/** Detect qualified and unambiguous short names bound by a formula input. @param {Link} edge @param {Step} target @param {Link[]} edges */
+function formulaUses(edge, target, edges) {
+  if (target.type !== "custom.formula") return false;
+  const qualified = portVariable(edge.from);
+  const alias = qualified.split("__")[0];
+  const bindings = edges.filter(e => endpoint(e.to).id === target.id && endpoint(e.from).id === endpoint(edge.from).id);
+  const names = bindings.length === 1 ? [qualified, alias, alias + "_w", alias + "_value"] : [qualified];
+  const used = new Set(target.config?.expression?.match(/[a-zA-Z_][a-zA-Z_0-9]*/g));
+  return names.some(name => !CONTEXT_NAMES.has(name) && used.has(name));
+}
+
+/** Restore surviving terminal links in document order. Legacy canvas calls supply edge IDs instead of the registry.
+ * @param {Workflow} draft @param {string[]} ids @param {Step[]|string[]|Map<string,Step>} catalog */
+export function removeSteps(draft, ids, catalog = []) {
   const deleting = new Set(ids);
-  const removedEdges = new Set(edgeIds);
+  const legacy = Array.isArray(catalog) && typeof catalog[0] === "string";
+  const removedEdges = new Set(legacy ? catalog : []);
+  const entries = catalog.node_catalog ?? catalog;
+  const specs = entries instanceof Map ? entries : new Map(legacy ? [] : entries.map(spec => [spec.type, spec]));
+  const typed = draft.nodes.map(node => ({...node, ...specs.get(node.type)}));
+  const index = new Map(typed.map(node => [node.id, node]));
   const bypass = new Map();
-  for (const node of draft.nodes) {
+  for (const node of typed) {
     if (!deleting.has(node.id) || node.role !== "transform") continue;
     const incoming = draft.edges.filter(edge => endpoint(edge.to).id === node.id);
     const outgoing = draft.edges.filter(edge => endpoint(edge.from).id === node.id);
-    if (incoming.length === 1 && outgoing.length === 1) bypass.set(outgoing[0].from, incoming[0].from);
+    if (incoming.length !== 1 || !outgoing.length || new Set(outgoing.map(edge => edge.from)).size !== 1)
+      throw new RangeError("变换链断开或存在多个输入、输出端口，无法无损恢复。");
+    const origin = endpoint(incoming[0].from);
+    const source = index.get(origin.id);
+    const input = node.inputs?.find(p => p.name === endpoint(incoming[0].to).port);
+    const output = source?.outputs?.find(p => p.name === origin.port);
+    if (!canFeed(source, output, node, input) || !node.outputs?.some(p => p.name === endpoint(outgoing[0].from).port))
+      throw new RangeError("变换链的上游端口缺失或类型不匹配，无法恢复。");
+    bypass.set(outgoing[0].from, incoming[0].from);
   }
-  const nodes = draft.nodes.filter(node => !deleting.has(node.id));
-  const edges = [];
-  for (const edge of draft.edges) {
-    if (deleting.has(endpoint(edge.to).id)) continue;
-    if (removedEdges.has(edge.id) && !bypass.has(edge.from)) continue;
-    let from = edge.from;
+  /** Follow deleted transforms only, preserving any surviving intermediate step. @param {string} from */
+  function upstream(from) {
     const seen = new Set();
-    while (bypass.has(from) && !seen.has(from)) {
+    while (bypass.has(from)) {
+      if (seen.has(from)) throw new RangeError("变换链存在环路，无法恢复。");
       seen.add(from);
       from = bypass.get(from);
     }
-    if (deleting.has(endpoint(from).id)) continue;
-    if (from !== edge.from && !compatibleEdges(draft, from, edge.to)) continue;
-    edges.push(from === edge.from ? edge : {...edge, from});
+    if (deleting.has(endpoint(from).id)) throw new RangeError("变换链的上游也将被删除，无法恢复。");
+    return from;
+  }
+  for (const address of bypass.keys()) upstream(address);
+  const nodes = draft.nodes.filter(node => !deleting.has(node.id));
+  const edges = [];
+  const restored = [];
+  for (const edge of draft.edges) {
+    const src = endpoint(edge.from), dst = endpoint(edge.to);
+    if (deleting.has(dst.id)) continue;
+    const target = index.get(dst.id);
+    if (deleting.has(src.id) && target && formulaUses(edge, target, draft.edges))
+      throw new RangeError("下游公式仍引用此分支，请先修改公式。");
+    if (bypass.has(edge.from)) {
+      const link = {...edge, from: upstream(edge.from)};
+      restored.push(link);
+      edges.push(link);
+    } else if (deleting.has(src.id)) {
+      const inlet = target?.inputs?.find(p => p.name === dst.port);
+      if (!target || target.role === "transform" || inlet?.required_link || (inlet?.cardinality === "one" && !inlet.nullable))
+        throw new RangeError("下游节点仍依赖此输入，删除将造成断链。");
+    } else if (!removedEdges.has(edge.id)) {
+      edges.push(edge);
+    }
+  }
+  for (const link of restored) {
+    const others = edges.filter(edge => edge !== link);
+    const kept = compatibleEdges({nodes: typed, edges: others}, link.from, link.to);
+    if (!kept || kept.length !== others.length)
+      throw new RangeError("下游端口不兼容或存在重复连接，无法无损恢复。");
+  }
+  const removingBias = typed.some(n => deleting.has(n.id) && n.type === "transform.temperature_bias");
+  for (const node of typed) {
+    if (deleting.has(node.id)) continue;
+    if (removingBias && node.enabled !== false && node.inputs?.some(p => p.required_link && p.name === "skin_temperature")
+        && !edges.some(e => e.to === node.id + ".skin_temperature"))
+      throw new RangeError("必要的蒙皮温度输入已断开，无法恢复全部下游边。");
+    if (node.role === "transform" && draft.edges.some(e =>
+      endpoint(e.from).id === node.id && deleting.has(endpoint(e.to).id))
+      && !edges.some(e => endpoint(e.from).id === node.id))
+      throw new RangeError("删除会使上游变换失去目标，请先移除该变换。");
   }
   return {...draft, nodes, edges};
 }

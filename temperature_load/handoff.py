@@ -7,98 +7,29 @@ values plus iterative gap traces for the workflow result adapter.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache, partial
 import inspect
 from math import cos, fsum, isfinite, radians, sin, sqrt, tanh
 from typing import Any, Callable, Mapping, NamedTuple
 
+from .workflow_parameters import (
+    AIR_LAMBDA, DEFAULTS, FRAMES, PRESSURE_TABLE, SEGMENTS, HandoffScenario, EffectiveParameters, FrameParams as FrameSpec,
+    PersonnelParams, SegmentParams as SegmentSpec, WallMaterialParams, WindowOpticalParams, net_area, pressure_at_altitude,
+)
 
-INS_LAMBDA = 0.038
-REFERENCE_INSULATION_M = 0.0508
-SKIN_LAMBDA = 120.8
-SKIN_T = 0.0015
-LINER_T = 0.003
-LINER_LAMBDA = 0.24
-H_CABIN = 12.354
-H_CABIN_LEGACY = 9.5
-EPS_HOT = 0.93
-EPS_COLD = 0.90
-EPS_WALL = 1 / (1 / EPS_HOT + 1 / EPS_COLD - 1)
-EPS_WINGBOX = 1 / (1 / 0.90 + 1 / 0.90 - 1)
+
+INS_LAMBDA = DEFAULTS.wall.conductivity_w_m_k
+REFERENCE_INSULATION_M = DEFAULTS.wall.nominal_thickness_m
+SKIN_LAMBDA = DEFAULTS.wall.skin_lambda
+H_CABIN = DEFAULTS.convection.inside_convection_w_m2_k
+EPS_WALL = DEFAULTS.convection.wall_effective_emissivity
 SIGMA = 5.67e-8
-AIR_LAMBDA = 0.0268
 AIR_NU = 1.62e-5
 GRAVITY = 9.81
-R_SKIN_GAP = 1 / (AIR_LAMBDA / 0.008 + 5.0)
-DELTA_P = 22563.0
-AIR_GAS_CONSTANT = 287.0
+DELTA_P = DEFAULTS.delta_p_pa
 CELSIUS_ZERO_K = 273.15
 
-
-@dataclass(frozen=True)
-class FrameSpec:
-    """One frame geometry row from the handoff table."""
-
-    number: int
-    height_m: float
-    thickness_m: float
-    perimeter_m: float
-
-
-@dataclass(frozen=True)
-class SegmentSpec:
-    """One physical A/B/C/D segment and its frame/stringer bindings."""
-
-    id: str
-    name: str
-    aggregate: str
-    length_m: float
-    area_m2: float
-    frame_ids: tuple[int, ...]
-    stringer_count: int
-    stringer_length_m: float
-    crossings: int
-    has_floor: bool
-
-
-@dataclass(frozen=True)
-class HandoffScenario:
-    """One resolved row in the 82-case handoff envelope."""
-
-    id: str
-    label: str
-    weather: str
-    mode: str
-    altitude_m: int
-    ambient_c: float
-    mach: float | None
-    cold: bool
-    cabin_c: float = 24.0
-
-
-FRAME_TABLE: tuple[FrameSpec, ...] = (
-    FrameSpec(4, 0.04819, 0.003, 4.77478),
-    FrameSpec(5, 0.06360, 0.002, 4.60928),
-    FrameSpec(6, 0.06350, 0.0016, 4.18344),
-    FrameSpec(7, 0.06350, 0.0016, 3.74430),
-    FrameSpec(8, 0.06350, 0.0016, 3.92792),
-    FrameSpec(9, 0.06400, 0.0016, 3.72406),
-    FrameSpec(10, 0.06400, 0.0016, 7.36072),
-    FrameSpec(11, 0.06000, 0.00125, 7.42116),
-    FrameSpec(24, 0.06000, 0.0016, 7.35174),
-    FrameSpec(25, 0.06000, 0.0016, 7.33240),
-    FrameSpec(26, 0.06000, 0.002, 6.94116),
-)
-MIDDLE_PERIMETER = 7.42116
-FRAME_GLASS_FACTOR = 1 - 2.42 / (18.272 + 2.42)
-
-SEGMENTS: tuple[SegmentSpec, ...] = (
-    SegmentSpec("A", "驾驶舱（4–11 框）", "cockpit", 2.513, 18.272, tuple(range(4, 12)), 54, 91.02, 290, False),
-    SegmentSpec("B", "前中机身（11–16 框）", "cabin", 3.221, 20.34, tuple(range(12, 17)), 54, 173.93, 270, False),
-    SegmentSpec("C", "前中机身（16–23 框，气密地板）", "cabin", 3.558, 22.50, tuple(range(17, 24)), 36, 124.94, 252, True),
-    SegmentSpec("D", "后机身（23–26 框）", "cabin", 2.303, 16.60, (24, 25, 26), 54, 124.36, 162, False),
-)
 
 BAND_SPEC: dict[str, tuple[tuple[str, str, float, float], ...]] = {
     "cockpit": (
@@ -115,8 +46,6 @@ BAND_SPEC: dict[str, tuple[tuple[str, str, float, float], ...]] = {
         ("lt10", "10 长桁以下", 0.3238, 0.0872),
     ),
 }
-
-NET_FACTOR = {"A": 0.888289, "B": 0.843805, "C": 0.875955, "D": 0.868749}
 
 GROUND_WEATHER: dict[str, dict[int, float]] = {
     "冷天 -49": {-115: -49, 0: -49, 1000: -49, 2000: -49, 3000: -49, 4000: -49},
@@ -142,21 +71,17 @@ AIR_WEATHER: dict[str, dict[int, float]] = {
 MACH_TABLE = {-115: 0.38, 0: 0.38, 1000: 0.41, 2000: 0.43, 3000: 0.58, 4000: 0.62,
               5000: 0.66, 6000: 0.63, 7000: 0.74, 8000: 0.79, 9000: 0.79,
               10000: 0.79, 11000: 0.79, 12000: 0.79}
-PRESSURE_TABLE = {-115: 102710, 0: 101325, 1000: 89870, 2000: 79490, 3000: 70110,
-                  4000: 61640, 5000: 54020, 6000: 47180, 7000: 41060, 8000: 35600,
-                  9000: 30740, 10000: 26440, 11000: 22630, 12000: 19330}
 F_TABLE = {-0.305: 0.384905, 0: 0.378172, 1000: 0.380903, 2000: 0.324639,
            3000: 0.295183, 4000: 0.257798, 5000: 0.225643, 6000: 0.200409,
            7000: 0.199531, 7620: 0.196410}
 
 
-@lru_cache(maxsize=32)
-def frame_data(number: int) -> FrameSpec:
-    """Return one frame row, using the straight-section default for 12–23."""
-    for frame in FRAME_TABLE:
-        if frame.number == number:
-            return frame
-    return FrameSpec(number, 0.060, 0.00125, MIDDLE_PERIMETER)
+@lru_cache(maxsize=512)
+def frame_data(number: int, frames: tuple[FrameSpec, ...] = FRAMES) -> FrameSpec:
+    """Read frame geometry from the complete immutable 4–26 table."""
+    if not 4 <= number <= 26:
+        raise ValueError(f"Unknown frame {number}")
+    return frames[number - 4]
 
 
 def air_h(delta_m: float, delta_temperature_c: float, rho_ratio: float = 1.0) -> tuple[float, float, float]:
@@ -249,13 +174,13 @@ def _path(
     emissivity: float = EPS_WALL, gap_strategy: str = "natural_radiation_v1",
     fixed_h_w_m2_k: float = 5.0, max_iterations: int = 60, tolerance: float = 1e-7,
     gap_callable: Callable[..., Any] | None = None, gap_kernel: Callable[..., Any] | None = None,
-    conductivity: float = INS_LAMBDA,
+    conductivity: float = INS_LAMBDA, wall: WallMaterialParams = DEFAULTS.wall,
 ) -> dict[str, Any]:
     """Solve one series path and retain every gas-gap iteration."""
-    resistance_skin = SKIN_T / SKIN_LAMBDA + (R_SKIN_GAP if include_skin_gap else 0.0)
+    resistance_skin = wall.skin_thickness_m / wall.skin_lambda + (wall.skin_gap_resistance if include_skin_gap else 0.0)
     resistance_insulation = insulation_m / conductivity
     transfer = gap_kernel or partial(_gap_transfer, gap_strategy)
-    resistance_liner = LINER_T / LINER_LAMBDA
+    resistance_liner = wall.liner_thickness_m / wall.liner_lambda
     resistance_film = 1 / h_c
     resistance_gap = 0.0
     h_air = 0.0
@@ -311,6 +236,17 @@ def _path(
     }
 
 
+@lru_cache(maxsize=4096)
+def _cached_path(insulation: float, gap: float, wall_c: float, cabin_c: float, *, gap_strategy: str,
+                 fixed_h_w_m2_k: float, max_iterations: int, tolerance: float, wall: WallMaterialParams,
+                 h_c: float, emissivity: float, conductivity: float) -> dict[str, Any]:
+    """Cache only the standard deterministic kernel under immutable SI operands."""
+    return _path(insulation, gap, wall_c, cabin_c, gap_strategy=gap_strategy,
+                 fixed_h_w_m2_k=fixed_h_w_m2_k, max_iterations=max_iterations, tolerance=tolerance,
+                 wall=wall, h_c=h_c, emissivity=emissivity, conductivity=conductivity,
+                 gap_kernel=BUILTIN_STRATEGIES["gap.transfer", gap_strategy].implementation)
+
+
 def fin_efficiency(k_surface: float, thickness_m: float, height_m: float, conductivity: float = SKIN_LAMBDA) -> tuple[float, float]:
     """Return one-dimensional fin parameter and efficiency."""
     parameter = sqrt(2 * k_surface / (thickness_m * conductivity))
@@ -319,8 +255,8 @@ def fin_efficiency(k_surface: float, thickness_m: float, height_m: float, conduc
     return parameter, efficiency
 
 
-def recovery_factor(altitude_m: int) -> float:
-    """Linearly interpolate the handoff recovery-factor table."""
+def recovery_factor(altitude_m: float) -> float:
+    """Keep the historical lower knot at −0.305 m and the step to 0.18 at 7620 m."""
     if altitude_m >= 8000:
         return 0.18
     keys = sorted(F_TABLE)
@@ -335,14 +271,14 @@ def recovery_factor(altitude_m: int) -> float:
     return 0.18
 
 
-def solar_flux(altitude_m: int, cold: bool) -> float:
+def solar_flux(altitude_m: float, cold: bool) -> float:
     """Return handoff solar irradiance, with cold-weather zeroing."""
     if cold:
         return 0.0
     return -19 / 7569000 * altitude_m**2 + 0.05 * altitude_m + 1130
 
 
-def ground_skin(ambient_c: float, altitude_m: int, cold: bool) -> float:
+def ground_skin(ambient_c: float, altitude_m: float, cold: bool) -> float:
     """Return the ground-stop skin temperature in the handoff envelope."""
     if cold:
         return ambient_c
@@ -352,17 +288,17 @@ def ground_skin(ambient_c: float, altitude_m: int, cold: bool) -> float:
     return (temperature_f - 32) / 1.8
 
 
-def flight_skin(ambient_c: float, altitude_m: int, mach: float, cold: bool) -> float:
+def flight_skin(ambient_c: float, altitude_m: float, mach: float, cold: bool) -> float:
     """Return flight recovery skin temperature using the f/Ma table."""
     factor = 0.18 if cold else recovery_factor(altitude_m)
     return (ambient_c + CELSIUS_ZERO_K) * (1 + factor * mach**2) - CELSIUS_ZERO_K
 
 
-def personnel_heat(cabin_c: float, cold: bool) -> tuple[float, float]:
-    """Return cockpit and cabin sensible occupant heat with cold correction."""
-    factor = 0.2 if cold else 1.0
-    base = 188 - 4.7 * cabin_c
-    return 2 * 4 * base * factor, (2 * 6 + 3) * base * factor
+def personnel_heat(cabin_c: float, cold: bool, personnel: PersonnelParams = DEFAULTS.personnel) -> tuple[float, float]:
+    """Return each zone's total from its own activity and role counts."""
+    roles = personnel.roles(cabin_c, cold)
+    return (fsum(r["heat_w"] for r in roles if r["zone"] == "cockpit"),
+            fsum(r["heat_w"] for r in roles if r["zone"] == "cabin"))
 
 
 def solar_vector(azimuth_deg: float, elevation_deg: float) -> tuple[float, float, float]:
@@ -374,17 +310,22 @@ def solar_vector(azimuth_deg: float, elevation_deg: float) -> tuple[float, float
 class WindowGeometry(NamedTuple):
     """Hashable optical inputs which determine the direction scan independently of weather."""
 
-    cockpit: tuple[tuple[int, float, float, float, float, float], ...] = (
-        (2, 0.60, 0.600, 0.320, 0.733, 0.63),
-        (2, 0.35, 0.171, 0.887, 0.429, 0.70),
-        (2, 0.26, 0.077, 0.935, 0.346, 0.70),
-    )
-    cabin_per_side: int = 5
-    cabin_area_m2: float = 0.071
-    cabin_tau: float = 0.70
+    cockpit: tuple[tuple[int, float, float, float, float, float], ...] = tuple(
+        (w.count, w.area_m2, w.nx, w.ny, w.nz, w.transmittance) for w in DEFAULTS.glazing_optical[:-1])
+    cabin_per_side: int = DEFAULTS.glazing_optical[-1].count
+    cabin_area_m2: float = DEFAULTS.glazing_optical[-1].area_m2
+    cabin_tau: float = DEFAULTS.glazing_optical[-1].transmittance
+    cabin_normal: tuple[float, float, float] = tuple(getattr(DEFAULTS.glazing_optical[-1], k) for k in ("nx", "ny", "nz"))
 
 
-OPTICS = WindowGeometry()
+def window_geometry(rows: tuple[WindowOpticalParams, ...]) -> WindowGeometry:
+    """Isolate optical geometry from glazing conduction and thermal changes."""
+    cabin = rows[-1]
+    return WindowGeometry(tuple((w.count, w.area_m2, w.nx, w.ny, w.nz, w.transmittance) for w in rows[:-1]),
+                          cabin.count, cabin.area_m2, cabin.transmittance, (cabin.nx, cabin.ny, cabin.nz))
+
+
+OPTICS = window_geometry(DEFAULTS.glazing_optical)
 
 
 def effective_solar_areas(azimuth_deg: float, elevation_deg: float,
@@ -393,10 +334,13 @@ def effective_solar_areas(azimuth_deg: float, elevation_deg: float,
     sx, sy, sz = solar_vector(azimuth_deg, elevation_deg)
     cockpit = 0.0
     for count, area, nx, ny, nz, tau in optics.cockpit:
-        left = nx * sx + ny * sy + nz * sz
-        right = nx * sx - ny * sy + nz * sz
-        cockpit += (count / 2) * area * tau * (max(0.0, left) + max(0.0, right))
-    cabin = optics.cabin_per_side * optics.cabin_area_m2 * optics.cabin_tau * (max(0.0, sy) + max(0.0, -sy))
+        left = min(1.0, max(0.0, nx * sx + ny * sy + nz * sz))
+        right = min(1.0, max(0.0, nx * sx - ny * sy + nz * sz))
+        cockpit += (count / 2) * area * tau * (left + right)
+    nx, ny, nz = optics.cabin_normal
+    left = min(1.0, max(0.0, nx * sx + ny * sy + nz * sz))
+    right = min(1.0, max(0.0, nx * sx - ny * sy + nz * sz))
+    cabin = optics.cabin_per_side * optics.cabin_area_m2 * optics.cabin_tau * (left + right)
     return cockpit, cabin
 
 
@@ -420,49 +364,73 @@ def solar_strategy_areas(strategy_id: str, optics: WindowGeometry = OPTICS,
     return output
 
 
+def _solar_details(windows: tuple[WindowOpticalParams, ...], direction: tuple[float, float],
+                   strategy: str, flux: float) -> list[dict[str, Any]]:
+    """Audit each mirrored group at its actual illumination direction."""
+    rows = []
+    for w in windows:
+        cabin = w.id == "cabin"
+        angles = ((90, 0) if cabin else (0, 90)) if strategy == "side_independent" else direction
+        x, y, z = solar_vector(*angles)
+        left = min(1.0, w.nx * x + w.ny * y + w.nz * z)
+        right = min(1.0, w.nx * x - w.ny * y + w.nz * z)
+        projected = w.count * w.area_m2 * (1 if cabin else 0.5) * (max(0.0, left) + max(0.0, right))
+        area = projected * w.transmittance
+        rows.append(dict(id=w.id, zone="cabin" if cabin else "cockpit", direction=angles, left_dot=left,
+                         right_dot=right, projected_area_m2=projected, effective_area_m2=area, heat_w=area * flux))
+    return rows
+
+
 def _floor_result(
     ambient_c: float, cabin_c: float, insulation_m: float = REFERENCE_INSULATION_M,
     floor_strategy: str = "double_cavity_fin_v1", max_iterations: int = 60, conductivity: float = INS_LAMBDA,
+    params: EffectiveParameters = DEFAULTS,
 ) -> dict[str, Any]:
-    """Solve the C-segment double-cavity floor and its eleven fins."""
-    section = next(item for item in SEGMENTS if item.id == "C")
-    width = 2.03124
-    area = section.length_m * width
-    plate_t, plate_lambda = 0.0015, 120.8
+    """Solve the active floor, refreshing the bay coefficient after convergence."""
+    f, wall, conv = params.floor, params.wall, params.convection
+    area = f.length_m * f.width_m
     insulation = insulation_m
-    h_box = 10.86 + radiative_h(ambient_c, cabin_c, 0.90)
-    k_surface = 1 / (insulation / conductivity + 1 / H_CABIN)
-    parameter, eta = fin_efficiency(k_surface, 0.002, 0.0445)
-    fin_area = 11 * 2 * section.length_m * 0.0445
-    root_area = 11 * 0.002 * section.length_m
+    h_box = f.outside_h_w_m2_k + radiative_h(ambient_c, cabin_c, conv.wingbox_effective_emissivity)
+    h_c = conv.inside_convection_w_m2_k
+    metal_r = f.plate_thickness_m / f.plate_lambda + wall.skin_thickness_m / wall.skin_lambda
+    k_surface = 1 / (insulation / conductivity + 1 / h_c)
+    parameter, eta = fin_efficiency(k_surface, f.beam_thickness_m, f.beam_height_m, wall.skin_lambda)
+    fin_area, root_area = f.fin_area_m2, f.root_area_m2
     panel_c = cabin_c
     iterations: list[dict[str, Any]] = []
     for iteration in range(1, max_iterations + 1):
-        resistance_ext = 2 / h_box + (plate_t + SKIN_T) / plate_lambda
-        k_bay = 1 / (resistance_ext + insulation / conductivity + 1 / H_CABIN)
+        resistance_ext = f.cavity_count / h_box + metal_r
+        k_bay = 1 / (resistance_ext + insulation / conductivity + 1 / h_c)
         heat = k_bay * (area - root_area) * (ambient_c - cabin_c) + k_surface * fin_area * eta * (panel_c - cabin_c)
         new_panel = ambient_c - heat * resistance_ext / area
         q_flux = heat / area
-        hot = new_panel - q_flux * ((plate_t + SKIN_T) / plate_lambda + 1 / h_box)
-        new_h_box = 10.86 + radiative_h(hot, ambient_c, 0.90)
+        hot = new_panel - q_flux * (metal_r + (f.cavity_count - 1) / h_box)
+        new_h_box = f.outside_h_w_m2_k + radiative_h(hot, ambient_c, conv.wingbox_effective_emissivity)
         delta_panel = new_panel - panel_c
         delta_h = new_h_box - h_box
         accepted = abs(delta_panel) < 1e-7 and abs(delta_h) < 1e-6
         iterations.append({
             "iteration": iteration, "h_box": new_h_box, "panel_c": new_panel,
-            "h_air": 10.86, "h_rad": new_h_box - 10.86, "delta_r": 2 / new_h_box - 2 / h_box,
+            "h_air": f.outside_h_w_m2_k, "h_rad": new_h_box - f.outside_h_w_m2_k,
+            "delta_r": f.cavity_count / new_h_box - f.cavity_count / h_box,
             "delta_panel": delta_panel, "delta_h": delta_h, "accepted": accepted,
         })
         panel_c, h_box = new_panel, new_h_box
         if accepted:
             break
-    resistance_ext = 2 / h_box + (plate_t + SKIN_T) / plate_lambda
-    k_bay = 1 / (resistance_ext + insulation / conductivity + 1 / H_CABIN)
+    resistance_ext = f.cavity_count / h_box + metal_r
+    k_bay = 1 / (resistance_ext + insulation / conductivity + 1 / h_c)
     bay_heat = k_bay * (area - root_area) * (ambient_c - cabin_c)
     fin_heat = k_surface * fin_area * eta * (panel_c - cabin_c)
     if floor_strategy == "legacy_series_floor":
         fin_heat = 0.0
     return {
+        "m": parameter, "r_ext": resistance_ext, "cavity_count": f.cavity_count,
+        "h_air": f.outside_h_w_m2_k, "h_rad": h_box - f.outside_h_w_m2_k,
+        "beam_heat_w": fin_heat / f.beam_count if f.beam_count else 0.0,
+        "cavities": [{"number": n + 1, "h_box": h_box, "r": 1 / h_box} for n in range(f.cavity_count)],
+        "beam_centers_m": [f.width_m / 2 + (i - (f.beam_count - 1) / 2) * f.beam_spacing_m
+                           for i in range(f.beam_count)],
         "area_m2": area, "h_box": h_box, "k_bay": k_bay, "k_surface": k_surface,
         "eta": eta, "fin_area_m2": fin_area, "root_area_m2": root_area,
         "panel_c": panel_c, "bay_heat_w": bay_heat, "fin_heat_w": fin_heat,
@@ -472,22 +440,22 @@ def _floor_result(
 
 def _partition_result(partition_id: str, ambient_c: float, skin_c: float, cabin_c: float,
                       pressure_pa: float, max_iterations: int = 60, insulation_m: float = REFERENCE_INSULATION_M,
-                      conductivity: float = INS_LAMBDA) -> dict[str, Any]:
+                      conductivity: float = INS_LAMBDA, params: EffectiveParameters = DEFAULTS) -> dict[str, Any]:
     """Solve one external end partition with its B1 fin term."""
-    if partition_id == "B4":
-        area, gap_m, perimeter = 0.58, 0.0, 2.85946
-    elif partition_id == "B26":
-        area, gap_m, perimeter = 4.0, 0.2, 6.94
-    else:
-        raise ValueError(f"Unknown end partition {partition_id!r}")
-    delta_panel, lambda_panel, h_out = 0.002, 130.0, 10.86
-    h_c = H_CABIN
+    part = {"B4": params.b4, "B26": params.b26}[partition_id]
+    wall = params.wall
+    area, gap_m, perimeter = part.area_m2, part.gap_thickness_m, part.perimeter_m
+    delta_panel, lambda_panel, h_out = part.plate_thickness_m, part.plate_lambda, part.outside_h_w_m2_k
+    h_c = params.convection.inside_convection_w_m2_k
     h_gap = 0.0
     iterations: list[dict[str, Any]] = []
     if gap_m > 0:
-        h_gap = 3.5 + radiative_h(cabin_c, ambient_c, 0.90)
+        h_gap = 3.5 + radiative_h(cabin_c, ambient_c, params.convection.wall_cold_emissivity)
     for iteration in range(1, max_iterations + 1 if gap_m > 0 else 2):
-        r_c = (LINER_T / LINER_LAMBDA if gap_m > 0 else 0.0) + (1 / h_gap if gap_m > 0 else 0.0) + insulation_m / conductivity + 1 / h_c
+        r_cavity = wall.liner_thickness_m / wall.liner_lambda + 1 / h_gap if gap_m > 0 else 0.0
+        r_c = r_cavity + insulation_m / conductivity + 1 / h_c
+        if partition_id == "B4":
+            r_c += delta_panel / lambda_panel
         k_c = 1 / r_c
         k_a = h_out
         ka_b = area / (1 / k_a + delta_panel / lambda_panel + 1 / k_c)
@@ -499,10 +467,10 @@ def _partition_result(partition_id: str, ambient_c: float, skin_c: float, cabin_
         heat = ka_b * (ambient_c - cabin_c) + k_c * area * eta * (skin_c - t_eff)
         q_flux = heat / area
         panel_c = ambient_c - q_flux * (1 / h_out + delta_panel / lambda_panel)
-        liner_c = cabin_c + q_flux * (1 / h_c + LINER_T / LINER_LAMBDA)
+        liner_c = cabin_c + q_flux * (1 / h_c + wall.liner_thickness_m / wall.liner_lambda)
         if gap_m > 0:
-            h_air, gr, nu = air_h(gap_m, liner_c - panel_c, pressure_pa / 101325)
-            h_rad = radiative_h(liner_c, panel_c, EPS_WALL)
+            h_air, gr, nu = air_h(gap_m, liner_c - panel_c, pressure_pa / PRESSURE_TABLE[0])
+            h_rad = radiative_h(liner_c, panel_c, params.convection.wall_effective_emissivity)
             new_h_gap = h_air + h_rad
         else:
             gr, nu, h_air, h_rad, new_h_gap = 0.0, 1.0, 0.0, 0.0, 0.0
@@ -518,7 +486,9 @@ def _partition_result(partition_id: str, ambient_c: float, skin_c: float, cabin_
         if accepted:
             break
     return {
-        "partition_id": partition_id, "area_m2": area, "gap_m": gap_m,
+        "m": parameter, "k_a": k_a, "l_eff_m": length_eff, "h_gap": h_gap, "h_air": h_air,
+        "h_rad": h_rad, "panel_c": panel_c, "liner_c": liner_c, "pressure_pa": pressure_pa,
+        "ka_eff_w_k": k_c * area * eta, "partition_id": partition_id, "area_m2": area, "gap_m": gap_m,
         "ka_b_w_k": ka_b, "k_c": k_c, "eta": eta, "t_eff_c": t_eff,
         "flat_wall_w": ka_b * (ambient_c - cabin_c),
         "fin_w": k_c * area * eta * (skin_c - t_eff),
@@ -539,10 +509,16 @@ class BandGeometry(NamedTuple):
 
 
 @lru_cache(maxsize=32)
-def prepared_geometry(segments: tuple[SegmentSpec, ...] = SEGMENTS) -> tuple[tuple[BandGeometry, ...], ...]:
+def prepared_geometry(
+    segments: tuple[SegmentSpec, ...] = SEGMENTS, frames: tuple[FrameSpec, ...] = FRAMES,
+    frame_width: float = DEFAULTS.frame_root_width_m, stringer_width: float = DEFAULTS.stringer_root_width_m,
+    mode: str = DEFAULTS.net_area_mode, half_ids: tuple[int, ...] = DEFAULTS.frame_half_perimeter_ids,
+    glass_m2: float = DEFAULTS.cockpit_glass_m2,
+) -> tuple[tuple[BandGeometry, ...], ...]:
     """Normalize band shares and apply perimeter reductions once per geometry key."""
     result = []
     for segment in segments:
+        area = net_area(segment, frames, frame_width, stringer_width, mode)
         bands = BAND_SPEC[segment.aggregate]
         total = fsum(row[2] for row in bands)
         rows = []
@@ -550,17 +526,28 @@ def prepared_geometry(segments: tuple[SegmentSpec, ...] = SEGMENTS) -> tuple[tup
             share = fraction / total
             spans = []
             for number in segment.frame_ids:
-                frame = frame_data(number)
+                frame = frame_data(number, frames)
                 length = frame.perimeter_m * share
                 if segment.id == "A":
-                    length *= FRAME_GLASS_FACTOR
-                if 5 <= number <= 8:
+                    length *= 1 - glass_m2 / (segment.area_m2 + glass_m2)
+                if number in half_ids:
                     length *= 0.5
                 spans.append((frame, length))
             rows.append(BandGeometry(segment, band_id, label, share, depth,
-                                     segment.area_m2 * NET_FACTOR[segment.id] * share, tuple(spans)))
+                                     area * share, tuple(spans)))
         result.append(tuple(rows))
     return tuple(result)
+
+
+def geometry_for(params: EffectiveParameters) -> tuple[tuple[BandGeometry, ...], ...]:
+    """Use only dimensions affecting band area and frame span as cache keys."""
+    return prepared_geometry(params.segments, params.frames, params.frame_root_width_m, params.stringer_root_width_m,
+                             params.net_area_mode, params.frame_half_perimeter_ids, params.cockpit_glass_m2)
+
+
+def net_skin_heat(band: BandGeometry, k: float, delta_t: float) -> float:
+    """Apply the net area calculated at the geometry boundary exactly once."""
+    return k * band.net_area * delta_t
 
 
 def insulation_path(nominal: float, clearance: float, strategy: str) -> tuple[float, float]:
@@ -586,16 +573,25 @@ def _segment_structure(
     plugin_strategies = options.get("plugin_strategies") or {}
     phys_defaults = options.get("physical_defaults") or {}
     kernels = options.get("kernels", {})
-    insulation_m = float(options.get("insulation_thickness_m", REFERENCE_INSULATION_M))
-    conductivity = options.get("insulation_conductivity", INS_LAMBDA)
+    params = options.get("parameters", DEFAULTS)
+    if "segments" in options and options["segments"] is not params.segments:
+        params = replace(params, segments=options["segments"])
+    wall, conv, stringer = params.wall, params.convection, params.stringer
+    h_c = conv.inside_convection_w_m2_k
+    insulation_m = float(options.get("insulation_thickness_m", wall.nominal_thickness_m))
+    conductivity = options.get("insulation_conductivity", wall.conductivity_w_m_k)
     insulation_strategy = options.get("insulation_strategy", "compressed_effective_thickness")
     layer = kernels.get("insulation.effective") or partial(insulation_path, strategy=insulation_strategy)
     gap_strategy = str(options.get("gap_strategy", "natural_radiation_v1"))
     gap_callable = plugin_strategies.get("gap.transfer")
-    fixed_gap_h = float(options.get("fixed_gap_h_w_m2_k", 5.0))
+    kernel = kernels.get("gap.transfer")
+    builtin = BUILTIN_STRATEGIES.get(("gap.transfer", gap_strategy))
+    use_cache = gap_callable is None and builtin is not None and (kernel is None or kernel is builtin.implementation)
+    path_solver = _cached_path if use_cache else partial(_path, gap_callable=gap_callable, gap_kernel=kernel)
+    fixed_gap_h = float(options.get("fixed_gap_h_w_m2_k", params.solver.fixed_gap_h_w_m2_k))
     floor_strategy = str(options.get("floor_strategy", "double_cavity_fin_v1"))
-    limit = options.get("max_iterations", 60)
-    tolerance = options.get("gap_delta_r_tolerance", 1e-7)
+    limit = options.get("max_iterations", params.solver.max_iterations)
+    tolerance = options.get("gap_delta_r_tolerance", params.solver.gap_delta_r_tolerance)
     selected = options.get("structure_terms", {"skin_band", "frame_stringer", "floor", "glazing", "endwall"})
     skin_enabled = bool(options.get("skin_enabled", True))
     fin_enabled = bool(options.get("fin_enabled", True))
@@ -615,20 +611,22 @@ def _segment_structure(
                                         "floor": 0.0, "endwall": 0.0, "glazing": 0.0},
         "node_traces": {},
     }
+    details: dict[str, Any] = {"skin_bands": [], "frames": [], "stringers": [], "floor": {}, "partitions": {}}
+    result["detail_breakdown"] = details
     paths: dict[tuple[float, float, float, float], dict[str, Any]] = {}
 
     def solve(insulation: float, gap: float, wall_c: float) -> dict[str, Any]:
         """Reuse a gap iteration only for identical geometry and thermal boundaries."""
         key = (insulation, gap, wall_c, cabin_c)
         if key not in paths:
-            paths[key] = _path(insulation, gap, wall_c, cabin_c, gap_strategy=gap_strategy,
+            path = path_solver(insulation, gap, wall_c, cabin_c, gap_strategy=gap_strategy,
                                fixed_h_w_m2_k=fixed_gap_h, max_iterations=limit, tolerance=tolerance,
-                               gap_callable=gap_callable, gap_kernel=kernels.get("gap.transfer"),
-                               conductivity=conductivity)
+                               wall=wall, h_c=h_c, emissivity=conv.wall_effective_emissivity, conductivity=conductivity)
+            paths[key] = {**path, "iterations": [dict(row) for row in path["iterations"]]}
         return paths[key]
 
     dominant_band: dict[str, Any] | None = None
-    for bands in prepared_geometry(options.get("segments", SEGMENTS)):
+    for bands in geometry_for(params):
         segment = bands[0].segment
         skin_heat = stringer_heat = frame_subtotal = 0.0
         traces: list[dict[str, Any]] = []
@@ -637,8 +635,7 @@ def _segment_structure(
             ins_skin, gap = layer(insulation_m, depth)
             if skin_enabled:
                 path_result = solve(ins_skin, gap, skin_band_c)
-                conductance = path_result["k"] * segment.area_m2 * NET_FACTOR[segment.id] * share
-                band_heat = conductance * band_delta_t
+                band_heat = net_skin_heat(band, path_result["k"], band_delta_t)
                 if dominant_band is None or abs(band_heat) > abs(dominant_band["heat_w"]):
                     dominant_band = {
                         "segment_id": segment.id, "band_id": band_id, "band_label": band_label,
@@ -655,26 +652,41 @@ def _segment_structure(
                            "area_m2": net_area, "k": path_result["k"], "r_gap": path_result["r_gap"],
                            "insulation_eff_m": ins_skin, "gap_m": gap,
                            "iterations": path_result["iterations"]})
+            if skin_enabled:
+                details["skin_bands"].append({"segment_id": segment.id, "share": share, "clearance_m": depth,
+                                              **traces[-1], "r": path_result["r"], "r_ins": path_result["r_ins"],
+                                              "h_air": path_result["h_air"], "h_rad": path_result["h_rad"]})
             if not fin_enabled:
                 continue
             for frame, length in spans:
                 frame_ins, frame_gap = layer(insulation_m, depth - frame.height_m)
                 frame_path = solve(frame_ins, frame_gap, skin_c)
-                surface = 1 / (frame_path["r_ins"] + frame_path["r_gap"] + LINER_T / LINER_LAMBDA + 1 / H_CABIN)
-                _parameter, efficiency = fin_efficiency(surface, frame.thickness_m, frame.height_m)
+                surface = 1 / (frame_path["r_ins"] + frame_path["r_gap"] + wall.liner_thickness_m / wall.liner_lambda + 1 / h_c)
+                _parameter, efficiency = fin_efficiency(surface, frame.thickness_m, frame.height_m, wall.skin_lambda)
                 frame_heat_value = surface * 2 * length * frame.height_m * efficiency * delta_t
                 result["branches_w"]["frame_stringer"] += frame_heat_value
                 frame_subtotal += frame_heat_value
+                details["frames"].append(dict(segment_id=segment.id, band_id=band_id, number=frame.number,
+                                               length_m=length, height_m=frame.height_m, thickness_m=frame.thickness_m,
+                                               insulation_eff_m=frame_ins, gap_m=frame_gap, k_surface=surface,
+                                               m=_parameter, eta=efficiency, heat_w=frame_heat_value))
                 if frame_path["iterations"]:
                     name = f"{segment.id}/{band_id}/frame_{frame.number}"
                     result["node_traces"].setdefault("structure.fin_region", {}).setdefault("paths", {})[name] = frame_path["iterations"]
-            stringer_gap = max(0.0, depth - 0.019 - ins_skin)
+            stringer_gap = max(0.0, depth - stringer.height_m - ins_skin)
             stringer_path = solve(ins_skin, stringer_gap, skin_c)
-            stringer_surface = 1 / (stringer_path["r_ins"] + stringer_path["r_gap"] + LINER_T / LINER_LAMBDA + 1 / H_CABIN)
-            _parameter, stringer_eta = fin_efficiency(stringer_surface, 0.0012, 0.019)
+            stringer_surface = 1 / (stringer_path["r_ins"] + stringer_path["r_gap"] + wall.liner_thickness_m / wall.liner_lambda + 1 / h_c)
+            _parameter, stringer_eta = fin_efficiency(stringer_surface, stringer.thickness_m, stringer.height_m,
+                                                        stringer.conductivity)
             stringer_length = segment.stringer_length_m * share
-            stringer_heat_value = stringer_surface * 2 * stringer_length * 0.019 * stringer_eta * delta_t
+            stringer_heat_value = stringer_surface * 2 * stringer_length * stringer.height_m * stringer_eta * delta_t
             stringer_heat += stringer_heat_value
+            details["stringers"].append(dict(segment_id=segment.id, band_id=band_id, length_m=stringer_length,
+                                              count=segment.stringer_count, insulation_eff_m=ins_skin, gap_m=stringer_gap,
+                                              mean_heat_per_stringer_w=(stringer_heat_value / segment.stringer_count
+                                                                        if segment.stringer_count else 0.0),
+                                              k_surface=stringer_surface, m=_parameter, eta=stringer_eta,
+                                              heat_w=stringer_heat_value))
             result["branches_w"]["frame_stringer"] += stringer_heat_value
             if stringer_path["iterations"]:
                 name = f"{segment.id}/{band_id}/stringer"
@@ -687,13 +699,13 @@ def _segment_structure(
             floor_default = options.get("floor_default_w")
             if floor_default is not None:
                 floor = {
-                    "area_m2": segment.length_m * 2.03124,
+                    "area_m2": params.floor.length_m * params.floor.width_m,
                     "bay_heat_w": float(floor_default), "fin_heat_w": 0.0,
                     "panel_c": None, "total_w": float(floor_default), "iterations": [],
                 }
             else:
                 floor_fn = kernels.get("floor.transfer") or partial(_floor_result, floor_strategy=floor_strategy)
-                floor = floor_fn(ambient_c, cabin_c, insulation_m, max_iterations=limit, conductivity=conductivity)
+                floor = floor_fn(ambient_c, cabin_c, insulation_m, max_iterations=limit, conductivity=conductivity, params=params)
                 if "floor.transfer" in plugin_strategies:
                     raw_floor = invoke_plugin_strategy(
                         plugin_strategies["floor.transfer"], (ambient_c, cabin_c, insulation_m),
@@ -726,6 +738,7 @@ def _segment_structure(
                             "area_m2": floor["area_m2"], "bay_heat_w": total_val, "fin_heat_w": 0.0,
                             "panel_c": None, "total_w": total_val, "iterations": [],
                         }
+            details["floor"] = floor
             if "floor" in selected:
                 segment_total += floor["total_w"]
             result["branches_w"]["floor"] += floor["total_w"]
@@ -734,7 +747,7 @@ def _segment_structure(
                 fin_included = floor_strategy != "legacy_series_floor"
                 result["node_traces"]["floor.solve"]["section"] = {
                     "strategy_id": floor_strategy, "ambient_c": ambient_c, "cabin_c": cabin_c,
-                    "floor_heat_w": floor["total_w"], "fin_included": fin_included, "cavity_count": 2,
+                    "floor_heat_w": floor["total_w"], "fin_included": fin_included, "cavity_count": params.floor.cavity_count,
                     "paths": [
                         {"id": "bay", "heat_w": floor["bay_heat_w"], "included": True},
                         {"id": "fin", "heat_w": floor["fin_heat_w"], "included": fin_included},
@@ -779,7 +792,7 @@ def _segment_structure(
         partitions = ("B4",) if options.get("partition_strategy") == "endwall_b1_4frame" else ("B4", "B26")
         solve_ends = kernels.get("partition.transfer") or partial(_endwalls, partitions)
         ends = solve_ends(ambient_c, skin_c, cabin_c, pressure_pa, limit,
-                          options.get("nominal_insulation_m", insulation_m), conductivity)
+                          options.get("nominal_insulation_m", insulation_m), conductivity, params)
         if "partition.transfer" in plugin_strategies:
             raw_end = invoke_plugin_strategy(
                 plugin_strategies["partition.transfer"], (ambient_c, skin_c, cabin_c, pressure_pa),
@@ -802,10 +815,16 @@ def _segment_structure(
     result["node_traces"]["partition.endwall"] = {
         "paths": {name: item["iterations"] for name, item in ends.items()}, "outputs": ends,
     }
-    glazing = {
-        "cockpit": (5.233 * 2 * 0.60 + 5.233 * 2 * 0.35 + 5.233 * 2 * 0.26) * delta_t,
-        "cabin": 2.645 * 0.07475 * 7 * delta_t,
-    }
+    details["partitions"] = ends
+    glazing = {"cockpit": 0.0, "cabin": 0.0}
+    details["glazing_conduction"] = []
+    if glazing_enabled:
+        for window in params.glazing_conduction:
+            zone = "cabin" if window.id == "cabin" else "cockpit"
+            heat = window.total_area * window.u_w_m2_k * delta_t
+            glazing[zone] += heat
+            details["glazing_conduction"].append(dict(id=window.id, zone=zone, count=window.count,
+                                                       area_m2=window.area_m2, u_w_m2_k=window.u_w_m2_k, heat_w=heat))
     if not glazing_enabled:
         glazing_def = float((phys_defaults.get("glazing.solve") or {}).get("glazing_heat", 0.0))
         glazing = {"cockpit": 0.0, "cabin": glazing_def}
@@ -814,20 +833,32 @@ def _segment_structure(
     seg_a = result["segments"][0]
     front_phys = ends.get("B4", {}).get("total_w", 0.0)
     rear_phys = ends.get("B26", {}).get("total_w", 0.0)
+    phys_branches = dict(result["branches_w"])
+    phys_zones = {
+        "skin_band": (seg_a["skin_band_w"], phys_branches["skin_band"] - seg_a["skin_band_w"]),
+        "frame_stringer": (seg_a["frame_stringer_w"], phys_branches["frame_stringer"] - seg_a["frame_stringer_w"]),
+        "floor": (seg_a["floor_w"], phys_branches["floor"] - seg_a["floor_w"]),
+        "endwall": (front_phys, rear_phys),
+        "glazing": (glazing["cockpit"], glazing["cabin"]),
+    }
+    phys_cockpit = fsum(pair[0] for pair in phys_zones.values())
+    phys_cabin = fsum(pair[1] for pair in phys_zones.values())
+    phys_structural = phys_cockpit + phys_cabin
     result["physical_outputs"] = {
-        **result["branches_w"],
+        **phys_branches,
+        "structural": phys_structural,
+        "structural_by_zone": (phys_cockpit, phys_cabin),
+        "ua_numerator_breakdown": {
+            "wall_w": fsum(phys_branches[k] for k in ("skin_band", "frame_stringer", "glazing")),
+            "floor_w": phys_branches["floor"],
+            "partition_w": phys_branches["endwall"],
+        },
         "effective_boundaries": {
             "skin_c": skin_c, "skin_band_skin_c": skin_band_c, "cabin_c": cabin_c,
             "ambient_c": ambient_c, "local_boundary_modified": skin_band_c != skin_c,
         },
         "stringer": sum(item["stringer_w"] for item in result["segments"]),
-        "branches_by_zone": {
-            "skin_band": (seg_a["skin_band_w"], result["branches_w"]["skin_band"] - seg_a["skin_band_w"]),
-            "frame_stringer": (seg_a["frame_stringer_w"], result["branches_w"]["frame_stringer"] - seg_a["frame_stringer_w"]),
-            "floor": (seg_a["floor_w"], result["branches_w"]["floor"] - seg_a["floor_w"]),
-            "endwall": (front_phys, rear_phys),
-            "glazing": (glazing["cockpit"], glazing["cabin"]),
-        },
+        "branches_by_zone": phys_zones,
     }
     for name in result["branches_w"].keys() - selected:
         result["branches_w"][name] = 0.0
@@ -850,14 +881,18 @@ def _segment_structure(
     branch_sum = fsum(result["branches_w"].values())
     if abs(branch_sum - structural) > 1e-8:
         raise RuntimeError(f"Structural branch ledger mismatch {branch_sum} != {structural}")
+    if set(phys_branches) <= set(selected):
+        result["physical_outputs"]["structural"] = structural
+        result["physical_outputs"]["structural_by_zone"] = (cockpit, cabin)
     result.update(cockpit_w=cockpit, cabin_w=cabin, structural_w=structural)
     return result
 
 
 def _endwalls(partitions: tuple[str, ...], ambient_c: float, skin_c: float, cabin_c: float,
-              pressure_pa: float, limit: int, thickness: float, conductivity: float) -> dict[str, dict]:
+              pressure_pa: float, limit: int, thickness: float, conductivity: float,
+              params: EffectiveParameters = DEFAULTS) -> dict[str, dict]:
     """Calculate the selected external partitions with the project's nominal material."""
-    return {key: _partition_result(key, ambient_c, skin_c, cabin_c, pressure_pa, limit, thickness, conductivity)
+    return {key: _partition_result(key, ambient_c, skin_c, cabin_c, pressure_pa, limit, thickness, conductivity, params)
             for key in partitions}
 
 
@@ -879,9 +914,9 @@ def _solar_gain(cockpit_area: float, cabin_area: float, flux: float) -> tuple[fl
     return cockpit_area * flux, cabin_area * flux
 
 
-def _full_personnel(cabin_c: float, cold: bool) -> tuple[float, float]:
+def _full_personnel(cabin_c: float, cold: bool, personnel: PersonnelParams = DEFAULTS.personnel) -> tuple[float, float]:
     """Keep the full sensible load of each role in every weather condition."""
-    return personnel_heat(cabin_c, False)
+    return personnel_heat(cabin_c, False, personnel)
 
 
 def _structural_ua(left: float, right: float, skin_c: float, cabin_c: float) -> tuple[float | None, float | None]:
@@ -1026,8 +1061,16 @@ def _scenario_result(
 ) -> dict[str, Any]:
     """Calculate one 82-envelope scenario with all auditable branches."""
     cabin_c = scenario.cabin_c
-    pressure = PRESSURE_TABLE[scenario.altitude_m] + DELTA_P
     options = dict(controls or {})
+    params = options.get("parameters", DEFAULTS)
+    optics = options.get("optics", window_geometry(params.glazing_optical))
+    mode = options.get("ground_pressure_mode", params.ground_pressure_mode)
+    if mode not in ("sea_level_101325", "ambient_altitude", "pressurized"):
+        raise ValueError(f"Unknown ground_pressure_mode {mode!r}")
+    ambient_pa = pressure_at_altitude(scenario.altitude_m)
+    pressure = ambient_pa + options.get("delta_p_pa", params.delta_p_pa)
+    if scenario.mode == "ground" and mode != "pressurized":
+        pressure = PRESSURE_TABLE[0] if mode == "sea_level_101325" else ambient_pa
     plugin_strategies = options.get("plugin_strategies") or {}
     phys_defaults = options.get("physical_defaults") or {}
     kernels = options.get("kernels", {})
@@ -1051,14 +1094,14 @@ def _scenario_result(
     specified = (options.get("azimuth_deg", 0), options.get("elevation_deg", 0))
     glazing_enabled = bool(options.get("glazing_enabled", True))
     if not glazing_enabled:
-        cockpit_area, cabin_area, direction = 0.0, 0.0, specified
+        cockpit_area, cabin_area, direction = 0.0, 0.0, (0.0, 0.0)
         solar_def = float((phys_defaults.get("glazing.solve") or {}).get("solar_heat", 0.0))
         solar_cockpit, solar_cabin = 0.0, solar_def
     else:
         if "solar.effective_area" in plugin_strategies:
             raw_area = invoke_plugin_strategy(
-                plugin_strategies["solar.effective_area"], (options.get("optics", OPTICS), specified),
-                {"optics": options.get("optics", OPTICS), "direction": specified, "scenario_id": scenario.id},
+                plugin_strategies["solar.effective_area"], (optics, specified),
+                {"optics": optics, "direction": specified, "scenario_id": scenario.id},
             )
             if isinstance(raw_area, (tuple, list)) and len(raw_area) >= 3:
                 cockpit_area, cabin_area, direction = float(raw_area[0]), float(raw_area[1]), tuple(raw_area[2])
@@ -1068,7 +1111,7 @@ def _scenario_result(
         else:
             projection = kernels.get("solar.effective_area") or partial(solar_strategy_areas, solar_strategy)
             cockpit_area, cabin_area, direction = projection(
-                options.get("optics", OPTICS), specified if solar_strategy == "direct_projection" else (0, 0)
+                optics, specified if solar_strategy == "direct_projection" else (0, 0)
             )
         if "solar.transmittance" in plugin_strategies:
             raw_solar = invoke_plugin_strategy(
@@ -1095,24 +1138,33 @@ def _scenario_result(
         personnel = kernels.get("personnel.sensible") or (
             personnel_heat if personnel_strategy == "handoff_cold_factor_0_2" else _full_personnel
         )
-        crew_cockpit, crew_cabin = personnel(cabin_c, scenario.cold)
+        crew_cockpit, crew_cabin = personnel(cabin_c, scenario.cold, params.personnel)
     equipment_w = float(options.get("equipment_w", 0.0)) if bool(options.get("equipment_enabled", False)) else 0.0
     structure = _segment_structure(scenario.ambient_c, skin_c, cabin_c, pressure, options)
+    details = structure["detail_breakdown"]
+    cold_factor = scenario.cold and personnel_strategy == "handoff_cold_factor_0_2"
+    details["personnel"] = (params.personnel.roles(cabin_c, cold_factor)
+                            if personnel_enabled and "personnel.sensible" not in plugin_strategies else [])
+    details["glazing_optical"] = (_solar_details(params.glazing_optical, direction, solar_strategy, solar_w_m2)
+                                  if glazing_enabled and not {"solar.effective_area", "solar.transmittance"} & plugin_strategies.keys()
+                                  else [])
     ua_enabled = bool(options.get("ua_enabled", True))
+    phys_cockpit, phys_cabin = structure["physical_outputs"]["structural_by_zone"]
+    phys_structural = structure["physical_outputs"]["structural"]
     if ua_enabled and "ua.definition" in plugin_strategies:
         raw_ua = invoke_plugin_strategy(
-            plugin_strategies["ua.definition"], (structure["cockpit_w"], structure["cabin_w"], skin_c, cabin_c),
-            {"cockpit_w": structure["cockpit_w"], "cabin_w": structure["cabin_w"],
-             "structural_w": structure["structural_w"], "skin_c": skin_c, "cabin_c": cabin_c, "scenario_id": scenario.id},
+            plugin_strategies["ua.definition"], (phys_cockpit, phys_cabin, skin_c, cabin_c),
+            {"cockpit_w": phys_cockpit, "cabin_w": phys_cabin,
+             "structural_w": phys_structural, "skin_c": skin_c, "cabin_c": cabin_c, "scenario_id": scenario.id},
         )
         if raw_ua is None:
             ua_cockpit = ua_cabin = None
         else:
-            ratio_c = (structure["cockpit_w"] / structure["structural_w"]) if abs(structure["structural_w"]) > 1e-12 else 0.5
+            ratio_c = (phys_cockpit / phys_structural) if abs(phys_structural) > 1e-12 else 0.5
             ua_cockpit, ua_cabin = _pair_values(raw_ua, (ratio_c, 1.0 - ratio_c))
     elif ua_enabled:
         conductance = kernels.get("ua.definition", _structural_ua)
-        ua_cockpit, ua_cabin = conductance(structure["cockpit_w"], structure["cabin_w"], skin_c, cabin_c)
+        ua_cockpit, ua_cabin = conductance(phys_cockpit, phys_cabin, skin_c, cabin_c)
     else:
         ua_cockpit = ua_cabin = None
     structural_w = structure["structural_w"]
@@ -1159,7 +1211,8 @@ def _scenario_result(
                                     "direction": direction},
         "personnel_w": {"cockpit": crew_cockpit, "cabin": crew_cabin},
         "equipment_w": equipment_w,
-        "personnel_factor": 0.2 if scenario.cold and personnel_strategy == "handoff_cold_factor_0_2" else 1.0,
+        "personnel_factor": params.personnel.cold_factor if cold_factor else 1.0,
+        "detail_breakdown": details,
         "branches_w": structure["branches_w"], "segments": structure["segments"],
         "node_traces": node_traces,
     }

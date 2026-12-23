@@ -60,7 +60,8 @@ def compact_workflow_result(result: Mapping[str, Any], run_id: str) -> dict[str,
     """Project a read-only view for immediate serialization, copying no iteration histories."""
     detail = None
     cases = []
-    omit = {"node_traces", "segments", "workflow_node_states", "workflow_strategies", "zones"}
+    omit = {"node_traces", "segments", "workflow_node_states", "workflow_strategies", "zones",
+            "detail_breakdown", "physical_outputs", "excluded", "final_totals"}
     for case in result["cases"]:
         summary = {key: value for key, value in case.items() if key not in omit}
         overlay = case.get("graph_overlay", {})

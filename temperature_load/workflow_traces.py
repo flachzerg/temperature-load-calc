@@ -8,12 +8,10 @@ from typing import Any
 
 from .custom_nodes import CONTEXT, CUSTOM, TRANSFORM, parse_expression, render_masked_notation
 from .formula import mathml
-from .handoff import (
-    DELTA_P, EPS_WALL, FRAME_GLASS_FACTOR, H_CABIN, R_SKIN_GAP, SEGMENTS,
-    LINER_T, LINER_LAMBDA, SKIN_T, SKIN_LAMBDA, SIGMA,
-    prepared_geometry, recovery_factor,
-)
+from .handoff import CELSIUS_ZERO_K, SIGMA, geometry_for, recovery_factor
+from .workflow_circuit import STRUCTURE_PORTS, TOTAL_PORTS
 from .workflow import NodeRegistry, StrategyRegistry
+from .workflow_parameters import PRESSURE_TABLE, pressure_at_altitude
 from .workflow_privacy import PrivacyContext
 
 # The expression strings use the same layout grammar for MathML and Office Math.
@@ -21,14 +19,14 @@ EQUATIONS = {
     "geometry.layout": "L_{all}=Σ L_j",
     "surface.inventory": "A_{opaque}=A_{gross}−A_{glass}",
     "geometry.frame_stringer": "b_i=p_i×φ_k×c_{glass}×c_i, A_f=2b_i L_f",
-    "surface.net_area": "A_{net}=Σ A_j×r_j, A_{root}=A_{opaque}−A_{net}",
+    "surface.net_area": "A_{net}=A_{opaque}−b_f Σ P_i−b_s L_{str}+b_f b_s N_x",
     "structure.band_map": "φ_k=f_k/(Σ f_i), A_k=φ_k A_{net}",
     "structure.fin_region": "η_f=tanh(m_f L_f)/(m_f L_f), m_f=√((2K_f)/(δ_f λ_f)), Φ_f=2K_f b_f L_f η_f Δt",
-    "structure.skin_band": ("K_{band}=(δ_s/λ_s+R_{8mm}+δ_{i,eff}/λ_i+1/(h′+h_r)+δ_d/λ_d+1/h_c)^{−1}, "
+    "structure.skin_band": ("K_{band}=(δ_s/λ_s+R_{gap}+δ_{i,eff}/λ_i+1/(h′+h_r)+δ_d/λ_d+1/h_c)^{−1}, "
                             "h_r=ε_{eff} σ(T_1+T_2)(T_1²+T_2²), Φ_{band}=Σ K_k A_k Δt"),
     "boundary.materials": "ε_{eff}=1/(1/ε_1+1/ε_2−1), h_c=10.86+4.98v",
     "branch.floor_gate": "I_{floor}=I_C×I_{enabled}",
-    "floor.boundary": "R_{ext}=2/h_{box}+(δ_p+δ_s)/λ_p",
+    "floor.boundary": "R_{ext}=N_g/h_{box}+δ_p/λ_p+δ_s/λ_s",
     "floor.fin_geometry": "A_f=2NLh, A_{root}=NLδ",
     "floor.solve": ("h_{box}=h_{cv}+ε σ(T_1+T_2)(T_1²+T_2²), "
                     "Φ_{floor}=K_b(A−A_{root})(t_a−t_c)+K_f A_f η_f(t_p−t_c)"),
@@ -40,7 +38,7 @@ EQUATIONS = {
     "environment.skin_solar": "T_s=T_h(1+f Ma²), q_s=1130+0.05h−(19h²)/7569000",
     "partition.endwall": ("Φ_{B1}=G_b(t_a−t_c)+K_c A_b η_b(t_s−t_{eff}), "
                           "t_{eff}=(K_c t_c+K_a t_a)/(K_c+K_a)"),
-    "loads.personnel": "Φ_P=(2N_d+N_p)(188−4.7t_c)k_{cold}",
+    "loads.personnel": "Φ_P=Σ N_i q_i(t_c) k_{cold}",
     "loads.equipment": "Φ_E=I_{enabled} P_E",
     "loads.total_balance": "Φ_{total}=Φ_{struct}+Φ_{sol}+Φ_P+Φ_E+Σ ΔΦ_i",
     "loads.ua": "UA=Φ_{struct}/(t_s−t_c)",
@@ -84,6 +82,12 @@ BRANCHES = (
     ("glazing", "glazing.solve", "透明面导热"), ("solar", "glazing.solve", "太阳辐射"),
     ("personnel", "loads.personnel", "人员显热"),
 )
+PHYSICAL_PORTS = {name: port for (_, port), name in {**STRUCTURE_PORTS, **TOTAL_PORTS}.items()}
+DETAIL_OWNERS = {
+    "structure.skin_band": ("skin_bands",), "structure.fin_region": ("frames", "stringers"),
+    "floor.solve": ("floor",), "partition.endwall": ("partitions",),
+    "glazing.solve": ("glazing_conduction", "glazing_optical"), "loads.personnel": ("personnel",),
+}
 UNITS = {"W": "HeatW", "°C": "TemperatureC", "K": "TemperatureDifferenceK", "m": "LengthM", "m²": "AreaM2",
          "W/K": "ConductanceWPerK", "Pa": "PressurePa", "W/m²": "IrradianceWPerM2"}
 
@@ -144,11 +148,13 @@ def _builtin_values(
     *, balance_terms: dict, post_tb: set[str] | None = None, balance_total_w: float | None = None,
 ) -> dict[str, tuple[list, list]]:
     """Record the actual physical operands and the results for each audited calculation."""
-    segments = options.get("segments", SEGMENTS)
-    bands = prepared_geometry(segments)
+    p = options["parameters"]
+    segments = p.segments
+    bands = geometry_for(p)
+    conv, material, f = p.convection, p.wall, p.floor
     opaque = fsum(item.area_m2 for item in segments)
     net = fsum(b.net_area for rows in bands for b in rows)
-    glass = 2.42 + 7 * 0.07475
+    glass = fsum(w.total_area for w in p.glazing_conduction)
     branches = case["branches_w"]
     floor = case["node_traces"].get("floor.solve", {}).get("outputs", {})
     ends = case["node_traces"].get("partition.endwall", {}).get("outputs", {})
@@ -175,9 +181,9 @@ def _builtin_values(
     wall = field("A_opaque", opaque, "m²", "扣窗后面积")
     windows = field("A_glass", glass, "m²", "透明面实面积")
     surface = field("A_net", net, "m²", "净蒙皮面积")
-    convection = field("h_c", H_CABIN, "W/(m² K)", "舱内对流系数")
+    convection = field("h_c", conv.inside_convection_w_m2_k, "W/(m² K)", "舱内对流系数")
     pressure = field("p_c", case["pressure_pa"], "Pa", "座舱压力")
-    film = field("ε_eff", EPS_WALL, "-", "有效发射率")
+    film = field("ε_eff", conv.wall_effective_emissivity, "-", "有效发射率")
     k = field("k_cold", case["personnel_factor"], "-", "人员修正系数")
     factor = 0.18 if case["cold"] else recovery_factor(case["altitude_m"])
     area_fields = [field("A_eq", area["total"], "m²", "太阳等效面积"),
@@ -193,67 +199,94 @@ def _builtin_values(
     elif case["mode"] == "flight" and options["skin_boundary"] != "ground_envelope_v1":
         env.extend([field("f", factor, "-", "恢复系数"), field("Ma", case["mach"], "-", "马赫数")])
     frame_count = sum(len(item.frame_ids) for item in segments)
-    length = next(s.length_m for s in segments if s.id == "C")
-    fin_area = field("A_f", 11 * 2 * length * 0.0445, "m²", "地板桁展开面积")
-    root = field("A_root", 11 * 0.002 * length, "m²", "地板桁占位")
+    length = f.length_m
+    fin_area = field("A_f", f.fin_area_m2, "m²", "地板桁展开面积")
+    root = field("A_root", f.root_area_m2, "m²", "地板桁占位")
     hbox = floor.get("h_box")
     heat = {key: field("Φ_" + key, branches[key], "W", title) for key, _, title in BRANCHES[:5]}
     prod_heat = {key: field("Φ_" + key, physical.get(key, branches[key]), "W", title) for key, _, title in BRANCHES[:5]}
-    conductance = field("G_g", 5.233 * 2.42 + 2.645 * 0.07475 * 7, "W/K", "透明面热导")
+    conductance = field("G_g", fsum(w.total_area * w.u_w_m2_k for w in p.glazing_conduction), "W/K", "透明面热导")
     return {
         "geometry.layout": ([field("L_" + s.id, s.length_m, "m", s.name) for s in segments],
                             [field("L_all", sum(s.length_m for s in segments), "m", "总长度")]),
         "surface.inventory": ([field("A_gross", opaque + glass, "m²", "毛面积"), windows], [wall]),
         "geometry.frame_stringer": ([field("N_frame", frame_count, "-", "框数"),
-                                     field("c_glass", FRAME_GLASS_FACTOR, "-", "驾驶舱折减"),
-                                     field("c_5_8", 0.5, "-", "半周长系数")],
+                                     field("c_glass", p.glass_factor, "-", "驾驶舱折减"),
+                                     field("I_half", list(p.frame_half_perimeter_ids), "-", "半周长框号"),
+                                     *[field(f"P_{r.number}", r.perimeter_m, "m", f"{r.number} 框周长") for r in p.frames],
+                                     *[field(f"N_{s.id}", s.stringer_count, "-", f"{s.id} 段长桁数") for s in segments]],
                                     [field("b", fsum(span for rows in bands for b in rows for _, span in b.frame_spans),
                                            "m", "有效框周长"), field("L_str", sum(s.stringer_length_m for s in segments),
                                                                "m", "长桁总长度")]),
-        "surface.net_area": ([wall] + [field("r_" + s.id, sum(b.net_area for b in rows) / s.area_m2, "-", "净面积比")
+        "surface.net_area": ([wall, field("b_f", p.frame_root_width_m, "m", "框根宽"),
+                              field("b_s", p.stringer_root_width_m, "m", "长桁根宽"),
+                              *[field("A_" + s.id, s.area_m2, "m²", s.name) for s in segments],
+                              *[field("L_" + s.id, s.stringer_length_m, "m", "长桁总长") for s in segments],
+                              *[field("N_" + s.id, s.crossings, "-", "交叉数") for s in segments]] + [field("r_" + s.id, sum(b.net_area for b in rows) / s.area_m2, "-", "净面积比")
                                       for s, rows in zip(segments, bands)], [surface, field("A_root", opaque-net, "m²", "占位")]),
         "structure.band_map": ([surface] + [field("φ_" + b.band_id, b.share, "-", b.label)
                                            for rows in (bands[0], bands[1]) for b in rows],
                                [field("N_band", sum(map(len, bands)), "-", "分带数"), surface]),
-        "structure.fin_region": ([dt, ins, convection, field("λ_f", 120.8, "W/(m K)", "肋片导热系数"),
-                                  field("L_f", 0.019, "m", "长桁高度"), field("δ_f", 0.0012, "m", "长桁厚度")],
+        "structure.fin_region": ([dt, ins, convection, field("λ_f", p.stringer.conductivity, "W/(m K)", "肋片导热系数"),
+                                  field("L_f", p.stringer.height_m, "m", "长桁高度"), field("δ_f", p.stringer.thickness_m, "m", "长桁厚度"),
+                                  field("λ_s", material.skin_lambda, "W/(m K)", "隔框导热系数"),
+                                  *[field(f"H_{r.number}", r.height_m, "m", f"{r.number} 框高") for r in p.frames],
+                                  *[field(f"δ_{r.number}", r.thickness_m, "m", f"{r.number} 框厚") for r in p.frames]],
                                  [prod_heat["frame_stringer"], field("Φ_frame", sum(s["frame_w"] for s in case["segments"]), "W", "框"),
                                   field("Φ_stringer", sum(s["stringer_w"] for s in case["segments"]), "W", "长桁")]),
         "structure.skin_band": ([band_skin, cabin, dt_band, surface, ins,
                                  field("λ_i", options["insulation_conductivity"], "W/(m K)", "隔热层导热系数"),
-                                 field("R_8mm", R_SKIN_GAP, "m² K/W", "蒙皮侧气隙热阻"), convection, film,
+                                 field("R_gap", material.skin_gap_resistance, "m² K/W", "蒙皮侧气隙热阻"), convection, film,
+                                 field("δ_air", material.skin_gap_thickness_m, "m", "蒙皮气隙"),
+                                 field("h_rad", material.skin_gap_radiation_h, "W/(m² K)", "气隙辐射"),
                                  field("σ", SIGMA, "W/(m² K⁴)", "辐射常数"),
-                                 field("δ_s", SKIN_T, "m", "蒙皮厚度"), field("λ_s", SKIN_LAMBDA, "W/(m K)", "蒙皮导热系数"),
-                                 field("δ_d", LINER_T, "m", "内饰板厚度"), field("λ_d", LINER_LAMBDA, "W/(m K)", "内饰板导热系数")],
+                                 field("δ_s", material.skin_thickness_m, "m", "蒙皮厚度"), field("λ_s", material.skin_lambda, "W/(m K)", "蒙皮导热系数"),
+                                 field("δ_d", material.liner_thickness_m, "m", "内饰板厚度"), field("λ_d", material.liner_lambda, "W/(m K)", "内饰板导热系数")],
                                 [prod_heat["skin_band"]]),
-        "boundary.materials": ([field("ε_1", 0.93, "-", "外侧发射率"), field("ε_2", 0.90, "-", "内侧发射率"),
-                                field("v", 0.3, "m/s", "舱内流速")], [film, convection]),
+        "boundary.materials": ([field("ε_1", conv.wall_hot_emissivity, "-", "外侧发射率"), field("ε_2", conv.wall_cold_emissivity, "-", "内侧发射率"),
+                                field("v", conv.inside_air_speed_m_s, "m/s", "舱内流速")
+                                if conv.inside_convection_mode == "velocity" else convection], [film, convection]),
         "branch.floor_gate": ([field("I_C", int(options.get("has_airtight_floor", True)), "-", "C 段气密地板"),
                                field("I_enabled", int(options["floor_enabled"]), "-", "分支开关")],
                               [field("I_floor", int(options["floor_enabled"]), "-", "计入地板")]),
-        "floor.boundary": ([ambient, cabin, field("h_box", hbox, "W/(m² K)", "翼盒换热系数")],
-                           [field("R_ext", 2 / hbox + 0.003 / 120.8 if hbox else None, "m² K/W", "外侧热阻")]),
-        "floor.fin_geometry": ([field("N", 11, "-", "桁数"), field("L", length, "m", "地板长度"),
-                                field("h", 0.0445, "m", "桁高"), field("δ", 0.002, "m", "桁厚")], [fin_area, root]),
-        "floor.solve": ([ambient, cabin, ins, fin_area, root, field("A", length * 2.03124, "m²", "地板面积")],
+        "floor.boundary": ([ambient, cabin, field("ε", conv.wingbox_effective_emissivity, "-", "翼盒有效发射率"),
+                            field("N_g", f.cavity_count, "-", "空腔数"), field("h_cv", f.outside_h_w_m2_k, "W/(m² K)"),
+                            field("δ_p", f.plate_thickness_m, "m"), field("λ_p", f.plate_lambda, "W/(m K)"),
+                            field("h_box", hbox, "W/(m² K)", "翼盒换热系数")],
+                           [field("R_ext", floor.get("r_ext"), "m² K/W", "外侧热阻")]),
+        "floor.fin_geometry": ([field("N", f.beam_count, "-", "桁数"), field("L", length, "m", "地板长度"),
+                                field("s", f.beam_spacing_m, "m", "桁间距"), field("h", f.beam_height_m, "m", "桁高"), field("δ", f.beam_thickness_m, "m", "桁厚")], [fin_area, root]),
+        "floor.solve": ([ambient, cabin, ins, fin_area, root, field("A", length * f.width_m, "m²", "地板面积")],
                         [prod_heat["floor"], field("Φ_bay", floor.get("bay_heat_w", 0), "W", "桁间热流"),
                          field("Φ_fin", floor.get("fin_heat_w", 0), "W", "地板桁热流")]
                         + ([field("t_p", floor.get("panel_c"), "°C", "面板温度")] if floor.get("panel_c") is not None else [])),
         "loads.structure": ([term for key, term in heat.items() if key in options["structure_terms"]], [structure]),
-        "glazing.inventory": ([field("A_front", 2.42, "m²", "驾驶舱玻璃"),
-                               field("A_side", 7 * 0.07475, "m²", "客舱玻璃")], [windows, conductance]),
-        "glazing.solve": ([dt, conductance, sun, *directions, field("τ_front", 0.63, "-", "风挡透射率"),
-                           field("τ_side", 0.70, "-", "其余窗透射率")], [prod_heat["glazing"], solar_prod, *area_fields]),
-        "scenario.resolve": ([height, ambient, cabin, field("Δp", DELTA_P, "Pa", "座舱压差")],
-                             [pressure, field("T_h", ambient["value"]+273.15, "K", "大气静温")]),
+        "glazing.inventory": ([field("A_front", p.cockpit_glass_m2, "m²", "驾驶舱玻璃"),
+                               field("A_side", p.glazing_conduction[-1].total_area, "m²", "客舱玻璃"),
+                               *[field(key + "_" + w.id, value, unit) for w in p.glazing_conduction
+                                 for key, value, unit in (("N", w.count, "-"), ("A", w.area_m2, "m²"), ("U", w.u_w_m2_k, "W/(m² K)"))]], [windows, conductance]),
+        "glazing.solve": ([dt, conductance, sun, *directions,
+                           *[field(key + "_" + w.id, value, unit) for w in p.glazing_optical
+                             for key, value, unit in (("N", w.count, "-"), ("A", w.area_m2, "m²"), ("τ", w.transmittance, "-"),
+                                                      ("nx", w.nx, "-"), ("ny", w.ny, "-"), ("nz", w.nz, "-"))]], [prod_heat["glazing"], solar_prod, *area_fields]),
+        "scenario.resolve": ([height, ambient, cabin, field("p_h", pressure_at_altitude(case["altitude_m"]), "Pa", "外界静压"),
+                              field("Δp", p.delta_p_pa, "Pa", "座舱压差")],
+                             [pressure, field("T_h", ambient["value"] + CELSIUS_ZERO_K, "K", "大气静温")]),
         "environment.skin_solar": (env, [{**skin, "value": skin["value"] - options.get("skin_offset_k", 0.0)}, sun]),
-        "partition.endwall": ([ambient, skin, cabin] + ([pressure, field("δ_gap", 0.2, "m", "后端夹层")] if "B26" in ends else []),
+        "partition.endwall": ([ambient, skin, cabin, pressure, convection, ins,
+                              *[field(k + "_" + name, value, unit, name + " " + k)
+                                for name, b in (("B4", p.b4), ("B26", p.b26)) if name in ends
+                                for k, value, unit in (("A", b.area_m2, "m²"), ("P", b.perimeter_m, "m"),
+                                                       ("δ_gap", b.gap_thickness_m, "m"), ("δ", b.plate_thickness_m, "m"),
+                                                       ("λ", b.plate_lambda, "W/(m K)"), ("h", b.outside_h_w_m2_k, "W/(m² K)"))]],
                               [prod_heat["endwall"]] + [field("Φ_" + name, part["total_w"], "W", name)
                                                    for name, part in ends.items()]),
         "loads.personnel": (
             [cabin, field("cold", int(case["cold"]), "-", "冷天标记")]
             if "personnel.sensible" in (options.get("plugin_strategies") or {})
-            else [cabin, k, field("N_d", 10, "-", "驾驶员型人数"), field("N_p", 3, "-", "乘客型人数")],
+            else [cabin, k, *[field("N_" + r["role"], r["count"]) for r in case["detail_breakdown"]["personnel"]],
+                  field("q_p", p.personnel.pilot_sensible_w, "W", "驾驶员型基准显热"),
+                  field("q_s", p.personnel.passenger_sensible_w, "W", "乘客型基准显热")],
             [gains_prod],
         ),
         "loads.total_balance": (totals, [field("Φ_total", case["total_w"] if balance_total_w is None else balance_total_w, "W", "总载荷")]),
@@ -267,6 +300,11 @@ def _builtin_values(
 def _equation(kind: str, case: dict, options: dict) -> str:
     """Select the formula for the actual operating regime and active strategies."""
     plugins = options.get("plugin_strategies") or {}
+    p = options["parameters"]
+    if kind == "boundary.materials" and p.convection.inside_convection_mode == "direct":
+        return "ε_{eff}=1/(1/ε_1+1/ε_2−1), h_c=h_{input}"
+    if kind == "scenario.resolve" and case["mode"] == "ground" and p.ground_pressure_mode != "pressurized":
+        return ("p_c=p_h" if p.ground_pressure_mode == "ambient_altitude" else f"p_c={PRESSURE_TABLE[0]}") + ", T_h=t_h+273.15"
     if kind == "environment.skin_solar":
         if "skin.boundary" in plugins:
             skin = "t_s=f_{plugin}(t_a,h,Ma)"
@@ -295,7 +333,7 @@ def _equation(kind: str, case: dict, options: dict) -> str:
             return "K_{band}=f_{plugin}(δ_i,δ_{gap},h′), Φ_{band}=Σ K_k A_k Δt"
         if options["gap_strategy"] != "natural_radiation_v1":
             gas = "h′=λ_{air}/δ_{gap}" if options["gap_strategy"] == "pure_conduction" else "h′=h_{fixed}"
-            return "K_{band}=(δ_s/λ_s+R_{8mm}+δ_{i,eff}/λ_i+1/h′+δ_d/λ_d+1/h_c)^{−1}, " + gas
+            return "K_{band}=(δ_s/λ_s+R_{gap}+δ_{i,eff}/λ_i+1/h′+δ_d/λ_d+1/h_c)^{−1}, " + gas
     if kind == "structure.fin_region" and ("insulation.effective" in plugins or "gap.transfer" in plugins):
         return "Φ_f=f_{plugin}(δ_i,δ_{gap},Δt)"
     return EQUATIONS[kind]
@@ -393,7 +431,7 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
     """Connect node-level observations, diagram edges and cabin totals without recalculating physics."""
     extensions = execution["extensions"]
     case.update(execution["totals"])
-    physical = case.pop("physical_outputs")
+    physical = case["physical_outputs"]
     case["custom_w"] = sum(item["applied"]["total_w"] for item in extensions.values())
     ids = {item["type"]: key for key, item in nodes.items() if item["type"] not in CUSTOM}
     tb_id = ids.get("loads.total_balance")
@@ -413,6 +451,25 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
     pub_id = privacy.public_id
     private_nodes = privacy.private
 
+    for key in private_nodes:
+        kind = nodes[key]["type"]
+        for section in DETAIL_OWNERS.get(kind, ()):
+            case["detail_breakdown"].pop(section, None)
+        if kind == "structure.skin_band":
+            for segment in case["segments"]:
+                segment.pop("traces", None)
+        if kind == "glazing.solve":
+            if isinstance(case.get("solar_effective_area_m2"), dict):
+                case["solar_effective_area_m2"].pop("direction", None)
+            glazing_trace = case.get("node_traces", {}).get("glazing.solve")
+            if isinstance(glazing_trace, dict) and isinstance(glazing_trace.get("section"), dict):
+                glazing_trace["section"].pop("direction", None)
+    physical["equipment_by_zone"] = tuple(
+        fsum(device[zone] for key, device in options["devices"].items()
+             if key not in private_nodes and states[key]["status"] in ("active", "defaulted"))
+        for zone in ("cockpit_w", "cabin_w")
+    )
+    physical["equipment"] = sum(physical["equipment_by_zone"])
     for name, kind, title in BRANCHES:
         node_id = ids.get(kind)
         if node_id is None:
@@ -430,9 +487,14 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
                 term = balance_terms[name]
                 left, right, total = term["cockpit_w"], term["cabin_w"], term["value"]
         if included:
-            sources.append(_source(name, pub_id(node_id), title, total, left, right, "passed"))
+            sources.append({**_source(name, pub_id(node_id), title, total, left, right, "passed"),
+                            "port": PHYSICAL_PORTS[name], "source_type": kind,
+                            "category": "structural" if name in case["branches_w"] else name})
         else:
-            excluded.append({"node_id": pub_id(node_id), "label": title, "reason": states[node_id]["reason"] or "未接入汇总"})
+            excluded.append({"node_id": pub_id(node_id), "label": title, "source_type": kind,
+                             "port": PHYSICAL_PORTS[name], "reason": states[node_id]["reason"] or "未接入汇总",
+                             **({} if node_id in private_nodes else {
+                                 "cockpit_w": prod_left, "cabin_w": prod_right, "total_w": prod_left + prod_right})})
         by_kind.setdefault(kind, (prod_left, prod_right))
     physical_count = len(sources)
     by_kind["loads.structure"] = case["structural_cockpit_w"], case["structural_cabin_w"]
@@ -445,6 +507,12 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
     def visible(source: str, port: str) -> bool:
         """Respect the publication boundary of each contributing port."""
         return source not in limited or port in limited[source]
+
+    def source_metadata(key: str, device: bool) -> dict:
+        """Identify the actual collected outlet before the original ID is masked."""
+        ports = plan["balance_ports"].get(key, set())
+        port = next(iter(ports)) if len(ports) == 1 else ("equipment_heat" if device else "total_w")
+        return {"source_type": nodes[key]["type"], "category": "equipment" if device else "custom", "port": port}
 
     for key in execution["execution_order"]:
         node = nodes[key]
@@ -481,7 +549,8 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
                 outputs[0]["value"] = extension["applied"]["total_w"] if extension.get("included") else None
             if extension.get("included"):
                 gain = extension["applied"]
-                sources.append(_source(pub_id(key), pub_id(key), title, gain["total_w"], gain["cockpit_w"], gain["cabin_w"], status))
+                sources.append({**_source(pub_id(key), pub_id(key), title, gain["total_w"], gain["cockpit_w"],
+                                          gain["cabin_w"], status), **source_metadata(key, False)})
             else:
                 if extension.get("relayed"):
                     reason = reason or "已串联至下游公式，不重复直计总载荷"
@@ -535,8 +604,8 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
                     eq_val = device[name] if status in {"passed", "defaulted"} else 0.0
                 outputs.append(field(name, eq_val, "W", label))
             if applied is not None:
-                sources.append(_source(pub_id(key), pub_id(key), title, applied["equipment_heat"], applied["cockpit_w"],
-                                       applied["cabin_w"], status))
+                sources.append({**_source(pub_id(key), pub_id(key), title, applied["equipment_heat"], applied["cockpit_w"],
+                                          applied["cabin_w"], status), **source_metadata(key, True)})
             else:
                 reason = reason or "未接入总热平衡"
                 excluded.append({"node_id": pub_id(key), "label": title, "reason": reason})
@@ -601,10 +670,15 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
             substitutions.append(field("solar_effective_area_m2", round(case["solar_effective_area_m2"]["total"], 6), "m²"))
         out_key = pub_id(key)
         trace_id = f"{case['scenario_id']}:{out_key}"
-        symbols = {item["name"]: {"symbol": item["name"], "name": item["label"], "unit": item["unit"]}
-                   for item in substitutions + outputs}
-        for symbol, name, unit in GLOSSARY.get(kind, ()):
-            symbols.setdefault(symbol, {"symbol": symbol, "name": name, "unit": unit})
+        symbol_key = tuple((item["name"], item["label"], item["unit"]) for item in substitutions + outputs)
+        # Symbols repeat for almost every point. Share per run so redaction copies each table once.
+        symbol_tables = options.setdefault("symbol_tables", {})
+        symbol_id = kind, symbol_key
+        if symbol_id not in symbol_tables:
+            symbols = {code: {"symbol": code, "name": name, "unit": unit} for code, name, unit in symbol_key}
+            for symbol, name, unit in GLOSSARY.get(kind, ()):
+                symbols.setdefault(symbol, {"symbol": symbol, "name": name, "unit": unit})
+            symbol_tables[symbol_id] = list(symbols.values())
         records[out_key] = {
             "iteration_paths": paths, "converged": converged, "max_iterations": options["max_iterations"],
             "gap_delta_r_tolerance": options["gap_delta_r_tolerance"],
@@ -612,7 +686,7 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
             "strategy_id": strategy_id, "strategy_title": strategy_title, "active_subnodes": slots,
             "status": status, "status_summary": summary, "inputs_grouped": [{"group": "计算输入", "items": inputs}],
             "outputs": outputs, "formula_text": text, "formula_notation": notation, "formula_mathml": formula,
-            "symbols": list(symbols.values()),
+            "symbols": symbol_tables[symbol_id],
             "substitutions": substitutions, "iterations": iterations, "warnings": warnings,
             "provenance": provenance, "report_anchor": "workflow-" + trace_id,
             "downstream_node_ids": [pub_id(d) for d in plan["downstream_impact"][key]], "hover_summary": card,
@@ -644,6 +718,23 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
         edges[edge_id] = {"active": active, "label": display(out) if active else "未计入",
                           "heat_w": out["value"] if active and out["unit"] == "W" else None, "skipped": not active}
     _balance_sources(sources, case, physical_count)
+    contributions = {}
+    for category in ("structural", "solar", "personnel", "equipment", "custom"):
+        items = [s for s in sources if s["category"] == category]
+        contributions[category] = {k: fsum(s[k] for s in items) for k in ("cockpit_w", "cabin_w", "total_w")}
+        case[category + "_applied_w"] = contributions[category]["total_w"]
+    dt = case["t_skin_c"] - case["t_cabin_c"]
+    numerator = physical.get("ua_numerator_breakdown")
+    if not isinstance(numerator, dict):
+        branches = case["branches_w"]
+        numerator = {"wall_w": fsum(branches[k] for k in ("skin_band", "frame_stringer", "glazing")),
+                     "floor_w": branches["floor"], "partition_w": branches["endwall"]}
+    physical.update(ua_numerator_breakdown=numerator, ua_total_w_k=case["ua_total_w_k"],
+                    ua_cockpit_w_k=case["ua_cockpit_w_k"], ua_cabin_w_k=case["ua_cabin_w_k"])
+    case.update(delta_t_k=dt, small_delta_t=1e-12 < abs(dt) < 5.0, zero_delta_t=abs(dt) <= 1e-12,
+                opposite_sign_zones=case["cockpit_w"] * case["cabin_w"] < 0,
+                ua_numerator_breakdown=numerator, applied_contributions=contributions,
+                excluded=excluded, final_totals={k: case[k] for k in ("cockpit_w", "cabin_w", "total_w")})
     for entry in sources:
         entry["status"] = overlay[entry["node_id"]]["status"]
     case["converged"] = all(item["converged"] for item in records.values())

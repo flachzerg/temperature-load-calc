@@ -15,7 +15,7 @@ from temperature_load.compat import migrate_project
 from temperature_load.project_io import DEMO_PATH, PROJECT_SCHEMA, InputError, load_project, parse_json
 from temperature_load.validation import verify_history
 from temperature_load.workflow import WorkflowError, builtin_node_registry, builtin_strategy_registry, load_plugin_module
-from temperature_load.workflow_application import calculate_workflow, handoff_workflow, workflow_plan, workflow_trace
+from temperature_load.workflow_application import calculate_workflow, handoff_workflow, select_export_scope, workflow_plan, workflow_trace
 from temperature_load.workflow_io import PROJECT_V2_SCHEMA, effective_workflow, workflow_catalog
 from temperature_load.workflow_report import write_workflow_exports
 
@@ -81,6 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
     workflow_run.add_argument("--workflow", default="handoff-cabin-20261220")
     workflow_run.add_argument("--scenario-set", default="handoff_envelope_82")
     workflow_run.add_argument("--scenario")
+    workflow_run.add_argument("--scope", choices=("case", "envelope"))
+    workflow_run.add_argument("--representative-scenario-id", help="报告代表工况，默认选用 air-ISA-6000")
     workflow_run.add_argument("--out", type=Path)
     workflow_run.add_argument("--solar-strategy", choices=("max_projection_scan_1deg", "side_independent", "direct_projection"))
     workflow_run.add_argument("--plugin-module", action="append", default=[])
@@ -171,9 +173,10 @@ def execute(args: argparse.Namespace) -> int:
             if args.solar_strategy is not None:
                 workflow.setdefault("strategies", {})["solar.effective_area"] = args.solar_strategy
             result = calculate_workflow(
-                project, workflow, args.scenario_set, args.scenario,
+                project, workflow, args.scenario_set, args.scenario if args.scope != "envelope" else None,
                 node_registry=node_registry, strategy_registry=strategy_registry,
             )
+            result = select_export_scope(result, args.scope, args.scenario, args.representative_scenario_id)
             result["plugins"] = plugin_records
             if args.out:
                 write_workflow_exports(project, result, args.out)

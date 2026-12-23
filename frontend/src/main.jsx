@@ -14,6 +14,7 @@ import {Choice} from "./controls";
 import {MethodInputs} from "./fields";
 import {MethodResults, Overview} from "./results";
 import {WorkflowWorkbench} from "./workflow";
+import {WorkflowSelect} from "./workflow/Select";
 import {METHODS, STORAGE_KEY, materialize, numeric, request, saveFile, update, versionProject} from "./model";
 import "./styles.css";
 
@@ -590,20 +591,21 @@ function App() {
     }
   }
 
+  const projectOptions = [
+    {value: "v2", label: "2026-12-20 座舱结构交接包 | v2"},
+    {value: "v1", label: "Challenger 3500 演示机 | v1 经典"},
+    ...Object.entries(files).map(([id, file]) => ({value: id, label: file.label})),
+  ];
   const projectTools = <div className="project-tools">
     <Plane className="project-plane" size={30} aria-hidden="true"/>
-    <select data-testid="project-switcher" aria-label="切换工程" value={selected} disabled={opening}
-      onChange={event => {
-        const id = event.target.value;
+    <WorkflowSelect data-testid="project-switcher" aria-label="切换工程" className="project-switcher-select"
+      value={selected} disabled={opening} options={projectOptions}
+      onChange={id => {
         const session = sessions[id.endsWith("v1") ? "v1" : "v2"];
         if (session?.id === id) activate(id, session);
         else if (files[id]?.text) openProject(files[id], id);
         else activate(id, files[id]);
-      }}>
-      <option value="v2">2026-12-20 座舱结构交接包 | v2</option>
-      <option value="v1">Challenger 3500 演示机 | v1 经典</option>
-      {Object.entries(files).map(([id, file]) => <option key={id} value={id}>{file.label}</option>)}
-    </select>
+      }}/>
     <button type="button" id="open-project" className="button" aria-label="打开工程" title="打开工程" disabled={opening}
       onClick={() => fileControl.current.click()}><FolderOpen size={15}/><span>打开工程</span></button>
   </div>;

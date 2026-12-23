@@ -1,6 +1,8 @@
 """Serve the offline browser workspace and its same-origin calculation API."""
 
+import errno
 import json
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Timer
@@ -13,11 +15,14 @@ from .formula import mathml, split_equation_lines
 from .custom_nodes import NodeInputError
 from .project_io import DEMO_PATH, PROJECT_SCHEMA, InputError, load_project, parse_json, validate_project
 from .workflow import builtin_node_registry, builtin_strategy_registry, load_plugin_module
-from .workflow_application import calculate_workflow, select_result_case, workflow_plan, workflow_trace
+from .workflow_application import calculate_workflow, select_export_scope, workflow_plan, workflow_trace
 from .workflow_io import PROJECT_V2_SCHEMA, effective_workflow, workflow_catalog
 from .workflow_report import generate_workflow_csv, generate_workflow_docx, generate_workflow_html, generate_workflow_json
 from .workflow_runtime import WorkflowRunStore, compact_workflow_result
 from .workflow_privacy import mask_error_payload, redact
+from .workflow_parameters import (
+    export_parameters_csv, export_parameters_json, import_parameters_csv, import_parameters_json,
+)
 
 WEB_ROOT = Path(__file__).with_name("web") / "dist"
 STATIC_FILES = {
@@ -25,7 +30,8 @@ STATIC_FILES = {
     "/assets/workbench.css": ("assets/workbench.css", "text/css; charset=utf-8"),
     "/assets/workbench.js": ("assets/workbench.js", "text/javascript; charset=utf-8"),
 }
-RUN_STORE = WorkflowRunStore(max_runs=16)
+RUN_CACHE = WorkflowRunStore(max_runs=16)
+RUN_STORE = RUN_CACHE
 PREVIEW_CACHE = WorkflowRunStore(max_runs=16, prefix="preview-")
 
 
@@ -125,7 +131,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             nodes, strategies = self.registries()
             catalog = workflow_catalog(nodes, strategies)
             catalog["plugins"] = getattr(self.server, "workflow_plugins", [])
-            self.respond_json(200, redact(catalog))
+            # Catalog paths are schema addresses generated from the public preset.
+            parameters = catalog.pop("parameter_catalog")
+            self.respond_json(200, {**redact(catalog), "api_version": 4, "parameter_catalog": parameters})
         elif path == "/api/example":
             self.respond(200, "application/json; charset=utf-8", DEMO_PATH.read_bytes())
         elif path in STATIC_FILES:
@@ -154,6 +162,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path not in {"/api/open", "/api/validate", "/api/calculate", "/api/import", "/api/import-solar", "/api/export",
+                        "/api/workflow/parameters/export", "/api/workflow/parameters/import",
                         "/api/workflow/validate", "/api/workflow/plan", "/api/workflow/calculate", "/api/workflow/trace", "/api/workflow/export"}:
             self.respond_json(404, {"error": "Unknown route."})
             return
@@ -167,6 +176,25 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self.respond_json(200, {"project": load_project(data["text"], node_registry=nodes)})
                 return
             project = data.get("project")
+            if path.startswith("/api/workflow/parameters/"):
+                if not isinstance(project, dict) or project.get("schema_version") != 2:
+                    raise InputError("参数表需要 v2 工程")
+                workflow = data.get("workflow", project.get("workflow"))
+                if not isinstance(workflow, dict) or workflow.get("id") != "handoff-cabin-20261220":
+                    raise InputError("参数表仅支持座舱结构工作流")
+                kind = data.get("format")
+                if kind not in ("csv", "json"):
+                    raise InputError("参数表 format 必须为 csv 或 json")
+                if path.endswith("/export"):
+                    export = export_parameters_csv if kind == "csv" else export_parameters_json
+                    media = "text/csv" if kind == "csv" else "application/json"
+                    self.respond(200, media + "; charset=utf-8", export(project, workflow).encode("utf-8"),
+                                 download="thermal-parameters." + kind)
+                else:
+                    read = import_parameters_csv if kind == "csv" else import_parameters_json
+                    updated, graph = read(project, workflow, data.get("text"))
+                    self.respond_json(200, {"project": updated, "workflow": graph})
+                return
             if path in {"/api/workflow/validate", "/api/workflow/plan", "/api/workflow/calculate"}:
                 if not isinstance(project, dict):
                     raise InputError("工作流请求需要 project 工程对象")
@@ -180,10 +208,14 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if type(single) is not bool:
                     raise InputError("single_case_only 必须为布尔值")
                 scope = data.get("scenario_set_id"), data.get("scenario_id")
+                comparison_enabled = data.get("comparison_enabled")
+                if comparison_enabled is not None and type(comparison_enabled) is not bool:
+                    raise InputError("comparison_enabled 必须为布尔值")
                 if path == "/api/workflow/calculate":
                     result = calculate_workflow(
                         project, workflow, *scope, data.get("compare_strategies"),
-                        single_case_only=single, node_registry=nodes, strategy_registry=strategies,
+                        single_case_only=single, comparison_enabled=comparison_enabled,
+                        node_registry=nodes, strategy_registry=strategies,
                     )
                     store = PREVIEW_CACHE if single else RUN_STORE
                     run_id = store.put(project, workflow, result, transfer=True)
@@ -191,6 +223,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 else:
                     report = workflow_plan(
                         project, workflow, *scope, single_case_only=single,
+                        compare_strategies=data.get("compare_strategies"),
+                        comparison_enabled=comparison_enabled,
                         node_registry=nodes, strategy_registry=strategies,
                     )
                     if path == "/api/workflow/validate":
@@ -227,14 +261,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     nodes, strategies = self.registries()
                     workflow_for_export = data.get("workflow") or effective_workflow(project_for_export, node_registry=nodes)
                     result = calculate_workflow(
-                        project_for_export, workflow_for_export, data.get("scenario_set_id"), data.get("scenario_id"),
+                        project_for_export, workflow_for_export, data.get("scenario_set_id"),
+                        data.get("scenario_id") if data.get("scope") != "envelope" else None,
                         node_registry=nodes, strategy_registry=strategies,
                     )
                 else:
                     raise InputError("workflow export expects run_id or project")
                 kind = data.get("format", data.get("kind", ""))
-                if data.get("scenario_id") is not None:
-                    result = select_result_case(result, str(data["scenario_id"]))
+                result = select_export_scope(result, data.get("scope"), data.get("scenario_id"),
+                                             data.get("representative_scenario_id"))
                 names = {
                     "docx": ("thermal-load-report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", generate_workflow_docx),
                     "html": ("thermal-load-calculation.html", "text/html; charset=utf-8", generate_workflow_html),
@@ -291,27 +326,28 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.respond_json(422, mask_error_payload(response, wf_ctx))
 
 
-def _bind_server(port: int) -> ThreadingHTTPServer:
-    """Bind the loopback HTTP server, falling back cleanly when a port is reserved or busy."""
-    candidates = [port] if port == 0 else [port, 18765, 28765, 0]
-    last_error: OSError | None = None
-    for candidate in candidates:
+class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
+    """Reserve one loopback address exclusively, including on Windows."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        """Set Windows exclusivity before binding and explain explicit port conflicts."""
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        port = self.server_address[1]
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", candidate), WorkbenchHandler)
+            super().server_bind()
         except OSError as error:
-            last_error = error
-            continue
-        if port != 0 and candidate != port:
-            print(f"Port {port} unavailable ({error_text(last_error)}); switched to port {server.server_port}.", flush=True)
-        return server
-    raise last_error or OSError(f"Unable to bind loopback port {port}")
+            code = getattr(error, "winerror", None) or error.errno
+            if not port or code not in (errno.EADDRINUSE, 10048, 10013):
+                raise
+            raise OSError(error.errno, f"端口 {port} 已被占用或保留，无法启动工作台。{error}") from error
 
 
-def error_text(error: OSError | None) -> str:
-    """Format an OS bind error concisely for console diagnostics."""
-    if error is None:
-        return "in use"
-    return getattr(error, "strerror", None) or str(error)
+def _bind_server(port: int) -> ExclusiveThreadingHTTPServer:
+    """Bind exactly the requested port, leaving allocation to the OS only for zero."""
+    return ExclusiveThreadingHTTPServer(("127.0.0.1", port), WorkbenchHandler)
 
 
 def serve(port: int, browser: bool = True, plugin_modules: list[str] | None = None) -> None:

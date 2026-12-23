@@ -1,0 +1,218 @@
+.cad-blueprint {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #163d56;
+  margin: clamp(8px, 1.5cqi, 14px);
+  border-radius: 9px;
+  overflow: hidden;
+  background:
+    linear-gradient(90deg, #5ed4e01c 1px, transparent 1px) 0 0 / 60px 60px,
+    linear-gradient(0deg, #5ed4e01c 1px, transparent 1px) 0 0 / 60px 60px,
+    linear-gradient(90deg, #5ed4e00c 1px, transparent 1px) 0 0 / 12px 12px,
+    linear-gradient(0deg, #5ed4e00c 1px, transparent 1px) 0 0 / 12px 12px,
+    radial-gradient(ellipse at 48% 36%, #133c58 0%, #0a2234 72%, #071927 100%);
+  color: #cbe9f2;
+  box-shadow: inset 0 1px 0 #7dd3fc24, 0 4px 14px #091d2b1c;
+  user-select: none;
+}
+
+.cad-bp-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-bottom: 1px solid #38bdf828;
+  background: linear-gradient(90deg, #103248, #143c55 50%, #103248);
+  font-size: 12px;
+}
+
+.cad-blueprint.is-collapsed .cad-bp-bar { border-bottom: 0; }
+
+.cad-bp-title { white-space: nowrap; font-weight: 600; color: #e2f4fa; letter-spacing: .02em; }
+.cad-bp-readout {
+  flex: 1; display: flex; justify-content: center; align-items: center; gap: 10px;
+  min-width: 0; white-space: nowrap; color: #dceaf1;
+}
+.cad-bp-readout span { overflow: hidden; text-overflow: ellipsis; }
+.cad-bp-readout strong {
+  color: #fcd34d;
+  font: 600 12px var(--font-mono);
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: #fbbf241a;
+  border: 1px solid #fbbf2433;
+}
+.cad-part:focus-visible { outline: 1px solid #fbbf24; }
+.cad-bp-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid #38bdf844;
+  background: #0d2b40;
+  color: #bae6fd;
+  font-size: 11px;
+  font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.cad-bp-toggle:hover { background: #164463; color: #fff; }
+
+.cad-bp-viewport {
+  position: relative;
+  height: clamp(92px, min(22cqi, 23dvh), 232px);
+  padding: 3px 12px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.cad-bp-svg {
+  width: 100%;
+  height: 100%;
+  max-width: 1260px;
+  overflow: visible;
+}
+
+.cad-ref { stroke: #5cb6d6; opacity: .66; pointer-events: none; }
+.cad-corner-mark { stroke: #38bdf866; stroke-width: 1; fill: none; }
+.cad-centerline { stroke: #38bdf84d; stroke-width: .85; stroke-dasharray: 10 4 2 4; }
+.cad-ruler-line { stroke: #38bdf840; stroke-width: .7; }
+
+.cad-part {
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transition: transform 240ms cubic-bezier(.22, 1, .36, 1), opacity 180ms ease, filter 220ms ease;
+}
+
+.cad-bp-svg.has-active .cad-part:not(.is-active) { opacity: .48; }
+.cad-bp-svg.has-active .cad-ribs:has(.is-frame-active) { opacity: 1; }
+.cad-bp-svg.has-active .cad-ribs:has(.is-frame-active) .cad-rib-item:not(.is-frame-active),
+.cad-bp-svg.has-active .cad-ribs:has(.is-frame-active) .cad-stringer { opacity: .24; }
+
+.cad-envelope rect {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 3;
+}
+
+.cad-seg-fill { fill: #38bdf808; stroke: none; }
+.cad-dim-line, .cad-dim-tick { stroke: #67b8d677; stroke-width: .9; }
+.cad-seg-label { fill: #9cd4e8; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; }
+
+.cad-skin-band { fill: url(#cad-ins-hatch); stroke: #56c2e6; stroke-width: .85; color: #67e8f9; }
+.cad-skin-outer { stroke: #8ce0ff; stroke-width: 1.55; }
+.cad-skin-inner { stroke: #38bdf888; stroke-width: .8; stroke-dasharray: 4 2; }
+
+.cad-stringer { stroke: #489ab880; stroke-width: .8; stroke-dasharray: 6 3; }
+.cad-rib-minor { stroke: #4fa5c458; stroke-width: .8; }
+.cad-rib-major { stroke: #8cd8f7; stroke-width: 1.25; }
+.cad-station-text { fill: #8dd1ea; font-size: 10px; font-family: var(--font-mono); }
+
+.cad-floor-box { fill: url(#cad-floor-hatch); stroke: #56c2e6; stroke-width: 1; color: #38bdf8; }
+.cad-floor-deck { stroke: #8ce0ff; stroke-width: 1.85; }
+.cad-floor-mid { stroke: #38bdf8aa; stroke-width: .85; stroke-dasharray: 4 2; }
+.cad-floor-beam { stroke: #7dd3fc99; stroke-width: .95; }
+.cad-floor-flange { stroke: #bae6fd99; stroke-width: .9; }
+
+.cad-bulkhead-solid { fill: #38bdf844; stroke: #8ce0ff; stroke-width: 1.3; }
+.cad-bulkhead-cavity { fill: url(#cad-ins-hatch); stroke: #8ce0ff; stroke-width: 1.3; color: #7dd3fc; }
+.cad-bulkhead-mid { stroke: #bae6fd; stroke-width: .85; }
+
+.cad-glass-pane { fill: url(#cad-glass-grad); stroke: #cceeff; stroke-width: 1.15; }
+.cad-glass-inner { fill: none; stroke: #7dd3fc66; stroke-width: .7; }
+.cad-glass-glint { stroke: #e0f2fe88; stroke-width: .85; }
+.cad-cockpit-console { stroke: #5cb6d688; stroke-width: 1; }
+
+.cad-seat-frame { stroke: #5cb6d677; stroke-width: .95; stroke-linecap: round; stroke-linejoin: round; }
+.cad-person-head, .cad-person-body { fill: none; stroke: #8ce0ffcc; stroke-width: 1.2; }
+.cad-thermal-arrow { fill: none; stroke: #fbbf24b8; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; }
+
+.cad-equip-box { fill: #38bdf822; stroke: #8ce0ff; stroke-width: 1.15; }
+.cad-equip-slot { stroke: #7dd3fcaa; stroke-width: .95; }
+.cad-equip-led { fill: #34d399; }
+.cad-equipment.is-muted-device .cad-equip-box { stroke-dasharray: 3 2; opacity: .55; }
+.cad-equipment.is-muted-device .cad-equip-led { fill: #64748b; }
+
+.cad-solar-ray { stroke: #fbbf24c2; stroke-width: 1.25; stroke-dasharray: 4 3; }
+.cad-solar-head { fill: none; stroke: #fbbf24d8; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Luminous floating highlight state */
+.cad-part.is-active {
+  transform: translateY(-6px);
+  filter: drop-shadow(0 7px 10px #fbbf2477);
+}
+
+.cad-part.is-active .cad-seg-fill { fill: #fbbf2426; stroke: #fbbf24; stroke-width: 1.5; }
+.cad-part.is-active .cad-seg-label { fill: #fde68a; font-weight: 700; }
+.cad-part.is-active .cad-dim-line, .cad-part.is-active .cad-dim-tick { stroke: #fbbf24; stroke-width: 1.4; }
+
+.cad-part.is-active .cad-skin-band { color: #fbbf24; stroke: #fde68a; stroke-width: 1.5; fill-opacity: .9; }
+.cad-part.is-active .cad-skin-outer { stroke: #fbbf24; stroke-width: 2.3; }
+
+.cad-part.is-active .cad-rib-minor,
+.cad-part.is-active .cad-rib-major,
+.cad-part.is-active .cad-stringer { stroke: #fbbf24; stroke-width: 1.7; }
+
+.cad-rib-item {
+  transition: transform 220ms cubic-bezier(.22, 1, .36, 1), opacity 180ms ease;
+}
+.cad-rib-item.is-frame-active {
+  transform: translateY(-5px);
+  filter: drop-shadow(0 6px 8px #fbbf2488);
+}
+.cad-rib-item.is-frame-active line { stroke: #fbbf24; stroke-width: 2.6; }
+.cad-frame-dot { fill: #fbbf24; stroke: #071927; stroke-width: 1.2; }
+.cad-frame-tag { fill: #fbbf24; }
+.cad-frame-tag-text { fill: #071927; font-size: 9px; font-weight: 700; font-family: var(--font-mono); }
+
+.cad-part.is-active .cad-floor-box { color: #fbbf24; stroke: #fbbf24; stroke-width: 1.7; }
+.cad-part.is-active .cad-floor-deck, .cad-part.is-active .cad-floor-beam { stroke: #fde68a; stroke-width: 2; }
+
+.cad-part.is-active .cad-bulkhead-solid,
+.cad-part.is-active .cad-bulkhead-cavity { fill: #fbbf2455; stroke: #fde68a; stroke-width: 2; color: #fde68a; }
+
+.cad-part.is-active .cad-glass-pane { fill: #fbbf2466; stroke: #fef08a; stroke-width: 1.9; }
+
+.cad-part.is-active .cad-person-head,
+.cad-part.is-active .cad-person-body,
+.cad-part.is-active .cad-seat-frame,
+.cad-part.is-active .cad-thermal-arrow { stroke: #fde68a; stroke-width: 1.8; }
+
+.cad-part.is-active .cad-equip-box { fill: #fbbf2444; stroke: #fde68a; stroke-width: 1.9; opacity: 1; stroke-dasharray: none; }
+.cad-part.is-active .cad-equip-slot { stroke: #fef3c7; stroke-width: 1.5; }
+.cad-part.is-active .cad-equip-led { fill: #fde047; }
+
+.cad-part.is-active .cad-solar-ray {
+  stroke: #fde047;
+  stroke-width: 2.1;
+  animation: cadSolarFlow .75s linear infinite;
+}
+.cad-part.is-active .cad-solar-head { stroke: #fde047; stroke-width: 1.9; }
+
+.cad-envelope.is-active rect {
+  fill: #fbbf2414;
+  stroke: #fbbf24;
+  stroke-width: 2;
+}
+
+@keyframes cadSolarFlow {
+  to { stroke-dashoffset: -14; }
+}
+
+@container workflow-stage (max-width: 440px) {
+  .cad-bp-bar { padding: 4px; gap: 4px; font-size: 11px; }
+  .cad-bp-toggle svg { display: none; }
+  .cad-bp-readout { gap: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cad-part, .cad-rib-item { transition: none; }
+  .cad-part.is-active .cad-solar-ray { animation: none; }
+}

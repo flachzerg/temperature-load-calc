@@ -9,6 +9,7 @@ from typing import Any
 from .compat import legacy_workflow
 from .project_io import DEMO_PATH, InputError, index_by_id, load_project, validate_project
 from .custom_nodes import NodeInputError
+from .workflow_parameters import parameter_catalog, resolve_effective_parameters
 from .workflow import WorkflowError, builtin_node_registry, builtin_strategy_registry, validate_workflow
 
 
@@ -43,6 +44,8 @@ def validate_v2_project(project: Any, node_registry: Any | None = None) -> dict[
         raise InputError(str(error)) from error
     if not report["valid"]:
         raise NodeInputError(report["node_id"] or "workflow", " | ".join(report["errors"]), port=report["port"])
+    if project["workflow"]["id"] == "handoff-cabin-20261220":
+        resolve_effective_parameters(project, project["workflow"])
     return project
 
 
@@ -117,4 +120,5 @@ def workflow_catalog(
             },
         ],
         "node_catalog": nodes,
+        "parameter_catalog": parameter_catalog(handoff_project, handoff_project["workflow"]),
     }

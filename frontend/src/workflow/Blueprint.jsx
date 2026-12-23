@@ -230,7 +230,7 @@ export function BlueprintSection({node, trace, strategies, pending}) {
   const definition = sections.get(node?.type);
   if (!definition) return null;
   const [title, slotId, Drawing] = definition;
-  const s = !pending && hasSection(node.type, trace?.section) ? trace.section : null;
+  const s = hasSection(node.type, trace?.section) ? trace.section : null;
   const slot = node.strategy_slots?.find(item => item.interface_id === slotId);
   const strategyId = s?.strategy_id ?? strategies?.[slotId] ?? slot?.default_strategy_id;
   const strategy = slot?.strategies?.find(item => item.id === strategyId)?.title || strategyId;

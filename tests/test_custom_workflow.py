@@ -238,7 +238,7 @@ class CustomHTTPTests(unittest.TestCase):
         self.assertEqual(82, len(result["cases"]))
         self.assertEqual(extra, result["workflow"]["nodes"][-1])
         hot = max(result["cases"], key=lambda row: row["total_w"])
-        self.assertAlmostEqual(6946.849516854638 + 100 + 123.04002402488513, hot["total_w"])
+        self.assertAlmostEqual(6946.849360374588 + 100 + 123.04002402488513, hot["total_w"])
         for row in result["cases"]:
             for key in ("cockpit_w", "cabin_w", "total_w"):
                 self.assertAlmostEqual(row[key], sum(s[key] for s in row["sankey"]["sources"]))

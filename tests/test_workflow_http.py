@@ -1,16 +1,18 @@
 """Exercise frozen workflow HTTP endpoints with UTF-8 request bodies."""
 
+import errno
 import http.client
 import json
 import threading
 import unittest
 from pathlib import Path
-from http.server import ThreadingHTTPServer
+from unittest.mock import patch
 
 from temperature_load.project_io import load_project
-from temperature_load.server import WorkbenchHandler
+from temperature_load.server import ExclusiveThreadingHTTPServer, _bind_server
 from temperature_load.workflow import StrategyRegistry, builtin_strategy_registry
 from temperature_load.workflow_application import handoff_workflow
+from temperature_load.workflow_parameters import parameter_catalog
 
 
 class WorkflowHTTPTests(unittest.TestCase):
@@ -19,7 +21,7 @@ class WorkflowHTTPTests(unittest.TestCase):
     def setUp(self) -> None:
         """Start an in-process loopback HTTP server."""
         self.project = load_project(Path("examples/handoff_cabin_20261220.json"))
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), WorkbenchHandler)
+        self.server = _bind_server(0)
         self.server.workflow_plugins = []
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -44,6 +46,29 @@ class WorkflowHTTPTests(unittest.TestCase):
             body = {}
         return response.status, body, content
 
+    def test_exclusive_loopback_ports(self) -> None:
+        """Permit parallel ephemeral listeners and fail on a fixed port collision."""
+        self.assertIsInstance(self.server, ExclusiveThreadingHTTPServer)
+        self.assertFalse(self.server.allow_reuse_address)
+        port = self.server.server_port
+        with _bind_server(0) as other:
+            self.assertGreater(other.server_port, 0)
+            self.assertNotEqual(port, other.server_port)
+            with self.assertRaisesRegex(OSError, str(port)) as caught:
+                with _bind_server(port):
+                    self.fail("Duplicate listener accepted")
+            self.assertIsInstance(caught.exception.__cause__, OSError)
+            self.assertIn(str(caught.exception.__cause__), str(caught.exception))
+
+    def test_bind_preserves_unrelated_and_dynamic_port_errors(self) -> None:
+        """Propagate unrelated failures and ephemeral allocation failures verbatim."""
+        for port, code in ((8765, errno.EADDRNOTAVAIL), (0, errno.EADDRINUSE)):
+            error = OSError(code, "bind failed")
+            with patch("http.server.ThreadingHTTPServer.server_bind", side_effect=error):
+                with self.assertRaises(OSError) as caught:
+                    _bind_server(port)
+            self.assertIs(caught.exception, error)
+
     def test_strategy_references_reach_every_catalog_slot(self) -> None:
         """Check every HTTP slot against the registry, including shared interfaces."""
         registry = builtin_strategy_registry()
@@ -55,7 +80,12 @@ class WorkflowHTTPTests(unittest.TestCase):
         response = connection.getresponse()
         self.assertEqual(response.status, 200)
         published = set()
-        for node in json.load(response)["node_catalog"]:
+        catalog = json.load(response)
+        self.assertEqual(catalog["api_version"], 4)
+        expected_parameters = parameter_catalog(self.project, self.project["workflow"])
+        self.assertEqual(catalog["parameter_catalog"], json.loads(json.dumps(expected_parameters)))
+        self.assertEqual(len(catalog["parameter_catalog"]["groups"]), 12)
+        for node in catalog["node_catalog"]:
             for slot in node["strategy_slots"]:
                 for item in slot["strategies"]:
                     key = slot["interface_id"], item["id"]
@@ -149,6 +179,21 @@ class WorkflowHTTPTests(unittest.TestCase):
                         for zone in ("cockpit_w", "cabin_w"):
                             self.assertAlmostEqual(case[zone], sum(s[zone] for s in sources))
 
+    def test_invalid_height_rejected_before_calculation_trace_and_export(self) -> None:
+        """Return the same structured row error from all project-based calculation routes."""
+        row = self.project["scenario_sets"][0]["scenarios"][0]
+        self.project["scenario_sets"][0]["scenarios"] = [row]
+        for value in (-500.01, 15000.01, float("nan"), float("inf"), -float("inf")):
+            row["altitude_m"] = value
+            for route in ("calculate", "trace", "export"):
+                with self.subTest(height=value, route=route):
+                    status, error, _ = self.request("/api/workflow/" + route, {
+                        "project": self.project, "node_id": "n16", "format": "docx",
+                    })
+                    self.assertEqual(status, 422)
+                    self.assertEqual((error["node_id"], error["scenario_id"]), ("n16", row["id"]))
+                    self.assertIn("altitude_m", error["error"])
+
     def test_unknown_trace_and_strategy_return_structured_422(self) -> None:
         """Invalid selectors return JSON 422 responses instead of disconnecting."""
         status, error, _ = self.request("/api/workflow/trace", {"run_id": "missing", "scenario_id": "x", "node_id": "y"})
@@ -159,6 +204,47 @@ class WorkflowHTTPTests(unittest.TestCase):
         status, error, _ = self.request("/api/workflow/calculate", {"project": self.project, "workflow": workflow, "scenario_set_id": "handoff_envelope_82", "scenario_id": "air-ISAplus35-0"})
         self.assertEqual(422, status)
         self.assertIn("errors", error)
+
+    def test_comparison_enabled_semantics_and_plan_validation(self) -> None:
+        """Explicit comparison_enabled=false omits ab_comparison and /plan validates strategy B."""
+        base_req = {
+            "project": self.project, "workflow": handoff_workflow(),
+            "scenario_set_id": "handoff_envelope_82", "scenario_id": "air-ISAplus35-0", "single_case_only": True,
+        }
+        status, disabled_result, _ = self.request("/api/workflow/calculate", {**base_req, "comparison_enabled": False})
+        self.assertEqual(200, status)
+        self.assertIsNone(disabled_result["ab_comparison"])
+
+        status, default_result, _ = self.request("/api/workflow/calculate", base_req)
+        self.assertEqual(200, status)
+        self.assertEqual("solar.effective_area", default_result["ab_comparison"]["interface_id"])
+
+        bad_plan = {
+            "project": self.project, "workflow": handoff_workflow(), "comparison_enabled": True,
+            "compare_strategies": {"interface_id": "skin.boundary", "strategy_a": "flight_recovery_table_v1", "strategy_b": "prescribed"},
+        }
+        status, error, _ = self.request("/api/workflow/plan", bad_plan)
+        self.assertEqual(422, status)
+        self.assertIn("skin_c", error["error"])
+
+        bad_unknown = {
+            "project": self.project, "workflow": handoff_workflow(), "comparison_enabled": True,
+            "compare_strategies": {"interface_id": "solar.effective_area", "strategy_a": "max_projection_scan_1deg", "strategy_b": "unknown_b"},
+        }
+        status, error, _ = self.request("/api/workflow/plan", bad_unknown)
+        self.assertEqual(422, status)
+        self.assertIn("errors", error)
+
+        good_wf = handoff_workflow()
+        for node in good_wf["nodes"]:
+            if node["type"] == "environment.skin_solar":
+                node["config"] = {"skin_c": 45.0}
+        status, plan, _ = self.request("/api/workflow/plan", {
+            "project": self.project, "workflow": good_wf, "comparison_enabled": True,
+            "compare_strategies": {"interface_id": "skin.boundary", "strategy_a": "flight_recovery_table_v1", "strategy_b": "prescribed"},
+        })
+        self.assertEqual(200, status)
+        self.assertTrue(plan["valid"])
 
 
 if __name__ == "__main__":
