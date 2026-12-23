@@ -1,3 +1,11 @@
+import {Check, ListFilter} from "lucide-react";
+import {Hint} from "../workbench/forms/SchemaForm";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {Label} from "@/components/ui/label";
+import {Checkbox} from "@/components/ui/checkbox";
+import {Switch} from "@/components/ui/switch";
+import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import {ArrowRight, Download, RotateCcw, Search, Upload} from "lucide-react";
 import {request, saveFile} from "../model";
@@ -65,7 +73,7 @@ function assignPath(project, keys, value, reference) {
   /** Descend by stable row identity, creating only legitimate sparse table records.
    * @param {object} parent @param {number} index */
   function visit(parent, index) {
-    const key = keys[index];
+    const key = index === 0 && keys[index] === "aircraft" && project.model ? "model" : keys[index];
     if (index === keys.length - 1) {
       if (value === undefined) delete parent[key];
       else parent[key] = structuredClone(value);
@@ -125,9 +133,9 @@ function ParameterInput({item, controller}) {
   if (item.kind === "enum") return <WorkflowSelect {...common} compact className="param-enum-select"
     value={item.current} options={item.choices.map(key => ({value: key, label: options[key] || key}))}
     onChange={val => edit(item, val)}/>;
-  if (item.kind === "boolean") return <input {...common} type="checkbox" checked={item.current}
-    onChange={event => edit(item, event.target.checked)}/>;
-  return <input {...common} type="text" inputMode={item.kind === "ids" ? "text" : "decimal"} autoComplete="off"
+  if (item.kind === "boolean") return <Checkbox {...common} checked={item.current}
+    onCheckedChange={checked => edit(item, checked)}/>;
+  return <Input {...common} type="text" inputMode={item.kind === "ids" ? "text" : "decimal"} autoComplete="off"
     value={draft ?? display(item, item.current)} onChange={event => setDraft(event.target.value)}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || !["Enter", "Escape"].includes(event.key)) return;
@@ -174,13 +182,13 @@ function Quantity({item, controller}) {
 
 /** Show signed changes and restore exactly one field. @param {object} props */
 function Difference({item, controller}) {
-  if (!item.changed) return controller.baseline;
+  if (!item.changed) return <Hint text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></Hint>;
   const delta = typeof item.current === "number" ? convert(item.current, item.scale) - convert(item.base, item.scale) : null;
   const original = "原 " + display(item, item.base);
   return <div className="param-delta" title={item.label + " / " + original}>
     <span>{delta === null ? original : <>{delta > 0 ? "+" : ""}{formatValue(delta, 8)} <small>({original})</small></>}</span>
-    {!item.readonly && <button type="button" className="param-revert" aria-label={"恢复" + item.label}
-      disabled={controller.locked} onClick={() => controller.restore([item])}><RotateCcw size={13}/></button>}
+    {!item.readonly && <Button variant="ghost" size="sm" type="button" className="param-revert" aria-label={"恢复" + item.label}
+      disabled={controller.locked} onClick={() => controller.restore([item])}><RotateCcw size={13}/></Button>}
   </div>;
 }
 
@@ -273,7 +281,7 @@ function ParameterTable({group, controller}) {
           <Quantity {...{item, controller}}/></td>)}
         <td {...focusEvents(target, controller)}>{changed.length ? changed.map(item =>
           <div key={item.id}>{changed.length > 1 && item.label.slice(row.label.length)}
-            <Difference {...{item, controller}}/></div>) : controller.baseline}</td>
+            <Difference {...{item, controller}}/></div>) : <Hint text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></Hint>}</td>
       </tr>;
     })}</tbody>
   </table></div>;
@@ -291,7 +299,7 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
   const file = useRef(null);
   const panel = useRef(null);
   const scroll = useRef(null);
-  const exportMenu = useRef(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const reference = origin === "initial" ? initialProject : baselineProject;
   const baseline = origin === "initial" ? "初始值" : "默认";
   const locked = busy || pending;
@@ -300,7 +308,7 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
     const tables = Object.values(catalog.table_schemas);
     const all = [...catalog.scalar_items, ...tables.flatMap(table => table.rows.flatMap(row => row.items))];
     const fields = new Map(all.map(item => [item.id, {...item, keys: parsePath(item.path)}]));
-    const velocity = project.aircraft.inside_convection_mode === "velocity";
+    const velocity = (project.model ?? project.aircraft).inside_convection_mode === "velocity";
     for (const item of fields.values()) {
       item.label = item.label.replace(/^B4 /, "4 框前隔板 ").replace(/^B26 /, "26 框后隔板 ");
       const owner = project.workflow.nodes.find(n => n.id === item.main_view_node_id && n.type === item.owner_node_type)
@@ -374,10 +382,10 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
       const speed = boundary.find(field => field.id === "inside_air_speed_m_s");
       const coefficient = boundary.find(field => field.id === "inside_convection_w_m2_k");
       if (value === "velocity") {
-        delete next.aircraft.inside_convection_w_m2_k;
+        delete (next.model ?? next.aircraft).inside_convection_w_m2_k;
         assignPath(next, speed.keys, speed.current);
       } else {
-        delete next.aircraft.inside_air_speed_m_s;
+        delete (next.model ?? next.aircraft).inside_air_speed_m_s;
         assignPath(next, coefficient.keys, coefficient.current);
       }
     }
@@ -469,33 +477,31 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
         value={category} options={categoryOptions} onChange={val => {
           setCategory(val); setGroup(""); scroll.current.scrollTop = 0;
         }}/>
-      <label className="param-search"><Search size={14}/><input type="search" value={query} aria-label="搜索参数"
+      <Label className="param-search"><Search size={14}/><Input type="search" value={query} aria-label="搜索参数"
         placeholder="搜索参数或符号" onChange={event => {
           setQuery(event.target.value); setGroup(""); scroll.current.scrollTop = 0;
-        }}/></label>
+        }}/></Label>
       <div className="param-files">
-        <button type="button" className="param-only" role="switch" aria-checked={onlyChanged} onClick={() => {
+        <Hint text="仅显示已修改参数"><Label className="wb-compare"><ListFilter size={14}/><Switch aria-label="仅看已改" checked={onlyChanged} onCheckedChange={() => {
           setOnlyChanged(!onlyChanged); setGroup(""); scroll.current.scrollTop = 0;
-        }}><i/><span>仅看已改</span><span className={`wf-count-badge ${changed ? "is-amber" : ""}`}>{changed}</span></button>
+        }}/><span className={`wf-count-badge ${changed ? "is-amber" : ""}`}>{changed}</span></Label></Hint>
         <div className="param-origin-box"><span>基准:</span>
           <WorkflowSelect aria-label="恢复基准" compact className="param-origin-select"
             value={origin} options={originOptions} onChange={setOrigin}/>
         </div>
-        <input type="file" hidden ref={file} accept=".csv,.json" aria-label="选择参数文件" onChange={event => {
+        <Input type="file" hidden ref={file} accept=".csv,.json" aria-label="选择参数文件" onChange={event => {
           const upload = event.target.files[0];
           event.target.value = "";
           if (upload) transfer(upload.name.split(".").pop().toLowerCase(), upload);
         }}/>
-        <button type="button" title="导入参数" aria-label="导入参数" disabled={locked} onClick={() => file.current.click()}><Upload size={15}/></button>
-        <details ref={exportMenu} onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-        }} onKeyDown={event => { if (event.key === "Escape") event.currentTarget.open = false; }}>
-          <summary title="导出参数" aria-label="导出参数"><Download size={15}/></summary>
-          <div>{["csv", "json"].map(format => <button key={format} type="button" data-param-export={format} disabled={locked}
-            onClick={() => { exportMenu.current.open = false; transfer(format); }}>{format.toUpperCase()}</button>)}</div>
-        </details>
-        <button type="button" disabled={!changed || locked} title="全部恢复" aria-label="全部恢复"
-          onClick={() => restore(groups.flatMap(group => group.items))}><RotateCcw size={15}/></button>
+        <Button variant="ghost" size="sm" type="button" title="导入参数" aria-label="导入参数" disabled={locked} onClick={() => file.current.click()}><Upload size={15}/></Button>
+        <Popover open={exportOpen} onOpenChange={setExportOpen}>
+          <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button" title="导出参数" aria-label="导出参数"><Download size={15}/></Button></PopoverTrigger>
+          <PopoverContent className="w-auto">{["csv", "json"].map(format => <Button variant="ghost" size="sm" key={format} type="button" data-param-export={format} disabled={locked}
+            onClick={() => { setExportOpen(false); transfer(format); }}>{format.toUpperCase()}</Button>)}</PopoverContent>
+        </Popover>
+        <Button variant="ghost" size="sm" type="button" disabled={!changed || locked} title="全部恢复" aria-label="全部恢复"
+          onClick={() => restore(groups.flatMap(group => group.items))}><RotateCcw size={15}/></Button>
       </div>
     </div>
     <div className="param-groups" ref={scroll} onScroll={followScroll}>
@@ -505,9 +511,9 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
       </section>)}
     </div>
     <footer>
-      <button type="button" disabled={!formulaNode} onClick={() => onOpenFormula(formulaNode, formula?.port)}>查看本组公式推导 <ArrowRight size={14}/></button>
-      <button type="button" disabled={!active?.count || locked} title={active?.label}
-        onClick={() => restore(active.items)}>恢复本组{baseline}</button>
+      <Button variant="ghost" size="sm" type="button" disabled={!formulaNode} onClick={() => onOpenFormula(formulaNode, formula?.port)}>查看本组公式推导 <ArrowRight size={14}/></Button>
+      <Button variant="ghost" size="sm" type="button" disabled={!active?.count || locked} title={active?.label}
+        onClick={() => restore(active.items)}>恢复本组{baseline}</Button>
     </footer>
   </section>;
 }

@@ -540,7 +540,7 @@ try {
   closeWatts((await runBatch(82)).point.total_w, baseline, "restored 50.8 mm baseline");
 
   // Parameter CSV export download.
-  await evaluate("document.querySelector('[data-testid=parameter-panel] details summary').click()");
+  await press('[data-testid="parameter-panel"] button[aria-label="导出参数"]');
   await press('[data-param-export="csv"]');
   await eventually(() => existsSync(resolve(downloadDir, "thermal-parameters.csv")), "parameter CSV download");
   assert.match(readFileSync(resolve(downloadDir, "thermal-parameters.csv"), "utf8"), /insulation\.nominal_thickness_m,50\.8,mm/);
@@ -558,7 +558,7 @@ try {
   // Verify hover FormulaPopover is portaled to document.body and paints ABOVE the right sidebar (never clipped behind table!).
   await mouse("mouseMoved", await center('[data-module-id="mod_floor_endwall"]'));
   await ready('.wf-popover');
-  assert.equal(await evaluate("document.querySelector('.wf-popover')?.parentElement === document.body"), true, "FormulaPopover portals to document.body above sidebar");
+  assert.equal(await evaluate("(() => { const p = document.querySelector('.wf-popover'); return p?.parentElement === document.body || p?.closest('[data-radix-popper-content-wrapper]')?.parentElement === document.body; })()"), true, "FormulaPopover portals to document.body above sidebar");
   assert.equal(await evaluate(`(() => {
     const pop = document.querySelector('.wf-popover');
     const r = pop.getBoundingClientRect();
@@ -631,6 +631,7 @@ try {
   await press('[data-workflow-edit-mode="orchestration"]');
   await ready('[data-canvas-action="tidy"]');
   await expectGraph("document.querySelectorAll('.workflow-node').length === 14", "orchestration mode opens 14 main-flow nodes");
+  await setTimeout(380);
   await press('[data-parent-id="n15"][data-subnode-slot="solar.effective_area"]');
   await ready('[data-testid="strategy-quick-editor"]');
   await keypress("Escape");
@@ -763,6 +764,23 @@ try {
   await ready('[data-testid="workflow-canvas"] .react-flow');
   await verifyReports(downloadDir);
   console.log("Chrome verified: restored ReactFlow Canvas + CAD BlueprintMini icons, Sankey diagram, sliding tabs, custom WorkflowSelect, zero symbol scrollbars, right-dock tab preservation, refined Blueprint, Interactive 3D Envelope, and all 4 report exports.");
+
+  // 6. V5 Multi-domain E2E: 78-seat 65-frame airliner (with left-rail vertical CAD + frame 5a) & independent equipment_bay 2nd domain!
+  await switchProject("thermal_cabin/parametric-cabin/1/preset:airliner-78");
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status')?.textContent.includes('13')", "78-seat airliner completes 13 ground & cruise cases");
+  assert.equal(await evaluate("document.querySelectorAll('.left-rail-blueprint [data-cad-frame]').length"), 65, "left-rail CAD renders all 65 airliner frames");
+  assert.ok(await evaluate("Boolean(document.querySelector('.left-rail-blueprint [data-cad-frame=\"5a\"]'))"), "left-rail CAD renders alphanumeric frame 5a");
+  assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on 78-seat airliner");
+  await capture("workflow-v5-airliner78.png");
+
+  await switchProject("equipment_bay/equipment-bay-steady/1/equipment-bay-steady");
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-domain-id=\"equipment_bay\"]') !== null", "equipment_bay 2nd domain boots and calculates");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 4, "equipment_bay projects 4 manifest modules");
+  assert.equal(await evaluate("document.querySelector('[data-testid=\"aircraft-blueprint\"]')"), null, "equipment_bay hides aircraft blueprint");
+  assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on equipment_bay");
+  assert.equal(await evaluate("/驾驶舱|座舱|客舱/.test(document.querySelector('[data-testid=\"workflow-workbench\"]').textContent)"), false, "zero cabin terminology leaked into equipment_bay");
+  await capture("workflow-v5-equipment-bay.png");
+  console.log("Chrome verified V5 multi-domain: 78-seat 65-frame airliner left-rail CAD + independent equipment_bay domain.");
   await switchProject("v1");
   await ready("#calculate");
   await click('#calculate');

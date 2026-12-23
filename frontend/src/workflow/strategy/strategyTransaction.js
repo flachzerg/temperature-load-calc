@@ -1,52 +1,39 @@
 /** Pure, immutable strategy edit transactions and validation shared by Inspector and Canvas Quick Editor. */
 import {
-  effectiveStrategyId, readStrategyFieldValue, resolveSlotOwnerNode, strategyFieldSpecs,
+  effectiveStrategyId, readStrategyFieldValue, strategyContext, strategyFieldSpecs,
 } from "./strategyModel.js";
+
+import {fieldError, writeBinding} from "../../workbench/forms/bindings.js";
 
 /** Validate one numeric companion field against its backend-aligned bounds. @param {object} spec @param {unknown} raw */
 export function validateStrategyField(spec, raw) {
-  if (raw === "" || raw === null || raw === undefined) {
-    return spec.required ? `请填写${spec.fullLabel || spec.label}` : `请输入有效的${spec.fullLabel || spec.label}`;
-  }
-  const num = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(num)) return `${spec.fullLabel || spec.label}须为有限数值`;
-  if (spec.min != null && num < spec.min) return `${spec.fullLabel || spec.label}不能小于 ${spec.min}`;
-  if (spec.max != null && num > spec.max) return `${spec.fullLabel || spec.label}不能大于 ${spec.max}`;
-  return "";
+  return fieldError(spec, raw);
 }
 
 /** Collect all companion field specs needed by active strategy A and optional comparison strategy B.
  * @param {object} slot @param {string} strategyId @param {object|null} compare */
 export function requiredFieldSpecsForDraft(slot, strategyId, compare) {
-  const seen = new Set();
-  const list = [];
-  for (const spec of strategyFieldSpecs(slot.interface_id, strategyId)) {
-    if (!seen.has(spec.name)) {
-      seen.add(spec.name);
-      list.push(spec);
+  const fields = new Map();
+  const ids = [strategyId];
+  if (compare?.interface_id === slot.interface_id && compare.strategy_b) ids.push(compare.strategy_b);
+  for (const id of ids) {
+    for (const spec of strategyFieldSpecs(slot, id)) {
+      if (!fields.has(spec.fieldKey)) fields.set(spec.fieldKey, spec);
     }
   }
-  if (compare?.interface_id === slot.interface_id && compare.strategy_b) {
-    for (const spec of strategyFieldSpecs(slot.interface_id, compare.strategy_b)) {
-      if (!seen.has(spec.name)) {
-        seen.add(spec.name);
-        list.push(spec);
-      }
-    }
-  }
-  return list;
+  return [...fields.values()];
 }
 
 /** Validate active strategy A and optional strategy B companion fields. @param {object} args */
-export function validateStrategyDraft({draft, slot, strategyId, fieldValues = {}, compare = null}) {
+export function validateStrategyDraft({project, draft, slot, strategyId, fieldValues = {}, compare = null}) {
   const errors = {};
   const specs = requiredFieldSpecsForDraft(slot, strategyId, compare);
   for (const spec of specs) {
-    const value = Object.hasOwn(fieldValues, spec.name)
-      ? fieldValues[spec.name]
-      : readStrategyFieldValue(draft, slot, spec);
+    const value = Object.hasOwn(fieldValues, spec.fieldKey)
+      ? fieldValues[spec.fieldKey]
+      : readStrategyFieldValue(draft, slot, spec, project);
     const err = validateStrategyField(spec, value);
-    if (err) errors[spec.name] = err;
+    if (err) errors[spec.fieldKey] = err;
   }
   if (compare?.interface_id === slot.interface_id) {
     if (!compare.strategy_b || compare.strategy_b === strategyId) {
@@ -86,60 +73,26 @@ export function alignComparisonForChoice(slot, nextStrategyId, previousStrategyI
 }
 
 /** Produce an immutable workflow + comparison update for one slot edit transaction. @param {object} args */
-export function applyStrategyTransaction({draft, slot, strategyId, fieldValues = {}, compare = null}) {
+export function applyStrategyTransaction({project, draft, slot, strategyId, fieldValues = {}, compare = null}) {
   const prevStrategy = effectiveStrategyId(slot, draft?.strategies);
   const nextStrategies = {...(draft.strategies || {}), [slot.interface_id]: strategyId};
-  let nextSolver = draft.solver || {};
-  let solverChanged = false;
-  const nodePatches = new Map();
-
-  const specs = requiredFieldSpecsForDraft(slot, strategyId, compare);
-  for (const spec of specs) {
-    const raw = Object.hasOwn(fieldValues, spec.name)
-      ? fieldValues[spec.name]
-      : readStrategyFieldValue(draft, slot, spec);
-    const num = typeof raw === "number" ? raw : Number(raw);
-    if (!Number.isFinite(num)) continue;
-    if (spec.storage === "solver") {
-      if (nextSolver[spec.name] !== num) {
-        nextSolver = {...nextSolver, [spec.name]: num};
-        solverChanged = true;
-      }
-    } else {
-      const owner = resolveSlotOwnerNode(draft, slot, spec);
-      if (owner) {
-        const currentPatch = nodePatches.get(owner.id) || {};
-        currentPatch[spec.name] = num;
-        nodePatches.set(owner.id, currentPatch);
-      }
-    }
+  const check = validateStrategyDraft({project, draft, slot, strategyId, fieldValues, compare});
+  if (!check.valid) throw new RangeError(Object.values(check.errors).join(" / "));
+  let next = {...project, workflow: {...draft, strategies: nextStrategies}};
+  for (const spec of requiredFieldSpecsForDraft(slot, strategyId, compare)) {
+    const value = Object.hasOwn(fieldValues, spec.fieldKey) ? fieldValues[spec.fieldKey] : readStrategyFieldValue(draft, slot, spec, project);
+    next = writeBinding(next, spec.binding, value === "" ? null : value, strategyContext(draft, slot, spec));
   }
-
-  let nextNodes = draft.nodes;
-  if (nodePatches.size > 0) {
-    nextNodes = draft.nodes.map(node => {
-      const patch = nodePatches.get(node.id);
-      return patch ? {...node, config: {...(node.config || {}), ...patch}} : node;
-    });
-  }
-
-  const nextCompare = alignComparisonForChoice(slot, strategyId, prevStrategy, compare);
-  const workflow = {
-    ...draft,
-    strategies: nextStrategies,
-    ...(solverChanged ? {solver: nextSolver} : {}),
-    ...(nextNodes !== draft.nodes ? {nodes: nextNodes} : {}),
-  };
-  return {workflow, compare: nextCompare};
+  return {project: next, workflow: next.workflow, compare: alignComparisonForChoice(slot, strategyId, prevStrategy, compare)};
 }
 
-/** Seed a local quick-editor draft from the current committed document. @param {object} draft @param {object} slot @param {object|null} compare */
-export function createSlotDraft(draft, slot, compare) {
+/** Seed a local quick-editor draft from the current committed document. @param {object} draft @param {object} slot @param {object|null} compare @param {object} [project] */
+export function createSlotDraft(draft, slot, compare, project) {
   const strategyId = effectiveStrategyId(slot, draft?.strategies);
   const fieldValues = {};
   for (const option of slot.strategies || []) {
-    for (const spec of strategyFieldSpecs(slot.interface_id, option.id)) {
-      fieldValues[spec.name] = readStrategyFieldValue(draft, slot, spec);
+    for (const spec of strategyFieldSpecs(slot, option.id)) {
+      if (!Object.hasOwn(fieldValues, spec.fieldKey)) fieldValues[spec.fieldKey] = readStrategyFieldValue(draft, slot, spec, project);
     }
   }
   return {

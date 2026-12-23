@@ -1,25 +1,9 @@
 import React, {useMemo, useState} from "react";
-import {ChevronDown, ChevronUp} from "lucide-react";
+import {ChevronDown, ChevronUp, Maximize2, Minimize2} from "lucide-react";
+import {Button} from "@/components/ui/button";
 import {formatValue} from "./values";
 import {blueprintPartsForGroup, blueprintPartsForNode, moduleContributions, nodeForBlueprintPart} from "./pipelineModel";
 import "./aircraft-blueprint.css";
-
-const FRAME_START = 4;
-const FRAME_END = 26;
-const FRAME_X0 = 152;
-const FRAME_STEP = 19.4;
-/** Convert a physical frame number to a drawing station. @param {number} number */
-const frameX = number => FRAME_X0 + (number - FRAME_START) * FRAME_STEP;
-
-const SEGMENTS = [
-  {id: "A", label: "A 驾驶舱", x1: frameX(4), x2: frameX(11)},
-  {id: "B", label: "B 客舱前中", x1: frameX(11), x2: frameX(16)},
-  {id: "C", label: "C 地板段", x1: frameX(16), x2: frameX(23)},
-  {id: "D", label: "D 客舱后段", x1: frameX(23), x2: frameX(26)},
-];
-
-const CABIN_PORTHOLES = [12, 14, 16, 18, 20, 22].map(frame => frameX(frame) + FRAME_STEP * 0.5);
-const FRAMES = Array.from({length: FRAME_END - FRAME_START + 1}, (_, i) => FRAME_START + i);
 
 const PART_META = {
   "seg-A": {title: "A 段 驾驶舱"},
@@ -38,6 +22,11 @@ const PART_META = {
   equipment: {title: "电子设备舱", sourceId: "equipment"},
   envelope: {title: "整机座舱热平衡"},
 };
+
+const CX = 112;
+const HULL_HALF = 38;
+const Y_BODY_TOP = 58;
+const Y_BODY_BOTTOM = 356;
 
 /** Narrow the shared physical group to a keyed matrix row or an individual endwall. @param {object} target */
 function parameterParts({id, group}) {
@@ -58,7 +47,7 @@ function resolveTarget(target, current, workflow) {
   const parts = target.part ? [target.part] : target.group ? parameterParts(target) :
     target.parts || blueprintPartsForNode(node?.type, target.port);
   const primary = PART_META[parts[0]] || PART_META.envelope;
-  const title = target.label || (node?.type === "partition.endwall" && !target.part ? "4 框前隔板与 26 框后隔板" : primary.title);
+  const title = target.label || (node?.type === "partition.endwall" && !target.part ? "前 / 后端隔板" : primary.title);
   const frame = target.group === "frames" ? Number(target.id.split(".")[1]) : null;
   const source = current?.sankey?.sources?.find(row => row.id === primary.sourceId ||
     (primary.sourceId === "equipment" && row.node_id === node?.id));
@@ -72,22 +61,63 @@ function resolveTarget(target, current, workflow) {
   return {parts: new Set(parts), title, frame, watts};
 }
 
-/** Link drawing picks back to the live workflow without assuming default node IDs. @param {object} props */
+/** Compute vertical nose-up stations dynamically from the aircraft segment & frame definitions. @param {object} aircraft */
+function deriveAircraftLayout(aircraft) {
+  const rawSegments = aircraft.segments;
+  const first = Number(aircraft?.frame_range?.first ?? rawSegments[0]?.frame_range?.[0] ?? 4);
+  const last = Number(aircraft?.frame_range?.last ?? rawSegments.at(-1)?.frame_range?.[1] ?? 26);
+  const span = Math.max(1, last - first);
+  const frameY = num => Y_BODY_TOP + ((num - first) / span) * (Y_BODY_BOTTOM - Y_BODY_TOP);
+  const frames = Array.from({length: span + 1}, (_, i) => first + i);
+  const majorSet = new Set([first, last]);
+  const segments = rawSegments.map(seg => {
+    const [f1, f2] = seg.frame_range || [first, last];
+    majorSet.add(f1);
+    majorSet.add(f2);
+    const shortName = seg.name ? `${seg.id} ${seg.name.replace(/^客舱/, "")}` : seg.id;
+    return {
+      ...seg,
+      f1,
+      f2,
+      y1: frameY(f1),
+      y2: frameY(f2),
+      shortLabel: shortName.length > 7 ? `${seg.id} ${seg.name.slice(0, 4)}` : shortName,
+    };
+  });
+  const cockpitSeg = segments.find(s => s.aggregate === "cockpit") || segments[0];
+  const floorSeg = segments.find(s => s.has_airtight_floor) || segments[Math.min(2, segments.length - 1)];
+  const aftSeg = segments.at(-1);
+  const cabinSegs = segments.filter(s => s !== cockpitSeg);
+  const cabinY1 = cabinSegs.length ? Math.min(...cabinSegs.map(s => s.y1)) : cockpitSeg.y2;
+  const cabinY2 = cabinSegs.length ? Math.max(...cabinSegs.map(s => s.y2)) : Y_BODY_BOTTOM;
+  const portholeCount = Math.min(7, Math.max(3, Math.round((cabinY2 - cabinY1) / 30)));
+  const portholes = Array.from({length: portholeCount}, (_, i) =>
+    cabinY1 + ((i + 0.5) / portholeCount) * (cabinY2 - cabinY1));
+  return {first, last, frames, majorSet, segments, cockpitSeg, floorSeg, aftSeg, portholes, frameY};
+}
+
+/** Vertical nose-up CAD fuselage blueprint mounted in the left rail. @param {object} props */
 export function AircraftBlueprint({target, current, project, onSelectNode, onHoverPart, stale}) {
   const [collapsed, setCollapsed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const workflow = project.workflow;
-  const active = useMemo(() => target ? resolveTarget(target, current, workflow) : null, [target, current, workflow]);
+  const layout = useMemo(() => project.aircraft?.segments?.length > 0 ? deriveAircraftLayout(project.aircraft) : null, [project.aircraft]);
+  const active = useMemo(() => layout && target ? resolveTarget(target, current, workflow) : null, [layout, target, current, workflow]);
+  if (!layout) return <section className="cad-blueprint cad-blueprint-rail" data-testid="aircraft-blueprint">
+    <p className="m-auto p-4 text-sm" role="status">暂无舱段数据</p>
+  </section>;
   const isOn = part => !!active?.parts.has(part);
   const watts = active ? active.watts : current?.total_w;
   const equipmentEnabled = workflow.nodes.find(node => node.type === "loads.equipment")?.enabled ?? false;
 
-  /** Use the same target for pointer picks and keyboard activation. @param {string} part */
+  /** Bind mouse, click, and keyboard interactions for one CAD subsystem. @param {string} part */
   function partEvents(part) {
     const match = nodeForBlueprintPart(part, workflow);
+    const meta = PART_META[part] || {title: part};
     const hover = () => onHoverPart({source: "blueprint", part, ...match});
     const choose = () => { if (match) onSelectNode(match.nodeId, match.port, part); };
     return {
-      role: "button", tabIndex: match ? 0 : -1, "aria-label": PART_META[part].title, "aria-disabled": !match,
+      role: "button", tabIndex: match ? 0 : -1, "aria-label": meta.title, "aria-disabled": !match,
       onMouseEnter: hover, onMouseLeave: () => onHoverPart(null),
       onFocus: hover, onBlur: () => onHoverPart(null), onClick: choose,
       onKeyDown: event => {
@@ -96,211 +126,210 @@ export function AircraftBlueprint({target, current, project, onSelectNode, onHov
     };
   }
 
-  const x4 = frameX(4);
-  const x16 = frameX(16);
-  const x23 = frameX(23);
-  const x26 = frameX(26);
+  const hullL = CX - HULL_HALF;
+  const hullR = CX + HULL_HALF;
+  const noseTipY = 16;
+  const tailTipY = 418;
+  const wingLeadY = Y_BODY_TOP + (Y_BODY_BOTTOM - Y_BODY_TOP) * 0.36;
+  const wingTrailY = Y_BODY_TOP + (Y_BODY_BOTTOM - Y_BODY_TOP) * 0.62;
+  const cockpitBottomY = layout.cockpitSeg?.y2 ?? Y_BODY_TOP + 90;
+  const floorY1 = layout.floorSeg?.y1 ?? Y_BODY_TOP + 150;
+  const floorY2 = layout.floorSeg?.y2 ?? Y_BODY_BOTTOM - 50;
+  const aftY1 = layout.aftSeg?.y1 ?? Y_BODY_BOTTOM - 50;
+  const aftY2 = layout.aftSeg?.y2 ?? Y_BODY_BOTTOM;
 
-  return <section className={collapsed ? "cad-blueprint is-collapsed" : "cad-blueprint"} data-testid="aircraft-blueprint"
-    data-active-parts={active ? [...active.parts].join(",") : ""} data-active-frame={active?.frame ?? ""}
+  return <section className={`cad-blueprint cad-blueprint-rail ${collapsed ? "is-collapsed" : ""}`}
+    data-testid="aircraft-blueprint"
+    data-cad-expanded={expanded && !collapsed ? "true" : undefined}
+    data-active-parts={active ? [...active.parts].join(",") : ""}
+    data-active-frame={active?.frame ?? ""}
     aria-label="座舱结构蓝图">
     <header className="cad-bp-bar">
-      <strong className="cad-bp-title">座舱结构蓝图</strong>
       <div className="cad-bp-readout" data-testid="cad-blueprint-readout">
-        <span>{active?.title || "整机热载荷"}</span>
+        <span title={active?.title || "机头朝上 CAD 蓝图"}>{active?.title || "机身蓝图"}</span>
         {Number.isFinite(watts) && <strong>{stale && "上次 "}{watts > 0 ? "+" : ""}{formatValue(watts, 1)} W</strong>}
       </div>
-      <button type="button" className="cad-bp-toggle" data-testid="toggle-aircraft-blueprint"
-        aria-expanded={!collapsed} onClick={() => { onHoverPart(null); setCollapsed(value => !value); }}>
-        {collapsed ? <><ChevronDown size={13}/>展开</> : <><ChevronUp size={13}/>收起</>}
-      </button>
+      <div className="cad-bp-controls">
+        {!collapsed && <Button variant="ghost" size="icon-xs" type="button" className="cad-bp-icon-btn"
+          aria-label={expanded ? "还原蓝图高度" : "全高查看蓝图"} title={expanded ? "还原蓝图高度" : "全高查看蓝图"}
+          onClick={() => setExpanded(v => !v)}>
+          {expanded ? <Minimize2 size={13}/> : <Maximize2 size={13}/>}
+        </Button>}
+        <Button variant="ghost" size="icon-xs" type="button" className="cad-bp-icon-btn"
+          data-testid="toggle-aircraft-blueprint"
+          aria-label={collapsed ? "展开蓝图" : "收起蓝图"} title={collapsed ? "展开蓝图" : "收起蓝图"}
+          aria-expanded={!collapsed} onClick={() => { onHoverPart(null); setCollapsed(v => !v); }}>
+          {collapsed ? <ChevronDown size={13}/> : <ChevronUp size={13}/>}
+        </Button>
+      </div>
     </header>
     {!collapsed && <div className="cad-bp-viewport">
-      <svg className={active ? "cad-bp-svg has-active" : "cad-bp-svg"} viewBox="18 -8 790 162" role="group"
-        aria-label="4 至 26 框增压座舱侧视剖面">
+      <svg className={active ? "cad-bp-svg has-active" : "cad-bp-svg"} viewBox="0 0 224 434" role="group"
+        aria-label={`${layout.first} 至 ${layout.last} 框机头朝上座舱俯视剖面 CAD`}>
         <defs>
           <pattern id="cad-ins-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <line x1="0" y1="0" x2="0" y2="5" stroke="currentColor" strokeWidth="0.85" strokeOpacity="0.48"/>
           </pattern>
-          <pattern id="cad-floor-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-35)">
-            <line x1="0" y1="0" x2="0" y2="7" stroke="currentColor" strokeWidth="0.8" strokeOpacity="0.42"/>
+          <pattern id="cad-floor-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-35)">
+            <line x1="0" y1="0" x2="0" y2="6" stroke="currentColor" strokeWidth="0.8" strokeOpacity="0.42"/>
           </pattern>
-          <linearGradient id="cad-fuselage-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.11"/>
+          <linearGradient id="cad-fuselage-fill" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.14"/>
             <stop offset="50%" stopColor="#0f344d" stopOpacity="0.06"/>
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.09"/>
+            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.14"/>
           </linearGradient>
-          <linearGradient id="cad-glass-grad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.48"/>
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.16"/>
+          <linearGradient id="cad-glass-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.58"/>
+            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.18"/>
           </linearGradient>
-          <marker id="cad-dim-arrow-start" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="5" markerHeight="5" orient="auto">
-            <path d="M 7 1 L 1 4 L 7 7 Z" fill="#67b8d6"/>
-          </marker>
-          <marker id="cad-dim-arrow-end" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
-            <path d="M 1 1 L 7 4 L 1 7 Z" fill="#67b8d6"/>
-          </marker>
         </defs>
 
-        {/* Technical drawing frame registration ticks & datum axis */}
+        {/* Registration marks, nose-to-tail centerline & proportional aerodynamic planform */}
         <g className="cad-ref">
-          <path d="M 24 2 L 32 2 M 24 2 L 24 10 M 802 2 L 794 2 M 802 2 L 802 10 M 24 146 L 32 146 M 24 146 L 24 138 M 802 146 L 794 146 M 802 146 L 802 138"
+          <path d="M 8 8 H 16 M 8 8 V 16 M 216 8 H 208 M 216 8 V 16 M 8 426 H 16 M 8 426 V 418 M 216 426 H 208 M 216 426 V 418"
             className="cad-corner-mark"/>
-          <line x1="26" y1="74" x2="800" y2="74" className="cad-centerline"/>
-          {/* Subtle pressurized body fill */}
-          <path d={`M ${x4} 38 L ${x26} 38 Q ${x26 + 15} 74 ${x26} 109 L ${x4} 109 Z`} fill="url(#cad-fuselage-fill)" stroke="none"/>
-          {/* Nose radome, pitot tip, weather radar bulkhead & forward landing gear bay */}
-          <path d={`M ${x4} 38 C 122 38 96 47 72 60 C 56 68 44 74 44 78 C 44 83 56 91 78 99 C 102 106 126 109 ${x4} 109`}
-            fill="none" strokeWidth="1.35"/>
-          <line x1="34" y1="77" x2="44" y2="77" strokeWidth="1.15"/>
-          <path d="M 88 53 Q 95 74 88 102" fill="none" strokeDasharray="3 2.5" strokeWidth="0.85"/>
-          <path d="M 102 99 L 146 99 L 146 108" fill="none" strokeDasharray="2.5 2" strokeWidth="0.8"/>
-          <circle cx="116" cy="109" r="3.2" fill="none" strokeDasharray="2 1.5" strokeWidth="0.75"/>
-          {/* Dorsal spine & aft fuselage cone + swept T-tail empennage */}
-          <path d={`M ${x26} 38 C 626 38 672 44 714 54 L 748 11 L 780 11 L 763 59 L 789 67 L 789 74 L 750 81 C 696 95 638 107 ${x26} 109`}
-            fill="none" strokeWidth="1.3"/>
-          {/* T-tail horizontal stabilizer & rudder hinge line */}
-          <path d="M 730 11 L 792 11 L 790 15 L 734 15 Z" fill="#38bdf818" strokeWidth="1.2"/>
-          <line x1="762" y1="15" x2="749" y2="56" strokeDasharray="3 2.5" strokeWidth="0.8"/>
-          <line x1="714" y1="54" x2="660" y2="45" strokeWidth="0.85" strokeOpacity="0.75"/>
-          {/* Aft engine nacelle ghost with intake & exhaust */}
-          <path d="M 602 44 L 672 44 C 682 44 686 49 686 55 C 686 61 682 66 672 66 L 602 66 C 594 66 592 61 592 55 C 592 49 594 44 602 44 Z"
-            fill="#0e314844" strokeDasharray="4 2.5" strokeWidth="0.95"/>
-          <line x1="604" y1="45" x2="604" y2="65" strokeWidth="0.9"/>
-          <path d="M 685 48 L 697 50 L 697 60 L 685 62" fill="none" strokeWidth="0.9"/>
-          {/* Wing-box aerodynamic belly fairing & wing chord trace */}
-          <path d="M 318 109 C 344 122 396 126 482 125 C 516 123 536 116 546 109" fill="#38bdf80c" strokeDasharray="4 2.5" strokeWidth="1"/>
-          <path d="M 368 111 L 474 114 L 468 121 L 362 118 Z" fill="none" strokeWidth="0.75" strokeOpacity="0.65"/>
-          {/* Upper overhead cabin luggage/duct line */}
-          <line x1={frameX(11) + 4} y1="49" x2={x26 - 6} y2="49" strokeDasharray="6 3" strokeWidth="0.7" strokeOpacity="0.55"/>
+          <line x1={CX} y1="6" x2={CX} y2="428" className="cad-centerline"/>
+          {/* Swept CAD planform wings (proportional to pressurized fuselage body) */}
+          <path d={`M ${hullL} ${wingLeadY} L 14 ${wingLeadY + 42} L 14 ${wingLeadY + 62} L ${hullL} ${wingTrailY}`}
+            fill="#38bdf80b" strokeDasharray="4 2.5" strokeWidth="1"/>
+          <path d={`M ${hullR} ${wingLeadY} L 210 ${wingLeadY + 42} L 210 ${wingLeadY + 62} L ${hullR} ${wingTrailY}`}
+            fill="#38bdf80b" strokeDasharray="4 2.5" strokeWidth="1"/>
+          {/* Compact nose radome directly capping the cockpit top */}
+          <path d={`M ${hullL} ${Y_BODY_TOP + 34} C ${hullL} ${Y_BODY_TOP - 8} ${CX - 18} ${noseTipY + 4} ${CX} ${noseTipY} C ${CX + 18} ${noseTipY + 4} ${hullR} ${Y_BODY_TOP - 8} ${hullR} ${Y_BODY_TOP + 34}`}
+            fill="url(#cad-fuselage-fill)" strokeWidth="1.35"/>
+          <line x1={CX} y1={noseTipY - 7} x2={CX} y2={noseTipY} strokeWidth="1.15"/>
+          {/* Aft fuselage cone & swept horizontal stabilizer */}
+          <path d={`M ${hullL} ${Y_BODY_BOTTOM} C ${hullL + 2} ${Y_BODY_BOTTOM + 24} ${CX - 10} ${tailTipY - 12} ${CX} ${tailTipY} C ${CX + 10} ${tailTipY - 12} ${hullR - 2} ${Y_BODY_BOTTOM + 24} ${hullR} ${Y_BODY_BOTTOM}`}
+            fill="#38bdf809" strokeWidth="1.25"/>
+          <path d={`M ${CX - 11} ${tailTipY - 26} L 54 ${tailTipY - 6} L 54 ${tailTipY + 2} L ${CX - 5} ${tailTipY - 9}`}
+            fill="#38bdf810" strokeWidth="1.05"/>
+          <path d={`M ${CX + 11} ${tailTipY - 26} L 170 ${tailTipY - 6} L 170 ${tailTipY + 2} L ${CX + 5} ${tailTipY - 9}`}
+            fill="#38bdf810" strokeWidth="1.05"/>
+          {/* Subtle hull interior fill */}
+          <rect x={hullL} y={Y_BODY_TOP} width={HULL_HALF * 2} height={Y_BODY_BOTTOM - Y_BODY_TOP}
+            fill="url(#cad-fuselage-fill)" stroke="none"/>
         </g>
 
-        {/* Pressurized fuselage envelope highlight */}
+        {/* Pressurized cabin envelope highlight */}
         <g className={`cad-part cad-envelope ${isOn("envelope") ? "is-active" : ""}`} data-cad-part="envelope" {...partEvents("envelope")}>
-          <rect x={x4} y="38" width={x26 - x4} height="71" rx="7"/>
+          <rect x={hullL} y={Y_BODY_TOP} width={HULL_HALF * 2} height={Y_BODY_BOTTOM - Y_BODY_TOP} rx="6"/>
         </g>
 
-        {/* Segments A / B / C / D with CAD dimension lines */}
-        {SEGMENTS.map(seg => <g key={seg.id} className={`cad-part cad-segment ${isOn("seg-" + seg.id) ? "is-active" : ""}`}
-          data-cad-part={"seg-" + seg.id} {...partEvents("seg-" + seg.id)}>
-          <rect x={seg.x1} y="41" width={seg.x2 - seg.x1} height="65" className="cad-seg-fill"/>
-          <line x1={seg.x1 + 2} y1="129" x2={seg.x2 - 2} y2="129" className="cad-dim-line"
-            markerStart="url(#cad-dim-arrow-start)" markerEnd="url(#cad-dim-arrow-end)"/>
-          <line x1={seg.x1} y1="115" x2={seg.x1} y2="134" className="cad-dim-tick"/>
-          <line x1={seg.x2} y1="115" x2={seg.x2} y2="134" className="cad-dim-tick"/>
-          <text x={(seg.x1 + seg.x2) / 2} y="143" textAnchor="middle" className="cad-seg-label">{seg.label}</text>
-        </g>)}
+        {/* Segments A..D along proportional vertical stations with right-side dimension labels */}
+        {layout.segments.map(seg => {
+          const midY = (seg.y1 + seg.y2) / 2;
+          return <g key={seg.id} className={`cad-part cad-segment ${isOn("seg-" + seg.id) ? "is-active" : ""}`}
+            data-cad-part={"seg-" + seg.id} {...partEvents("seg-" + seg.id)}>
+            <rect x={hullL + 5} y={seg.y1 + 1} width={HULL_HALF * 2 - 10} height={Math.max(4, seg.y2 - seg.y1 - 2)} className="cad-seg-fill"/>
+            <line x1={hullR + 10} y1={seg.y1 + 2} x2={hullR + 10} y2={seg.y2 - 2} className="cad-dim-line"/>
+            <line x1={hullR + 6} y1={seg.y1} x2={hullR + 14} y2={seg.y1} className="cad-dim-tick"/>
+            <line x1={hullR + 6} y1={seg.y2} x2={hullR + 14} y2={seg.y2} className="cad-dim-tick"/>
+            <text x={hullR + 16} y={midY + 3.5} textAnchor="start" className="cad-seg-label">{seg.shortLabel}</text>
+          </g>;
+        })}
 
-        {/* Double-wall insulated net skin band (crown + belly cutaway) */}
+        {/* Port & starboard insulated net skin wall bands */}
         <g className={`cad-part cad-skin ${isOn("skin") ? "is-active" : ""}`} data-cad-part="skin" {...partEvents("skin")}>
-          <path d={`M ${x4} 38 L ${x26} 38 L ${x26} 45.5 L ${x4} 45.5 Z`} className="cad-skin-band"/>
-          <path d={`M ${x4} 101.5 L ${x26} 101.5 L ${x26} 109 L ${x4} 109 Z`} className="cad-skin-band"/>
-          <line x1={x4} y1="38" x2={x26} y2="38" className="cad-skin-outer"/>
-          <line x1={x4} y1="45.5" x2={x26} y2="45.5" className="cad-skin-inner"/>
-          <line x1={x4} y1="101.5" x2={x26} y2="101.5" className="cad-skin-inner"/>
-          <line x1={x4} y1="109" x2={x26} y2="109" className="cad-skin-outer"/>
+          <rect x={hullL} y={Y_BODY_TOP} width="6.5" height={Y_BODY_BOTTOM - Y_BODY_TOP} className="cad-skin-band"/>
+          <rect x={hullR - 6.5} y={Y_BODY_TOP} width="6.5" height={Y_BODY_BOTTOM - Y_BODY_TOP} className="cad-skin-band"/>
+          <line x1={hullL} y1={Y_BODY_TOP} x2={hullL} y2={Y_BODY_BOTTOM} className="cad-skin-outer"/>
+          <line x1={hullR} y1={Y_BODY_TOP} x2={hullR} y2={Y_BODY_BOTTOM} className="cad-skin-outer"/>
         </g>
 
-        {/* Frame ribs (Fr.4 to Fr.26), upper station ruler & 3 longitudinal stringers */}
+        {/* Frame ribs across fuselage + left station ruler + longitudinal stringers */}
         <g className={`cad-part cad-ribs ${isOn("ribs") && !active?.frame ? "is-active" : ""}`} data-cad-part="ribs" {...partEvents("ribs")}>
-          <line x1={x4} y1="53" x2={x26} y2="53" className="cad-stringer"/>
-          <line x1={x4} y1="74" x2={x26} y2="74" className="cad-stringer"/>
-          <line x1={x4} y1="90" x2={x26} y2="90" className="cad-stringer"/>
-          <line x1={x4} y1="33" x2={x26} y2="33" className="cad-ruler-line"/>
-          {FRAMES.map(number => {
-            const x = frameX(number);
-            const major = [4, 11, 16, 23, 26].includes(number);
+          <line x1={CX - 18} y1={Y_BODY_TOP} x2={CX - 18} y2={Y_BODY_BOTTOM} className="cad-stringer"/>
+          <line x1={CX + 18} y1={Y_BODY_TOP} x2={CX + 18} y2={Y_BODY_BOTTOM} className="cad-stringer"/>
+          <line x1={hullL - 9} y1={Y_BODY_TOP} x2={hullL - 9} y2={Y_BODY_BOTTOM} className="cad-ruler-line"/>
+          {layout.frames.map(number => {
+            const y = layout.frameY(number);
+            const major = layout.majorSet.has(number);
             const singleHit = active?.frame === number;
             return <g key={number} className={`cad-rib-item ${singleHit ? "is-frame-active" : ""}`} data-cad-frame={number}>
-              <line x1={x} y1="39" x2={x} y2="108" className={major ? "cad-rib-major" : "cad-rib-minor"}/>
-              <line x1={x} y1={major ? "29" : "31"} x2={x} y2="35" className={major ? "cad-rib-major" : "cad-rib-minor"}/>
-              {major && <text x={x} y="25" textAnchor="middle" className="cad-station-text">Fr.{number}</text>}
+              <line x1={hullL + 1} y1={y} x2={hullR - 1} y2={y} className={major ? "cad-rib-major" : "cad-rib-minor"}/>
+              <line x1={major ? hullL - 14 : hullL - 11} y1={y} x2={hullL - 7} y2={y} className={major ? "cad-rib-major" : "cad-rib-minor"}/>
+              {major && !singleHit && <text x={hullL - 17} y={y + 3} textAnchor="end" className="cad-station-text">F{number}</text>}
               {singleHit && <>
-                <circle cx={x} cy="39" r="3.2" className="cad-frame-dot"/>
-                <rect x={x - 20} y="8" width="40" height="15" rx="3.5" className="cad-frame-tag"/>
-                <text x={x} y="19" textAnchor="middle" className="cad-frame-tag-text">Fr.{number}</text>
+                <circle cx={hullL} cy={y} r="3" className="cad-frame-dot"/>
+                <rect x="6" y={y - 7.5} width="38" height="15" rx="3.5" className="cad-frame-tag"/>
+                <text x="25" y={y + 3.2} textAnchor="middle" className="cad-frame-tag-text">Fr.{number}</text>
               </>}
             </g>;
           })}
         </g>
 
-        {/* Double-cavity pressurized floor (Segment C, Fr.16-23) with I-beam web truss */}
+        {/* Double-cavity pressurized floor cutaway */}
         <g className={`cad-part cad-floor ${isOn("floor") ? "is-active" : ""}`} data-cad-part="floor" {...partEvents("floor")}>
-          <rect x={x16} y="92" width={x23 - x16} height="17" className="cad-floor-box"/>
-          <line x1={x16} y1="92" x2={x23} y2="92" className="cad-floor-deck"/>
-          <line x1={x16} y1="100.5" x2={x23} y2="100.5" className="cad-floor-mid"/>
-          {Array.from({length: 11}, (_, i) => {
-            const bx = x16 + 6 + i * ((x23 - x16 - 12) / 10);
-            return <g key={i}>
-              <line x1={bx} y1="92" x2={bx} y2="109" className="cad-floor-beam"/>
-              <line x1={bx - 2.2} y1="94" x2={bx + 2.2} y2="94" className="cad-floor-flange"/>
-              <line x1={bx - 2.2} y1="107" x2={bx + 2.2} y2="107" className="cad-floor-flange"/>
-            </g>;
+          <rect x={hullL + 9} y={floorY1 + 2} width={HULL_HALF * 2 - 18} height={Math.max(10, floorY2 - floorY1 - 4)} rx="2" className="cad-floor-box"/>
+          {Array.from({length: 6}, (_, i) => {
+            const by = floorY1 + 8 + i * ((floorY2 - floorY1 - 16) / 5);
+            return <line key={i} x1={hullL + 11} y1={by} x2={hullR - 11} y2={by} className="cad-floor-beam"/>;
           })}
         </g>
 
-        {/* Endwalls: 4-frame machined bulkhead + 26-frame domed rear pressure cavity bulkhead */}
+        {/* Forward & aft pressure bulkheads */}
         <g className={`cad-part cad-partition ${isOn("partition-b4") ? "is-active" : ""}`}
           data-cad-part="partition-b4" {...partEvents("partition-b4")}>
-          <rect x={x4 - 3.5} y="39" width="7" height="70" rx="1.5" className="cad-bulkhead-solid"/>
-          <line x1={x4} y1="43" x2={x4} y2="105" strokeDasharray="3 2" className="cad-bulkhead-mid"/>
-          <rect x={x4 - 8} y="38" width="16" height="78" fill="transparent"/>
+          <rect x={hullL} y={Y_BODY_TOP - 3.5} width={HULL_HALF * 2} height="7" rx="1.5" className="cad-bulkhead-solid"/>
+          <rect x={hullL - 4} y={Y_BODY_TOP - 9} width={HULL_HALF * 2 + 8} height="18" fill="transparent"/>
         </g>
         <g className={`cad-part cad-partition ${isOn("partition-b26") ? "is-active" : ""}`}
           data-cad-part="partition-b26" {...partEvents("partition-b26")}>
-          <path d={`M ${x26 - 2} 39 L ${x26 + 7} 39 Q ${x26 + 19} 74 ${x26 + 7} 109 L ${x26 - 2} 109 Z`}
+          <path d={`M ${hullL} ${Y_BODY_BOTTOM - 2} L ${hullL} ${Y_BODY_BOTTOM + 5} Q ${CX} ${Y_BODY_BOTTOM + 18} ${hullR} ${Y_BODY_BOTTOM + 5} L ${hullR} ${Y_BODY_BOTTOM - 2} Z`}
             className="cad-bulkhead-cavity"/>
-          <path d={`M ${x26 + 2.5} 41 Q ${x26 + 12} 74 ${x26 + 2.5} 107`} fill="none" strokeDasharray="3 2" className="cad-bulkhead-mid"/>
-          <rect x={x26 - 5} y="38" width="24" height="74" fill="transparent"/>
+          <rect x={hullL - 4} y={Y_BODY_BOTTOM - 6} width={HULL_HALF * 2 + 8} height="24" fill="transparent"/>
         </g>
 
-        {/* Cockpit glazing: stepped 3-pane windshield + side DV window + glare shield */}
+        {/* Cockpit glazing right at the forward nose of Segment A */}
         <g className={`cad-part cad-glazing ${isOn("glazing-cockpit") ? "is-active" : ""}`}
           data-cad-part="glazing-cockpit" {...partEvents("glazing-cockpit")}>
-          <path d="M 112 56 L 148 41.5 L 166 41.5 L 158 63 L 109 63 Z" className="cad-glass-pane"/>
-          <line x1="128" y1="50" x2="122" y2="62" className="cad-glass-glint"/>
-          <path d="M 169 44 L 194 44 L 194 63 L 162 63 Z" className="cad-glass-pane"/>
-          <rect x="199" y="47.5" width="23" height="15" rx="3" className="cad-glass-pane"/>
-          <path d="M 110 65 L 166 65 L 172 72" fill="none" className="cad-cockpit-console"/>
+          <path d={`M ${CX - 22} ${Y_BODY_TOP + 12} Q ${CX - 12} ${Y_BODY_TOP + 3} ${CX - 2} ${Y_BODY_TOP + 3} L ${CX - 2} ${Y_BODY_TOP + 18} L ${CX - 25} ${Y_BODY_TOP + 24} Z`} className="cad-glass-pane"/>
+          <path d={`M ${CX + 22} ${Y_BODY_TOP + 12} Q ${CX + 12} ${Y_BODY_TOP + 3} ${CX + 2} ${Y_BODY_TOP + 3} L ${CX + 2} ${Y_BODY_TOP + 18} L ${CX + 25} ${Y_BODY_TOP + 24} Z`} className="cad-glass-pane"/>
+          <rect x={hullL + 4} y={Y_BODY_TOP + 27} width="6" height="16" rx="2.5" className="cad-glass-pane"/>
+          <rect x={hullR - 10} y={Y_BODY_TOP + 27} width="6" height="16" rx="2.5" className="cad-glass-pane"/>
         </g>
 
-        {/* Cabin glazing: 6 recessed double-pane oval porthole windows */}
+        {/* Cabin side porthole windows */}
         <g className={`cad-part cad-glazing ${isOn("glazing-cabin") ? "is-active" : ""}`}
           data-cad-part="glazing-cabin" {...partEvents("glazing-cabin")}>
-          {CABIN_PORTHOLES.map((cx, idx) => <g key={idx}>
-            <rect x={cx - 6.5} y="53.5" width="13" height="17" rx="6.5" className="cad-glass-pane"/>
-            <rect x={cx - 4.2} y="56" width="8.4" height="12" rx="4.2" className="cad-glass-inner"/>
+          {layout.portholes.map((py, idx) => <g key={idx}>
+            <rect x={hullL + 2} y={py - 5} width="5.5" height="10" rx="2.5" className="cad-glass-pane"/>
+            <rect x={hullR - 7.5} y={py - 5} width="5.5" height="10" rx="2.5" className="cad-glass-pane"/>
           </g>)}
         </g>
 
-        {/* Personnel silhouettes (cockpit crew seats + cabin seats + rising thermal wisps) */}
+        {/* Personnel silhouettes inside cockpit & cabin */}
         <g className={`cad-part cad-personnel ${isOn("personnel") ? "is-active" : ""}`}
           data-cad-part="personnel" {...partEvents("personnel")}>
-          {[182, 212, 304, 344, 412, 456].map((cx, idx) => <g key={idx}>
-            <path d={`M ${cx - 6.5} 72 L ${cx - 6.5} 87 L ${cx + 5.5} 87`} fill="none" className="cad-seat-frame"/>
-            <circle cx={cx} cy="69" r="3.2" className="cad-person-head"/>
-            <path d={`M ${cx - 4.5} 86 C ${cx - 4.5} 76.5 ${cx + 4.5} 76.5 ${cx + 4.5} 86`} className="cad-person-body"/>
-            <path d={`M ${cx} 61.5 C ${cx - 1.5} 58 ${cx + 1.5} 56.5 ${cx} 53.5 M ${cx - 2.2} 56 L ${cx} 53.2 L ${cx + 2.2} 56`}
-              className="cad-thermal-arrow"/>
+          {[
+            [CX - 12, Y_BODY_TOP + 54], [CX + 12, Y_BODY_TOP + 54],
+            [CX - 14, cockpitBottomY + 28], [CX + 14, cockpitBottomY + 28],
+            [CX - 14, floorY1 + 26], [CX + 14, floorY1 + 26],
+          ].map(([px, py], idx) => <g key={idx}>
+            <circle cx={px} cy={py - 3} r="3" className="cad-person-head"/>
+            <path d={`M ${px - 4.5} ${py + 5} C ${px - 4.5} ${py - 0.5} ${px + 4.5} ${py - 0.5} ${px + 4.5} ${py + 5}`} className="cad-person-body"/>
           </g>)}
         </g>
 
         {/* Aft avionics equipment bay */}
         <g className={`cad-part cad-equipment ${isOn("equipment") ? "is-active" : ""} ${equipmentEnabled ? "" : "is-muted-device"}`}
           data-cad-part="equipment" {...partEvents("equipment")}>
-          <rect x={x23 + 6} y="71" width={x26 - x23 - 14} height="26" rx="2.5" className="cad-equip-box"/>
-          {[77, 83, 89].map((y, idx) => <g key={idx}>
-            <line x1={x23 + 11} y1={y} x2={x26 - 16} y2={y} className="cad-equip-slot"/>
-            <circle cx={x26 - 12} cy={y} r="1.2" className="cad-equip-led"/>
-          </g>)}
+          <rect x={CX - 17} y={aftY1 + 6} width="34" height={Math.max(18, aftY2 - aftY1 - 12)} rx="2.5" className="cad-equip-box"/>
+          {[0.3, 0.55, 0.8].map((frac, idx) => {
+            const ry = aftY1 + 6 + Math.max(18, aftY2 - aftY1 - 12) * frac;
+            return <g key={idx}>
+              <line x1={CX - 12} y1={ry} x2={CX + 6} y2={ry} className="cad-equip-slot"/>
+              <circle cx={CX + 11} cy={ry} r="1.3" className="cad-equip-led"/>
+            </g>;
+          })}
         </g>
 
-        {/* Solar irradiance rays */}
+        {/* Solar irradiance rays striking cockpit & cabin crown */}
         <g className={`cad-part cad-solar ${isOn("solar") ? "is-active" : ""}`} data-cad-part="solar" {...partEvents("solar")}>
-          {[102, 128, 174, 344, 424, 480].map((x, idx) => <g key={idx}>
-            <line x1={x - 19} y1="6" x2={x + 8} y2="33" className="cad-solar-ray"/>
-            <line x1={x - 19} y1="6" x2={x + 8} y2="33" stroke="transparent" strokeWidth="12"/>
-            <path d={`M ${x + 3} 32 L ${x + 9} 34 L ${x + 7} 28`} className="cad-solar-head"/>
+          {[Y_BODY_TOP + 16, cockpitBottomY + 18, floorY1 + 24].map((sy, idx) => <g key={idx}>
+            <line x1="16" y1={sy - 14} x2={hullL - 4} y2={sy} className="cad-solar-ray"/>
+            <line x1="16" y1={sy - 14} x2={hullL - 4} y2={sy} stroke="transparent" strokeWidth="10"/>
+            <path d={`M ${hullL - 10} ${sy - 1} L ${hullL - 3} ${sy + 1} L ${hullL - 6} ${sy - 6}`} className="cad-solar-head"/>
           </g>)}
         </g>
       </svg>

@@ -1,11 +1,15 @@
+import {Button} from "@/components/ui/button";
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {Background, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useEdgesState, useNodesState, useReactFlow} from "@xyflow/react";
 import {Layers3, LayoutDashboard, LoaderCircle, LockKeyhole, Map as MapIcon, Minus, Play, Plus, Redo2, Scan, Undo2} from "lucide-react";
 import {Actions, canToggleNode, edgeTypes, nodeTypes, projectGraph, projectModularGraph} from "./Elements";
 import {NodeCreatorPanel, NODE_MIME} from "./Creator";
 import {arrangeVisible, connect, createStep, endpoint, GRID, lineage, removeSteps, visibleGraph} from "./graph";
-import {moduleContributions, moduleForNode} from "./pipelineModel";
-import {FormulaPopover} from "./Formula";
+import {moduleContributions} from "./pipelineModel";
+import {Formula, displayText} from "./Formula";
+import {Popover, PopoverAnchor, PopoverContent} from "@/components/ui/popover";
+import {nameOf} from "./graph";
+import {reading} from "./values";
 import {StrategyQuickEditor} from "./strategy/StrategyQuickEditor";
 import {traceFor} from "./values";
 import "@xyflow/react/dist/style.css";
@@ -52,7 +56,7 @@ export function Canvas(props) {
 }
 
 /** Maintain local drag frames separately from immutable, undoable document commits. @param {object} props */
-function Editor({project, scenarioSetId, compare, serializePayload, draft, core, catalog, current, traces, selected, selectedPort,
+function Editor({project, projection, moduleIcon, generic, scenarioSetId, compare, serializePayload, draft, core, catalog, current, traces, selected, selectedPort,
   select, open, commit, commitProject, history, undo, redo, active, modal, locked, busy, stale, getTrace, notify, issues, tracked,
   canEditTopology, customized, enterDeveloper, highlightedNodeIds, modifiedNodeIds, pendingCount = 0, recalculate, blueprint,
   onHoverNode, onNavigateParamGroup}) {
@@ -63,9 +67,9 @@ function Editor({project, scenarioSetId, compare, serializePayload, draft, core,
   const [quickStrategy, setQuickStrategy] = useState(null);
   const visible = useMemo(() => visibleGraph(draft, {showAllSteps: canEditTopology && showAllSteps, issues,
     selected: canEditTopology ? selected : null, tracked}), [draft, canEditTopology, showAllSteps, issues, selected, tracked]);
-  const projected = useMemo(() => canEditTopology ? projectGraph(visible) : projectModularGraph(draft, catalog, modulePositions),
-    [canEditTopology, visible, draft, catalog, modulePositions]);
-  const moduleTotals = useMemo(() => moduleContributions(current, draft), [current, draft]);
+  const projected = useMemo(() => canEditTopology ? projectGraph(visible) : projectModularGraph(draft, catalog, modulePositions, projection),
+    [canEditTopology, visible, draft, catalog, modulePositions, projection]);
+  const moduleTotals = useMemo(() => generic ? {} : moduleContributions(current, draft), [current, draft, generic]);
   const [nodes, setNodes, onNodesChange] = useNodesState(projected.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(projected.edges);
   const [zoom, setZoom] = useState(1);
@@ -226,7 +230,7 @@ function Editor({project, scenarioSetId, compare, serializePayload, draft, core,
     }
   }
 
-  /** Reset custom modular positions back to the default 4-stage spacing and fit view. */
+  /** Reset custom modular positions back to the manifest spacing and fit view. */
   function resetModularLayout() {
     resetHover();
     tidyPending.current = true;
@@ -264,7 +268,7 @@ function Editor({project, scenarioSetId, compare, serializePayload, draft, core,
     if (action === "delete") return remove([node.id], []);
     if (action === "copy") return add(node, {copy: true, position: {x: node.position.x + 112, y: node.position.y + 232}});
     if (action !== "toggle" || !canToggleNode(node, canEditTopology)) return;
-    commit({...draft, nodes: draft.nodes.map(n => n === node ? {...n, enabled: n.enabled === false} : n)});
+    commit({...draft, nodes: draft.nodes.map(n => n.id === node.id ? {...n, enabled: n.enabled === false} : n)});
   }
 
   /** Open an append drawer only on genuine blank-canvas drops. @param {Event} event @param {object} state */
@@ -357,10 +361,10 @@ function Editor({project, scenarioSetId, compare, serializePayload, draft, core,
     open: (...args) => callbacks.current.open(...args),
     act: (...args) => callbacks.current.act(...args),
     remove: (...args) => callbacks.current.remove(...args),
-    openQuickStrategy, quickStrategy, compare,
+    openQuickStrategy, quickStrategy, compare, project, moduleIcon,
     create: setCreator, core, draft, selected, current, stale, locked, scale, issues, heatByNode, moduleTotals,
     canEditTopology, highlightedNodeIds, modifiedNodeIds,
-  }), [openQuickStrategy, quickStrategy, compare, core, draft, selected, current, stale, locked, scale, issues, heatByNode, moduleTotals, canEditTopology, highlightedNodeIds, modifiedNodeIds]);
+  }), [openQuickStrategy, quickStrategy, compare, project, moduleIcon, core, draft, selected, current, stale, locked, scale, issues, heatByNode, moduleTotals, canEditTopology, highlightedNodeIds, modifiedNodeIds]);
   const buttons = [
     ["fit", "适应画布", Scan, () => flow.fitView({...fit, duration: motion(260)})],
     ...(!canEditTopology ? [["reset-layout", "恢复模块排布", LayoutDashboard, resetModularLayout, !Object.keys(modulePositions).length]] : []),
@@ -426,39 +430,47 @@ function Editor({project, scenarioSetId, compare, serializePayload, draft, core,
       </ReactFlow>
     </Actions.Provider>
     {canEditTopology && <div className="wf-hud wf-top">
-      <button type="button" data-canvas-action="add" disabled={locked} onClick={() => setCreator({})}><Plus size={16}/>添加节点</button>
-      <button type="button" data-canvas-action="tidy" disabled={locked} onClick={tidy}><LayoutDashboard size={15}/>一键整理</button>
-      <button type="button" data-canvas-action="toggle-steps" aria-pressed={showAllSteps}
+      <Button variant="ghost" size="sm" type="button" data-canvas-action="add" disabled={locked} onClick={() => setCreator({})}><Plus size={16}/>添加节点</Button>
+      <Button variant="ghost" size="sm" type="button" data-canvas-action="tidy" disabled={locked} onClick={tidy}><LayoutDashboard size={15}/>一键整理</Button>
+      <Button variant="ghost" size="sm" type="button" data-canvas-action="toggle-steps" aria-pressed={showAllSteps}
         title={showAllSteps ? "仅显示主流程" : "显示全部步骤"} aria-label={showAllSteps ? "仅显示主流程" : "显示全部步骤"}
         onClick={() => { resetHover(); tidyPending.current = true; setShowAllSteps(value => !value); }}>
         <Layers3 size={15}/>{showAllSteps ? "全部步骤" : "主流程"} ({visible.nodes.length})
-      </button>
+      </Button>
     </div>}
     {!canEditTopology && customized && <div className="wf-flow-summary" data-testid="workflow-flow-summary">
       <LockKeyhole size={13}/>
       <span data-testid="custom-workflow">含自定义分支</span>
       <span className="wf-count-badge">{projected.nodes.length}</span>
-      <button type="button" data-canvas-action="enter-developer" onClick={enterDeveloper}>进入编排模式</button>
+      <Button variant="ghost" size="sm" type="button" data-canvas-action="enter-developer" onClick={enterDeveloper}>进入编排模式</Button>
     </div>}
-    <button type="button" className="wf-run" data-workflow-action="run" data-stale={stale} aria-busy={busy}
+    <Button variant="ghost" size="sm" type="button" className="wf-run" data-workflow-action="run" data-stale={stale} aria-busy={busy}
       onClick={recalculate} disabled={busy}>
       {busy ? <LoaderCircle className="spin" size={18}/> : <Play size={16} fill="currentColor"/>}
       {busy ? "计算中…" : stale ? "重新计算" : "开始计算"}
       {!busy && stale && pendingCount > 0 && <span className="wf-run-badge">{pendingCount}</span>}
-    </button>
+    </Button>
     <div className="wf-hud wf-bottom">{buttons.map(([key, label, Icon, fn, disabled]) =>
       <React.Fragment key={key}>{key === "undo" && <span>{Math.round(zoom * 100)}%</span>}
-        <button type="button" title={label} aria-label={label} data-canvas-action={key} onClick={fn}
-          disabled={disabled} aria-pressed={key === "minimap" ? map : undefined}><Icon size={16}/></button>
+        <Button variant="ghost" size="sm" type="button" title={label} aria-label={label} data-canvas-action={key} onClick={fn}
+          disabled={disabled} aria-pressed={key === "minimap" ? map : undefined}><Icon size={16}/></Button>
       </React.Fragment>)}</div>
     {canEditTopology && !locked && menu && <div className="wf-hud wf-menu" style={menu}>
-      <button type="button" disabled={locked} onClick={() => { setCreator({}); setMenu(null); }}><Plus size={15}/>添加节点</button>
-      <button type="button" disabled={locked} onClick={tidy}><LayoutDashboard size={15}/>一键整理</button>
+      <Button variant="ghost" size="sm" type="button" disabled={locked} onClick={() => { setCreator({}); setMenu(null); }}><Plus size={15}/>添加节点</Button>
+      <Button variant="ghost" size="sm" type="button" disabled={locked} onClick={tidy}><LayoutDashboard size={15}/>一键整理</Button>
     </div>}
     {canEditTopology && creator && !locked && <NodeCreatorPanel intent={creator} draft={draft} catalog={catalog} onChoose={add} onClose={() => setCreator(null)}/>}
-    {popNode && !modal && !quickStrategy && <FormulaPopover node={popNode} anchor={popover.anchor} overlay={current?.graph_overlay?.nodes?.[popNode.id]}
-      onEnter={keepPreview} onLeave={leavePreview} closing={closing}
-      trace={traceFor(traces, popNode)} strategies={draft.strategies} stale={stale}/>}
+    {popNode && !modal && !quickStrategy && <Popover open onOpenChange={open => { if (!open) resetHover(); }}>
+      <PopoverAnchor virtualRef={{current: popover.anchor}}/>
+      <PopoverContent side="right" collisionPadding={12} sideOffset={10} role="tooltip"
+        className={closing ? "wf-popover is-closing" : "wf-popover"} data-testid="formula-hover"
+        onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
+        onMouseEnter={keepPreview} onMouseLeave={leavePreview}>
+        <header><b>{displayText(nameOf(popNode))}</b>{stale && <span>上次结果</span>}</header>
+        <Formula source={traceFor(traces, popNode) || current?.graph_overlay?.nodes?.[popNode.id]?.hover_card}/>
+        <strong>{reading(current?.graph_overlay?.nodes?.[popNode.id], traceFor(traces, popNode))}</strong>
+      </PopoverContent>
+    </Popover>}
     {quickStrategy && !modal && !busy && <StrategyQuickEditor
       key={`${quickStrategy.nodeId}:${quickStrategy.slot?.interface_id}`}
       anchor={quickStrategy.anchor}

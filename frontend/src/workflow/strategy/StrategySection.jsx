@@ -1,12 +1,19 @@
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {Label} from "@/components/ui/label";
+import {ToggleGroup, ToggleGroupItem} from "@/components/ui/toggle-group";
+import {Switch} from "@/components/ui/switch";
+import {FieldControl, Hint} from "../../workbench/forms/SchemaForm";
+import {LockKeyhole, Star} from "lucide-react";
 /** High-density single-interface strategy editor reused by Inspector and Canvas Quick Editor. */
 import React, {useMemo, useState} from "react";
 import {BookOpen, Check, GitCompare, Info, RotateCcw} from "lucide-react";
 import {WorkflowSelect} from "../Select";
 import {
   cleanStrategyText, effectiveStrategyId, isNonDefaultStrategy, sharedOwnersForSlot,
-  shortStrategyTitle, strategyControlMode, strategyFieldSpecs,
+  shortStrategyTitle, strategyControlMode,
 } from "./strategyModel";
-import {alignComparisonForChoice, toggleSlotComparison} from "./strategyTransaction";
+import {alignComparisonForChoice, requiredFieldSpecsForDraft, toggleSlotComparison} from "./strategyTransaction";
 
 /** Parse an HTML number input while preserving empty strings for native feedback. @param {HTMLInputElement} input */
 function parseNumericInput(input) {
@@ -14,34 +21,34 @@ function parseNumericInput(input) {
 }
 
 /** Render inline companion parameter fields directly under their owning strategy. @param {object} props */
-function FieldGrid({specs, values, errors, disabled, onChange, prefix = ""}) {
+function FieldGrid({project, specs, values, errors, disabled, onChange, prefix = ""}) {
   if (!specs.length) return null;
   const twoCol = specs.length >= 2;
   return <div className={`strat-fields ${twoCol ? "is-two-col" : ""}`}>
     {specs.map(spec => {
-      const value = values[spec.name] ?? spec.defaultValue ?? "";
-      const err = errors?.[spec.name];
-      return <label key={prefix + spec.name} className={`strat-field ${err ? "is-invalid" : ""}`}>
+      const value = values[spec.fieldKey] ?? spec.defaultValue ?? "";
+      const err = errors?.[spec.fieldKey];
+      return <Label key={prefix + spec.fieldKey} className={`strat-field ${err ? "is-invalid" : ""}`}>
         <span className="strat-field-label">{spec.label}</span>
         <div className="strat-field-box">
-          <input
+          {["number", "integer", undefined].includes(spec.type) ? <Input
             type="number"
-            name={spec.name}
+            name={spec.fieldKey}
             data-strategy-field={spec.name}
             value={value}
             min={spec.min}
             max={spec.max}
-            step="any"
+            step={spec.type === "integer" ? 1 : "any"}
             required={spec.required !== false}
             placeholder={spec.placeholder || ""}
             disabled={disabled}
             aria-invalid={Boolean(err)}
-            onChange={event => onChange(spec.name, parseNumericInput(event.target))}
-          />
+            onChange={event => onChange(spec.fieldKey, parseNumericInput(event.target))}
+          /> : <FieldControl field={spec} project={project} value={value} disabled={disabled} onChange={next => onChange(spec.fieldKey, next)}/>}
           {spec.unit && <span className="strat-field-unit">{spec.unit}</span>}
         </div>
         {err && <small className="strat-field-error" role="alert">{err}</small>}
-      </label>;
+      </Label>;
     })}
   </div>;
 }
@@ -69,6 +76,7 @@ export function StrategyInfoCard({spec}) {
 /** Single strategy interface section: adaptive selector, inline parameters, A/B toggle, and progressive info. @param {object} props */
 export function StrategySection({
   slot,
+  project,
   draft,
   selectedId,
   originalStrategies,
@@ -96,12 +104,10 @@ export function StrategySection({
   const compareEnabled = compare?.interface_id === slot.interface_id;
   const others = useMemo(() => strategies.filter(item => item.id !== activeId), [strategies, activeId]);
   const sharedOwners = useMemo(() => sharedOwnersForSlot(slot, draft), [slot, draft]);
-  const primarySpecs = useMemo(() => strategyFieldSpecs(slot.interface_id, activeId), [slot.interface_id, activeId]);
-  const compareBSpecs = useMemo(() => {
-    if (!compareEnabled || !compare?.strategy_b) return [];
-    const primaryNames = new Set(primarySpecs.map(spec => spec.name));
-    return strategyFieldSpecs(slot.interface_id, compare.strategy_b).filter(spec => !primaryNames.has(spec.name));
-  }, [compareEnabled, compare?.strategy_b, slot.interface_id, primarySpecs]);
+  const primarySpecs = useMemo(() => requiredFieldSpecsForDraft(slot, activeId, null), [slot, activeId]);
+  const compareBSpecs = useMemo(() => compareEnabled
+    ? requiredFieldSpecsForDraft(slot, activeId, compare).slice(primarySpecs.length) : [],
+  [compareEnabled, compare, slot, activeId, primarySpecs]);
 
   /** Choose a strategy and align A/B when comparing this slot. @param {string} nextId */
   function choose(nextId) {
@@ -127,35 +133,33 @@ export function StrategySection({
         <h4>{cleanStrategyText(slot.label)}</h4>
       </div>
       <div className="strat-sec-actions">
-        {nonDefault && !disabled && <button type="button" className="strat-icon-btn strat-reset-btn"
+        {nonDefault && !disabled && <Button variant="ghost" size="sm" type="button" className="strat-icon-btn strat-reset-btn"
           data-strategy-reset={slot.interface_id} title="恢复默认策略" aria-label="恢复默认策略"
-          onClick={restoreDefault}><RotateCcw size={12}/></button>}
-        {showCompare && others.length > 0 && <button type="button" role="switch" aria-checked={compareEnabled}
-          className={`strat-ab-pill ${compareEnabled ? "is-on" : ""}`}
-          data-strategy-ab-toggle={slot.interface_id}
-          title={compareEnabled ? "关闭 A/B 策略对比" : "开启当前接口 A/B 策略对比"}
-          disabled={disabled}
-          onClick={() => onChangeCompare?.(toggleSlotComparison(slot, activeId, compare, originalStrategies))}>
-          <GitCompare size={12}/><span>A/B</span><i aria-hidden="true"/>
-        </button>}
-        <button type="button" className={`strat-icon-btn ${infoOpen ? "is-active" : ""}`}
+          onClick={restoreDefault}><RotateCcw size={12}/></Button>}
+        {showCompare && others.length > 0 && <Hint text="A/B 策略对比">
+          <Label className="wb-compare"><GitCompare size={14}/>
+            <Switch aria-label="A/B 策略对比" checked={compareEnabled} data-strategy-ab-toggle={slot.interface_id}
+              disabled={disabled} onCheckedChange={() => onChangeCompare?.(toggleSlotComparison(slot, activeId, compare, originalStrategies))}/>
+          </Label>
+        </Hint>}
+        <Button variant="ghost" size="sm" type="button" className={`strat-icon-btn ${infoOpen ? "is-active" : ""}`}
           data-strategy-info-toggle={slot.interface_id}
           aria-expanded={infoOpen}
           aria-label={`${infoOpen ? "收起" : "查看"}${cleanStrategyText(slot.label)}方法说明`}
           title="查看物理方法、适用条件与参考来源"
           onClick={() => setInfoOpen(open => !open)}>
           <Info size={13}/>
-        </button>
+        </Button>
       </div>
     </header>
 
     {mode === "empty" && <p className="wf-error">该策略接口未注册可用实现。</p>}
 
     {mode === "fixed" && selectedSpec && <div className="strat-fixed-row" data-strategy-id={selectedSpec.id}>
-      <span className="strat-fixed-name">{cleanStrategyText(selectedSpec.title)}</span>
+      <Hint text="不可切换"><LockKeyhole size={13}/></Hint><span className="strat-fixed-name">{cleanStrategyText(selectedSpec.title)}</span>
     </div>}
 
-    {(mode === "segmented" || mode === "grid") && <div
+    {(mode === "segmented" || mode === "grid") && <ToggleGroup type="single" value={activeId} onValueChange={id => { if (id) choose(id); }}
       className={`strat-control is-${mode}`}
       role="radiogroup"
       aria-label={cleanStrategyText(slot.label)}
@@ -163,7 +167,7 @@ export function StrategySection({
       {strategies.map(option => {
         const isSelected = option.id === activeId;
         const isDefault = option.id === slot.default_strategy_id;
-        return <button
+        return <ToggleGroupItem value={option.id}
           key={option.id}
           type="button"
           role="radio"
@@ -176,14 +180,14 @@ export function StrategySection({
           onMouseLeave={() => setHoveredId(null)}
           onFocus={() => setHoveredId(option.id)}
           onBlur={() => setHoveredId(null)}
-          onClick={() => choose(option.id)}
+
         >
           {isSelected && <Check size={12} strokeWidth={2.8} className="strat-seg-check"/>}
           <span className="strat-seg-label">{shortStrategyTitle(option, slot)}</span>
-          {isDefault && <span className="strat-default-dot" title="接口默认方法" aria-label="默认"/>}
-        </button>;
+          {isDefault && <Hint text="默认"><Star size={11} aria-label="默认"/></Hint>}
+        </ToggleGroupItem>;
       })}
-    </div>}
+    </ToggleGroup>}
 
     {mode === "select" && <div className="strat-select-wrap">
       <WorkflowSelect
@@ -193,7 +197,7 @@ export function StrategySection({
         value={activeId}
         options={strategies.map(option => ({
           value: option.id,
-          label: cleanStrategyText(option.title) + (option.id === slot.default_strategy_id ? " (默认)" : ""),
+          label: cleanStrategyText(option.title),
         }))}
         onChange={choose}
       />
@@ -203,7 +207,7 @@ export function StrategySection({
       {hoveredId && hoveredId !== activeId ? `${shortStrategyTitle(activeSpec, slot)}：${cleanStrategyText(activeSpec.description)}` : cleanStrategyText(activeSpec.description)}
     </p>}
 
-    <FieldGrid specs={primarySpecs} values={fieldValues} errors={fieldErrors} disabled={disabled} onChange={onChangeField}/>
+    <FieldGrid project={project} specs={primarySpecs} values={fieldValues} errors={fieldErrors} disabled={disabled} onChange={onChangeField}/>
 
     {compareEnabled && others.length > 0 && <div className="strat-ab-panel" data-testid={`strategy-ab-panel-${slot.interface_id}`}>
       <div className="strat-ab-row">
@@ -219,7 +223,7 @@ export function StrategySection({
       </div>
       {compareBSpecs.length > 0 && <div className="strat-ab-fields">
         <span className="strat-ab-fields-note">对比方法 B 所需参数</span>
-        <FieldGrid specs={compareBSpecs} values={fieldValues} errors={fieldErrors} disabled={disabled}
+        <FieldGrid project={project} specs={compareBSpecs} values={fieldValues} errors={fieldErrors} disabled={disabled}
           onChange={onChangeField} prefix="b:"/>
       </div>}
       {fieldErrors?._compare && <small className="strat-field-error" role="alert">{fieldErrors._compare}</small>}

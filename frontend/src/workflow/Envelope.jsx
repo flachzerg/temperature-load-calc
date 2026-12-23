@@ -1,3 +1,8 @@
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {Label} from "@/components/ui/label";
+import {Checkbox} from "@/components/ui/checkbox";
+import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
 import React, {Fragment, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {Columns3, ExternalLink, Maximize2, Minimize2, Redo2, Search, Trash2, Undo2} from "lucide-react";
 import {formatValue} from "./values";
@@ -71,7 +76,7 @@ const MatrixCell = React.memo(function MatrixCell({item, column, expanded}) {
     {value === "passed" ? "已收敛" : "未收敛"}</span>;
   if (key === "ua_total_w_k") return <>{uaValue(item)}
     {item.zero_delta_t ? <span className="em-zero">零温差</span> : item.small_delta_t &&
-      <button type="button" className="em-small" aria-expanded={expanded}>小温差</button>}</>;
+      <Button variant="ghost" size="sm" type="button" className="em-small" aria-expanded={expanded}>小温差</Button>}</>;
   if (key === "total_w") return <strong style={{color: value < 0 ? "#0e7490" : value > 0 ? "#b45309" : undefined}}>{signed(value)}</strong>;
   if (unit === "W") return signed(value);
   return key === "delta_t_k" ? signed(value, 2) : formatValue(value, 2);
@@ -85,13 +90,13 @@ function InputCell({item, column, disabled, update, onError}) {
   const value = item[key];
   if (key === "label" || key === "total_w") return <MatrixCell {...{item, column}}/>;
   const common = {"aria-label": name, "data-field": key, disabled};
-  if (key === "cold") return <input {...common} type="checkbox" checked={!!value} onChange={e => update(item.id, key, e.target.checked)}/>;
+  if (key === "cold") return <Checkbox {...common} checked={!!value} onCheckedChange={checked => update(item.id, key, checked)}/>;
   if (key === "mode") return <WorkflowSelect {...common} compact className="ev-table-select"
     value={value} options={[{value: "ground", label: "地面"}, {value: "flight", label: "空中"}]}
     onChange={val => update(item.id, key, val)}/>;
   if (key === "mach" && item.mode === "ground") return "—";
   const [min, max] = ranges[key] ?? [];
-  return <input {...common} type={key === "weather" ? "text" : "number"} min={min} max={max}
+  return <Input {...common} type={key === "weather" ? "text" : "number"} min={min} max={max}
     step={key === "weather" ? undefined : "any"} value={draft ?? value ?? ""} title={String(value ?? "")}
     onChange={event => setDraft(event.target.value)}
     onKeyDown={event => {
@@ -261,11 +266,11 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
       <h3>设计控制包络</h3>
       {Object.entries(extremeLabels).map(([key, label]) => {
         const item = winners[key];
-        return <button type="button" key={key} data-extreme={key} className="envelope-kpi"
+        return <Button variant="ghost" size="sm" type="button" key={key} data-extreme={key} className="envelope-kpi"
           disabled={!item} aria-current={!!item && item.scenario_id === currentCaseId} onClick={() => onPivot(item.scenario_id)}>
           <span>{label}<small title={item?.label}>{item?.label || "暂无工况"}</small></span>
           <strong>{item ? signed(item.total_w) + " W" : "—"}</strong>
-        </button>;
+        </Button>;
       })}
       <span>共 {cases.length} 工况　{passed === cases.length && passed ? "全部收敛" : passed + " 已收敛"}</span>
     </div>
@@ -276,44 +281,43 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
       <section className="matrix-card" aria-label="工况矩阵">
         <header className="matrix-header">
           {inputs && <SlidingTabContainer activeKey={editing ? "edit" : "results"} variant="pill" className="ev-segments">
-            <button type="button" aria-pressed={editing} onClick={() => filter({editing: true})}>编辑工况输入</button>
-            <button type="button" aria-pressed={!editing} onClick={() => filter({editing: false})}>结果明细</button>
+            <Button variant="ghost" size="sm" type="button" aria-pressed={editing} onClick={() => filter({editing: true})}>编辑工况输入</Button>
+            <Button variant="ghost" size="sm" type="button" aria-pressed={!editing} onClick={() => filter({editing: false})}>结果明细</Button>
           </SlidingTabContainer>}
-          <label className="matrix-search"><Search size={14}/><input type="search" value={query}
-            onChange={event => filter({query: event.target.value})} placeholder="筛选工况" aria-label="筛选工况"/></label>
-          <button type="button" title={fullLabel} aria-label={fullLabel} aria-pressed={full} onClick={() => setView({...view, full: !full})}>
-            <Expand size={14}/>{fullLabel}</button>
+          <Label className="matrix-search"><Search size={14}/><Input type="search" value={query}
+            onChange={event => filter({query: event.target.value})} placeholder="筛选工况" aria-label="筛选工况"/></Label>
+          <Button variant="ghost" size="sm" type="button" title={fullLabel} aria-label={fullLabel} aria-pressed={full} onClick={() => setView({...view, full: !full})}>
+            <Expand size={14}/>{fullLabel}</Button>
         </header>
         {inputs && <div className="ev-actions">
-          <button type="button" disabled={disabled} onClick={add}>+ 新增工况</button>
-          <button type="button" disabled={disabled} onClick={() => file.current.click()}>导入 CSV</button>
-          <input hidden type="file" accept=".csv,text/csv" ref={file} aria-label="工况 CSV 文件"
+          <Button variant="ghost" size="sm" type="button" disabled={disabled} onClick={add}>+ 新增工况</Button>
+          <Button variant="ghost" size="sm" type="button" disabled={disabled} onClick={() => file.current.click()}>导入 CSV</Button>
+          <Input hidden type="file" accept=".csv,text/csv" ref={file} aria-label="工况 CSV 文件"
             onChange={e => {const selected = e.target.files[0]; e.target.value = ""; importFile(selected);}}/>
-          <button type="button" disabled={!inputs.length} onClick={() => downloadScenarios(inputs)}>导出 CSV</button>
+          <Button variant="ghost" size="sm" type="button" disabled={!inputs.length} onClick={() => downloadScenarios(inputs)}>导出 CSV</Button>
           <span className="ev-spacer"/>
-          <button type="button" disabled={disabled || !onUndo} aria-label="撤销" title="撤销" onClick={() => onUndo()}><Undo2 size={14}/></button>
-          <button type="button" disabled={disabled || !onRedo} aria-label="重做" title="重做" onClick={() => onRedo()}><Redo2 size={14}/></button>
+          <Button variant="ghost" size="sm" type="button" disabled={disabled || !onUndo} aria-label="撤销" title="撤销" onClick={() => onUndo()}><Undo2 size={14}/></Button>
+          <Button variant="ghost" size="sm" type="button" disabled={disabled || !onRedo} aria-label="重做" title="重做" onClick={() => onRedo()}><Redo2 size={14}/></Button>
         </div>}
         <div className="ev-filter-row">
           <div className="em-filters" role="group" aria-label="工况范围">
-            {scopes.map(([id, label, items]) => <button type="button" key={id} data-scope={id}
+            {scopes.map(([id, label, items]) => <Button variant="ghost" size="sm" type="button" key={id} data-scope={id}
               aria-pressed={scope === id} onClick={() => filter({scope: id, ...(id === "small-delta" ? {editing: false} : {})})}>
-              {label} <b>{items.length}</b></button>)}
+              {label} <b>{items.length}</b></Button>)}
           </div>
           <WorkflowSelect aria-label="天气" compact align="right" className="ev-weather-select"
             value={selectedWeather}
             options={[{value: "", label: "全部天气"}, ...weathers.map(name => ({value: name, label: name}))]}
             onChange={val => filter({weather: val})}/>
-        {!editing && <details className="em-columns" onKeyDown={event => { if (event.key === "Escape") event.currentTarget.open = false; }}
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}>
-          <summary><Columns3 size={14}/>列配置</summary>
-          <div>{columns.filter(([key]) => !fixed.has(key)).map(([key, label]) =>
-            <label key={key}><input type="checkbox" checked={!hidden.includes(key)} onChange={event =>
-              setView({...view, hidden: event.target.checked ? hidden.filter(id => id !== key) : [...hidden, key],
-                sort: sort.filter(entry => entry.key !== key)})}/>{label}</label>)}</div>
-        </details>}
+        {!editing && <Popover>
+          <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button"><Columns3 size={14}/>列配置</Button></PopoverTrigger>
+          <PopoverContent className="grid w-48 gap-2">{columns.filter(([key]) => !fixed.has(key)).map(([key, label]) =>
+            <Label key={key}><Checkbox checked={!hidden.includes(key)} onCheckedChange={checked =>
+              setView({...view, hidden: checked ? hidden.filter(id => id !== key) : [...hidden, key],
+                sort: sort.filter(entry => entry.key !== key)})}/>{label}</Label>)}</PopoverContent>
+        </Popover>}
         </div>
-        {error && <div role="alert" className="ev-error">{error}<button type="button" onClick={() => setError("")}>关闭</button></div>}
+        {error && <div role="alert" className="ev-error">{error}<Button variant="ghost" size="sm" type="button" onClick={() => setError("")}>关闭</Button></div>}
         <div className="matrix-scroll" ref={scroll}>
           <table className="envelope-table" data-editing={editing}>
             <thead><tr>{visible.map(([key, label, unit]) => {
@@ -340,11 +344,11 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
                       : <MatrixCell item={item} column={column} expanded={!!open}/>}
                   </td>)}
                   <td data-column="action"><div>
-                    <button type="button" className="table-action" title="进入主流程" aria-label={"进入主流程 " + item.label}
-                      onClick={event => {event.stopPropagation(); onPivot(id);}}><ExternalLink size={14}/></button>
-                    {editing && <button type="button" title="删除工况" aria-label={"删除工况 " + item.label}
+                    <Button variant="ghost" size="sm" type="button" className="table-action" title="进入主流程" aria-label={"进入主流程 " + item.label}
+                      onClick={event => {event.stopPropagation(); onPivot(id);}}><ExternalLink size={14}/></Button>
+                    {editing && <Button variant="ghost" size="sm" type="button" title="删除工况" aria-label={"删除工况 " + item.label}
                       disabled={disabled || inputs.length <= 1} onClick={() => commit(inputs.filter(row => row.id !== id))}>
-                      <Trash2 size={14}/></button>}
+                      <Trash2 size={14}/></Button>}
                   </div></td>
                 </tr>
                 {open && <tr><td colSpan={visible.length + 1}><Numerator item={item}/></td></tr>}
@@ -356,8 +360,8 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
         <footer className="ev-status" data-stale={!!stale} role="status">
           <span>{rows.length} / {cases.length} 工况</span>
           {loading ? "正在校验 CSV" : busy ? "计算中" : stale ? "输入已修改，结果待更新" : editing ? "回车或离开单元格提交" : "按住 Shift 追加排序列"}
-          {stale && <button type="button" data-workflow-action="recalculate-envelope" disabled={busy || loading || !onRecalculate}
-            onClick={() => onRecalculate()}>重新计算包线</button>}
+          {stale && <Button variant="ghost" size="sm" type="button" data-workflow-action="recalculate-envelope" disabled={busy || loading || !onRecalculate}
+            onClick={() => onRecalculate()}>重新计算包线</Button>}
         </footer>
       </section>
     </div>

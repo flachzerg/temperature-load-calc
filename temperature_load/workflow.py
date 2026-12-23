@@ -27,6 +27,9 @@ from .workflow_circuit import (
     CUSTOM_HEAT_PORTS, REQUIRED_LINKS, TOTAL_PORTS, allowed_sources, compile_transforms, scale_contribution,
 )
 from .workflow_privacy import PrivacyContext, is_private
+from .workbench.bindings import validate_binding
+from .workbench.contracts import FieldBinding, FieldSchema
+from .workbench.registry import WorkflowRegistry
 
 
 class WorkflowError(ValueError):
@@ -257,6 +260,13 @@ class StrategyRegistry:
             raise WorkflowError(f"Duplicate strategy {interface_id!r}/{strategy_id!r}")
         if not callable(implementation):
             raise WorkflowError(f"Strategy implementation must be callable: {key!r}")
+        if params_schema is not None:
+            if not isinstance(params_schema, dict) or not isinstance(params_schema.get("fields", []), list):
+                raise WorkflowError(f"Strategy params_schema must contain a field list: {key!r}")
+            for entry in params_schema.get("fields", []):
+                if not isinstance(entry, dict) or "binding" not in entry:
+                    raise WorkflowError(f"Strategy field requires a binding: {key!r}")
+                validate_binding(entry["binding"])
         spec = StrategySpec(
             interface_id, strategy_id, title, version, description, formal, badge, params_schema or {},
             applicability=applicability, source=source,
@@ -1066,6 +1076,7 @@ def load_plugin_module(
     module_name_or_path: str,
     node_registry: NodeRegistry,
     strategy_registry: StrategyRegistry,
+    workflow_registry: WorkflowRegistry | None = None,
 ) -> dict[str, Any]:
     """Load one explicit trusted plugin and return its module and SHA-256 record."""
     candidate = Path(module_name_or_path)
@@ -1088,12 +1099,19 @@ def load_plugin_module(
         path = Path(origin_value).resolve()
         source = path.read_bytes()
     register = getattr(module, "register", None)
-    if not callable(register):
-        raise WorkflowError(f"Plugin {module_name_or_path!r} must expose register(node_registry, strategy_registry)")
-    signature = inspect.signature(register)
-    if len(signature.parameters) != 2:
-        raise WorkflowError(f"Plugin register must accept exactly two parameters: {module_name_or_path!r}")
-    register(node_registry, strategy_registry)
+    register_domain = getattr(module, "register_domain", None)
+    if not callable(register) and not callable(register_domain):
+        raise WorkflowError(f"Plugin {module_name_or_path!r} must expose register or register_domain")
+    if register is not None:
+        if not callable(register) or len(inspect.signature(register).parameters) != 2:
+            raise WorkflowError(f"Plugin register must accept exactly two parameters: {module_name_or_path!r}")
+        register(node_registry, strategy_registry)
+    if register_domain is not None:
+        if not callable(register_domain) or len(inspect.signature(register_domain).parameters) != 1:
+            raise WorkflowError("Plugin register_domain must accept exactly one registry")
+        if workflow_registry is None:
+            raise WorkflowError("register_domain requires a WorkflowRegistry")
+        register_domain(workflow_registry)
     return {
         "module": path.stem if candidate.suffix == ".py" or candidate.exists() else module_name_or_path,
         "sha256": hashlib.sha256(source).hexdigest(),
@@ -1187,10 +1205,28 @@ def builtin_strategy_registry() -> StrategyRegistry:
     """Create the built-in strategy catalog with no third-party imports."""
     from .handoff import BUILTIN_STRATEGIES
 
+    fields = {
+        ("solar.effective_area", "direct_projection"): (
+            FieldSchema("azimuth_deg", "太阳方位角", FieldBinding("node_config", "azimuth_deg", "glazing.solve"),
+                        "°", min=0, max=360, default=0),
+            FieldSchema("elevation_deg", "太阳高度角", FieldBinding("node_config", "elevation_deg", "glazing.solve"),
+                        "°", min=0, max=90, default=0),
+        ),
+        ("skin.boundary", "prescribed"): (
+            FieldSchema("skin_c", "指定蒙皮温度", FieldBinding("node_config", "skin_c", "environment.skin_solar"),
+                        "°C", min=-273.15, max=2000),
+        ),
+        ("gap.transfer", "fixed_h"): (
+            FieldSchema("fixed_gap_h_w_m2_k", "气隙换热系数", FieldBinding("workflow_solver", "fixed_gap_h_w_m2_k"),
+                        "W/(m² K)", min=1e-12, max=1e6, default=5),
+        ),
+    }
     registry = StrategyRegistry()
     for (interface_id, strategy_id), method in BUILTIN_STRATEGIES.items():
+        params = fields.get((interface_id, strategy_id), ())
         registry.register(
             interface_id, strategy_id, method.title, method.implementation,
+            params_schema={"fields": [item.to_dict() for item in params]} if params else {},
             description=method.description, applicability=method.applicability, source=method.source,
         )
     return registry

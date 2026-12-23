@@ -16,7 +16,13 @@ import {MethodResults, Overview} from "./results";
 import {WorkflowWorkbench} from "./workflow";
 import {WorkflowSelect} from "./workflow/Select";
 import {METHODS, STORAGE_KEY, materialize, numeric, request, saveFile, update, versionProject} from "./model";
+import {TooltipProvider} from "@/components/ui/tooltip";
+import {registerDomainUI} from "./workbench/domainUI";
+import {registerThermalCabinUI} from "./domains/thermal_cabin/index.js";
 import "./styles.css";
+import "./workbench/workbench.css";
+
+registerThermalCabinUI(registerDomainUI);
 
 const METHOD_ICONS = {
   overview: LayoutGrid, environment: Thermometer, wall: Layers3, glazing: PanelTop,
@@ -547,15 +553,47 @@ function projectName(project, fileName) {
   return String(name).replace(/\s*\u00b7\s*/g, " ");
 }
 
-/** Keep the two editors independent and route validated JSON to the matching schema. @returns {React.JSX.Element} */
+/** Discover each workflow revision without merging incompatible node catalogs. @param {AbortSignal} signal */
+async function discover(signal) {
+  let catalog;
+  try {
+    catalog = await request("/api/workflows?api_version=5", undefined, false, signal);
+  } catch (error) {
+    if (![400, 404, 422].includes(error.status)) throw error;
+    catalog = await request("/api/workflows", undefined, false, signal);
+  }
+  if (![4, 5].includes(catalog.api_version) || !catalog.presets?.length) throw new Error("缺少可用的工作流目录");
+  return catalog.presets.map(preset => catalog.api_version === 4
+    ? {...preset, domain_id: "thermal_cabin", node_catalog: catalog.node_catalog, parameter_catalog: catalog.parameter_catalog}
+    : preset);
+}
+
+/** Preserve the classic editor and resolve versioned projects through their own manifest. @returns {React.JSX.Element} */
 function App() {
   const [selected, setSelected] = useState("v2");
   const [sessions, setSessions] = useState({v2: {id: "v2"}});
+  const [workflowSessions] = useState(() => new Map());
   const [files, setFiles] = useState({});
   const [openError, setOpenError] = useState("");
   const [opening, setOpening] = useState(false);
   const fileControl = useRef(null);
-  const classic = selected.endsWith("v1");
+  const classic = ["v1", "file-v1", "saved-v1"].includes(selected);
+  const [presets, setPresets] = useState([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    discover(controller.signal).then(list => {
+      if (controller.signal.aborted) return;
+      const primary = list.find(p => p.schema_version === 2) || list.find(p => p.schema_version === 3);
+      if (!primary) throw new Error("缺少可编辑工程");
+      const entries = list.filter(p => p.schema_version !== 1).map(p => ({...p,
+        key: p === primary ? "v2" : [p.domain_id, p.workflow_id, p.version, p.id].join("/")}));
+      setPresets(entries);
+    }).catch(error => { if (!controller.signal.aborted) setOpenError(error.message); });
+    return () => controller.abort();
+  }, []);
+  const session = sessions.v2;
+  const sessionKey = session.key || session.id;
+  const preset = session.preset || presets.find(item => item.key === session.id);
 
   /** Offer the last saved snapshot separately from the unmodified classic example. @param {string|null} text @param {boolean} update */
   function offerSaved(text, update = false) {
@@ -565,7 +603,7 @@ function App() {
 
   /** Switch between live editors without resetting the other schema's selection or history. @param {string} id @param {object} [file] */
   function activate(id, file) {
-    const version = id.endsWith("v1") ? "v1" : "v2";
+    const version = ["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2";
     setOpenError("");
     setSelected(id);
     setSessions(old => ({...old, [version]: {id, ...file}}));
@@ -578,10 +616,22 @@ function App() {
     try {
       const {project} = await request("/api/open", {text: savedId ? file.text : await file.text()});
       const version = project.schema_version;
-      if (![1, 2].includes(version)) throw new Error("不支持的工程版本");
-      const id = savedId || "file-v" + version;
-      const label = projectName(project, file.name) + (version === 1 ? " | v1 经典" : " | v2");
-      const entry = {project, label, key: crypto.randomUUID()};
+      if (![1, 2, 3].includes(version)) throw new Error("不支持的工程版本");
+      const key = crypto.randomUUID();
+      const id = savedId || (version === 1 ? "file-v1" : "file-v" + version + "/" + key);
+      const label = projectName(project, file.name) + (version === 1 ? " | v1 经典" : " | v" + version);
+      let preset;
+      if (version !== 1) {
+        const matches = presets.filter(item => item.workflow.id === project.workflow.id && item.workflow.version === project.workflow.version
+          && (version === 2 ? item.schema_version === 2 : item.domain_id === project.domain_id));
+        preset = matches.find(item => item.default_project.model?.id === project.model?.id) || matches[0];
+        if (!preset && version === 3) {
+          const manifest = await request("/api/workflow/catalog", {project});
+          preset = {...manifest, default_project: project, domain_id: project.domain_id};
+        }
+        if (!preset) throw new Error("未注册的工作流 " + project.workflow.id);
+      }
+      const entry = {project, preset, label, key};
       setFiles(old => ({...old, [id]: entry}));
       activate(id, entry);
     } catch (cause) {
@@ -592,36 +642,41 @@ function App() {
   }
 
   const projectOptions = [
-    {value: "v2", label: "2026-12-20 座舱结构交接包 | v2"},
+    ...presets.map(item => ({value: item.key, label: item.title + " | v" + item.schema_version})),
     {value: "v1", label: "Challenger 3500 演示机 | v1 经典"},
     ...Object.entries(files).map(([id, file]) => ({value: id, label: file.label})),
   ];
+  useEffect(() => {
+    const title = projectOptions.find(item => item.value === selected)?.label;
+    if (title) document.title = title + " / 计算工作台";
+  }, [selected, presets, files]);
   const projectTools = <div className="project-tools">
-    <Plane className="project-plane" size={30} aria-hidden="true"/>
+    <LayoutGrid className="project-plane" size={30} aria-hidden="true"/>
     <WorkflowSelect data-testid="project-switcher" aria-label="切换工程" className="project-switcher-select"
       value={selected} disabled={opening} options={projectOptions}
       onChange={id => {
-        const session = sessions[id.endsWith("v1") ? "v1" : "v2"];
+        const session = sessions[["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2"];
         if (session?.id === id) activate(id, session);
         else if (files[id]?.text) openProject(files[id], id);
         else activate(id, files[id]);
       }}/>
-    <button type="button" id="open-project" className="button" aria-label="打开工程" title="打开工程" disabled={opening}
-      onClick={() => fileControl.current.click()}><FolderOpen size={15}/><span>打开工程</span></button>
+    <Button variant="ghost" size="sm" type="button" id="open-project" className="button" aria-label="打开工程" title="打开工程" disabled={opening}
+      onClick={() => fileControl.current.click()}><FolderOpen size={15}/><span>打开工程</span></Button>
   </div>;
 
   return <>
-    <input type="file" id="project-file" ref={fileControl} accept=".json,application/json" hidden onChange={event => {
+    <Input type="file" id="project-file" ref={fileControl} accept=".json,application/json" hidden onChange={event => {
       const file = event.target.files[0];
       event.target.value = "";
       if (file) openProject(file);
     }}/>
-    <WorkflowWorkbench key={sessions.v2.key || "v2"} active={!classic} initialProject={sessions.v2.project} projectTools={projectTools}/>
+    {preset && <WorkflowWorkbench key={sessionKey} sessionKey={sessionKey} sessions={workflowSessions}
+      active={!classic} initialProject={session.project} preset={preset} projectTools={projectTools}/>}
     {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic}
       initialProject={sessions.v1.project} projectTools={projectTools} onStored={offerSaved}/>}
     {openError && <div className="project-message is-error" role="alert">{openError}
-      <button type="button" onClick={() => setOpenError("")}>关闭</button></div>}
+      <Button variant="ghost" size="sm" type="button" onClick={() => setOpenError("")}>关闭</Button></div>}
   </>;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<TooltipProvider><App /></TooltipProvider>);

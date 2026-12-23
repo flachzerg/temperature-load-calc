@@ -2,9 +2,25 @@
 import {nameOf} from "./graph";
 import {categoryForGroup} from "./pipelineModel";
 import {
-  effectiveStrategyId, isStrategyConfigKey, shortStrategyTitle, STRATEGY_FIELD_SPECS,
+  effectiveStrategyId, isStrategyConfigKey, shortStrategyTitle, strategyFieldSpecs,
 } from "./strategy/strategyModel";
 import {formatValue} from "./values";
+
+/** Translate versioned scalar and stable table bindings for the historical parameter editor. @param {object} catalog */
+export function adaptParameterCatalog(catalog) {
+  if (!catalog || catalog.scalar_items[0]?.path) return catalog;
+  const scalar_items = catalog.scalar_items.map(item => {
+    const {scope, field, owner_type: owner} = item.binding;
+    const keys = scope === "workflow_solver" ? ["workflow", "solver"] : scope === "node_config"
+      ? ["workflow", "nodes", item.main_view_node_id, "config"] : ["aircraft", ...(owner ? owner.split(".") : [])];
+    return {...item, path: [...keys, field].join(".")};
+  });
+  const table_schemas = Object.fromEntries(Object.entries(catalog.table_schemas).map(([name, table]) => [name, {
+    ...table, rows: table.rows.map(row => ({...row, items: row.items.map(item => ({...item,
+      path: ["aircraft", table.id, row[table.key], item.binding.field].join(".")}))})),
+  }]));
+  return {...catalog, scalar_items, table_schemas};
+}
 
 export const PARAM_OPTIONS = {
   direct: "直接指定", velocity: "按风速计算", handoff_rounded_6: "保留 6 位", exact: "全精度",
@@ -39,6 +55,7 @@ export function parsePath(path) {
 /** Traverse logical keys without creating absent rows on reads. @param {object} project @param {string[]} keys */
 export function readPath(project, keys) {
   return keys.reduce((parent, key, index) => {
+    if (index === 0 && key === "aircraft" && project?.model) return project.model;
     if (Array.isArray(parent)) {
       if (key.startsWith("#")) return parent[Number(key.slice(1))];
       return parent.find(row => String(row[PARAM_ROW_KEYS[keys[index - 1]]]) === key);
@@ -50,7 +67,7 @@ export function readPath(project, keys) {
 /** Resolve inherited SI fields on sparse projects without pinning derived defaults. @param {object} project @param {object} item @param {Map} fields */
 export function effectiveValue(project, item, fields) {
   const raw = readPath(project, item.keys);
-  const aircraft = project?.aircraft;
+  const aircraft = project?.model ?? project?.aircraft;
   if (item.id === "inside_convection_w_m2_k" && aircraft?.inside_convection_mode === "velocity") {
     return 10.86 + 4.98 * (aircraft.inside_air_speed_m_s ?? fields.get("inside_air_speed_m_s").default);
   }
@@ -105,7 +122,7 @@ export function collectPendingChanges({catalog, nodeCatalog, project, baselinePr
   const tables = Object.values(catalog.table_schemas || {});
   const allItems = [...(catalog.scalar_items || []), ...tables.flatMap(table => table.rows.flatMap(row => row.items))];
   const fields = new Map(allItems.map(item => [item.id, {...item, keys: parsePath(item.path)}]));
-  const velocityNow = project.aircraft?.inside_convection_mode === "velocity";
+  const velocityNow = (project.model ?? project.aircraft)?.inside_convection_mode === "velocity";
   const seenSynced = new Set();
   for (const item of fields.values()) {
     if (item.id === (velocityNow ? "inside_convection_w_m2_k" : "inside_air_speed_m_s")) continue;
@@ -175,9 +192,8 @@ export function collectPendingChanges({catalog, nodeCatalog, project, baselinePr
   // 2b. Field-level strategy companion parameters stored on node.config (solver fields are deduplicated in section 1)
   const nowNodes = new Map((project.workflow?.nodes || []).map(n => [n.id, n]));
   const baseNodes = new Map((baselineProject.workflow?.nodes || []).map(n => [n.id, n]));
-  for (const [compoundKey, specs] of Object.entries(STRATEGY_FIELD_SPECS)) {
-    const [iface, strategyId] = compoundKey.split("/");
-    const slot = slotByInterface.get(iface);
+  for (const [iface, slot] of slotByInterface) for (const {id: strategyId} of slot.strategies) {
+    const specs = strategyFieldSpecs(slot, strategyId);
     const activeNow = (slot ? effectiveStrategyId(slot, nowStrats) : nowStrats[iface]) === strategyId
       || (compare?.interface_id === iface && (compare.strategy_a === strategyId || compare.strategy_b === strategyId));
     const activeBase = (slot ? effectiveStrategyId(slot, baseStrats) : baseStrats[iface]) === strategyId
@@ -187,13 +203,13 @@ export function collectPendingChanges({catalog, nodeCatalog, project, baselinePr
       if (spec.storage !== "node_config") continue;
       const nowNode = [...nowNodes.values()].find(n => n.type === spec.nodeType);
       const baseNode = (nowNode && baseNodes.get(nowNode.id)) || [...baseNodes.values()].find(n => n.type === spec.nodeType);
-      const rawNow = nowNode?.config?.[spec.name];
-      const rawBase = baseNode?.config?.[spec.name];
+      const rawNow = nowNode?.config?.[spec.binding.field];
+      const rawBase = baseNode?.config?.[spec.binding.field];
       const effNow = rawNow !== undefined && rawNow !== null ? rawNow : spec.defaultValue;
       const effBase = rawBase !== undefined && rawBase !== null ? rawBase : spec.defaultValue;
       if (JSON.stringify(effNow) === JSON.stringify(effBase)) continue;
       changes.push({
-        id: "strategy-field:" + iface + ":" + spec.name,
+        id: "strategy-field:" + iface + ":" + spec.fieldKey,
         kind: "strategy",
         label: spec.fullLabel || spec.label,
         beforeText: effBase === "" || effBase == null ? "未设置" : formatValue(Number(effBase), 4),
@@ -208,7 +224,7 @@ export function collectPendingChanges({catalog, nodeCatalog, project, baselinePr
 
   // 3. Node enable/disable, topology additions/removals & non-catalog custom config edits
   const stripStrategyFields = (nodeType, cfg = {}) => Object.fromEntries(
-    Object.entries(cfg || {}).filter(([key]) => !isStrategyConfigKey(nodeType, key)),
+    Object.entries(cfg || {}).filter(([key]) => !isStrategyConfigKey(nodeType, key, slotByInterface.values())),
   );
   for (const [id, node] of nowNodes) {
     const prev = baseNodes.get(id);
