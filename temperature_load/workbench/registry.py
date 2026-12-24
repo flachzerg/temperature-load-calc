@@ -102,7 +102,7 @@ class WorkflowRegistry:
             for key in domain["workflows"]:
                 desc = self.describe(**key)
                 for preset in desc.pop("presets", []):
-                    presets.append({**desc, **key, **preset})
+                    presets.append({**desc, **key, "domain_title": domain["title"], **preset})
                 manifests.append(desc)
             # Individual revision manifests remain authoritative for conflicting schemas.
             domain.update(manifests[0], workflows=manifests)

@@ -1,6 +1,10 @@
 import React, {useState} from "react";
 import {ArrowDown, ArrowUp, ChartPie, ChevronDown, ChevronUp, Columns3, Maximize2, Minimize2, PanelsLeftBottom, Ruler, SeparatorVertical} from "lucide-react";
 import {TooltipProvider} from "@/components/ui/tooltip";
+import {Button} from "@/components/ui/button";
+import {Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger} from "@/components/ui/dialog";
+import {catalogGeometry} from "../production/thermalCatalog";
+import {sideLayout, ThermalSideView} from "../production/ThermalCatalogSilhouette";
 import {AircraftBlueprint} from "../../../workflow/AircraftBlueprint";
 import {Action, Hint} from "../controls";
 import {fmt, geometry} from "../geometry/model";
@@ -165,7 +169,7 @@ function assignColumns(rows, sides = {}) {
   }
   for (const row of [...rows].sort((a,b) => Number(!!b.side) - Number(!!a.side))) {
     let col = row.side === "right" ? 1 : 0;
-    while (columns[col]?.some(other => other.y1 < row.y2 && other.y2 > row.y1)) col++;
+    while (columns[col]?.some(other => other.x1 < row.x2 && other.x2 > row.x1)) col++;
     (columns[col] ??= []).push(row);
     row.col = col;
   }
@@ -179,228 +183,134 @@ function assignColumns(rows, sides = {}) {
   }
 }
 
-/** Generate a nose-up proportional vertical CAD schematic for any N-frame parametric aircraft. @param {object} props */
-function VerticalParametricCad({model, resolved, current, active, onPick, onHover}) {
-  const {frames, byId, segments, length} = geometry(model ?? {}, resolved);
-  if (!(length > 0) || !segments.some(s => s.length > 0)) return <EmptyGeometry/>;
-  const zones = model?.zones ?? [];
-  const CX = 112;
-  const HULL_HALF = 40;
-  const hullL = CX - HULL_HALF;
-  const hullR = CX + HULL_HALF;
-  const yStart = 50;
-  const yEnd = 368;
-  const ySpan = yEnd - yStart;
-  const yOf = frame => yStart + ((frame.x_m - frames[0].x_m) / length) * ySpan;
-
-  const sections = segments.filter(s => s.length > 0).map(s => {
-    const y1 = yOf(s.left);
-    const y2 = yOf(s.right);
-    const power = current?.final_totals?.by_segment?.[s.id] ?? current?.physical_outputs?.segments?.[s.id]?.heat_w;
-    return {...s, y1, y2, size: y2 - y1, midY: (y1 + y2) / 2, power};
-  }).sort((a, b) => a.y1 - b.y1 || a.y2 - b.y2);
-
-  // Connected spans share a column width, including partially overlapping segments.
+/** Position the selectable lanes on the same physical axis as the static drawing. @param {object} props @returns {React.JSX.Element} */
+function InteractiveElevation({layout,current,active,onPick,onHover,expanded}) {
+  const {frames,model,stationX,spans,bulkheads,top,bottom,zones,bounds} = layout;
+  const sections = [...spans].sort((a,b) => a.x1-b.x1 || a.x2-b.x2);
   for (let start = 0; start < sections.length;) {
-    let end = start + 1, stop = sections[start].y2;
-    while (end < sections.length && sections[end].y1 < stop) {
-      stop = Math.max(stop, sections[end++].y2);
-    }
+    let end = start+1, stop = sections[start].x2;
+    while (end < sections.length && sections[end].x1 < stop) stop = Math.max(stop,sections[end++].x2);
     assignColumns(sections.slice(start,end),model.metadata?.segment_sides);
     start = end;
   }
-
-  const pressurizedY1 = sections.length ? Math.min(...sections.map(s => s.y1)) : yStart;
-  const pressurizedY2 = sections.length ? Math.max(...sections.map(s => s.y2)) : yEnd;
-  const noseTipY = Math.max(12, yStart - 30);
-  const tailTipY = Math.min(424, yEnd + 46);
-  const wingY1 = pressurizedY1 + (pressurizedY2 - pressurizedY1) * 0.34;
-  const wingY2 = pressurizedY1 + (pressurizedY2 - pressurizedY1) * 0.62;
-
-  const partitions = (model.bulkheads ?? []).filter(p => byId.has(p.frame_id)).map(p => {
-    const frame = byId.get(p.frame_id), y = yOf(frame);
-    return {...p, y, y1:y-6, y2:y+6, frameLabel:frame.label};
-  });
-  for (const group of Map.groupBy(partitions, row => row.frame_id).values()) {
+  const partitions = bulkheads.map(b => ({...b,x1:stationX.get(b.frame_id)-3,x2:stationX.get(b.frame_id)+3}));
+  for (const group of Map.groupBy(partitions,row => row.frame_id).values()) {
     assignColumns(group,model.metadata?.bulkhead_sides);
   }
 
-  // Select non-overlapping station labels: first, last, segment bounds, bulkheads, and active frame.
-  const keyFrameIds = new Set();
-  if (frames.length) {
-    keyFrameIds.add(frames[0].id);
-    keyFrameIds.add(frames[frames.length - 1].id);
-  }
-  for (const seg of sections) {
-    keyFrameIds.add(seg.start_frame_id);
-    keyFrameIds.add(seg.end_frame_id);
-  }
-  for (const bh of partitions) keyFrameIds.add(bh.frame_id);
-  const labeledFrameIds = new Set();
-  let lastLabelY = -999;
-  for (const frame of frames) {
-    const fy = yOf(frame);
-    if (frame.id === active || (keyFrameIds.has(frame.id) && Math.abs(fy - lastLabelY) >= 13)) {
-      labeledFrameIds.add(frame.id);
-      lastLabelY = fy;
-    }
+  /** Bind a stable entity ID to both keyboard and pointer interaction. @param {string} group @param {object} row @param {string} label @returns {object} */
+  function events(group,row,label) {
+    const pick = () => onPick(group,row);
+    const hover = () => onHover(group,row,label);
+    const clear = () => onHover(null,null,"");
+    return {role:"button",tabIndex:0,"aria-label":label,"aria-pressed":active===row.id,"data-cad-part":row.id,
+      className:"tc-cad-pick",onClick:pick,onMouseEnter:hover,onMouseLeave:clear,onFocus:hover,onBlur:clear,
+      onKeyDown:event => {
+        if (["Enter"," "].includes(event.key)) { event.preventDefault(); event.stopPropagation(); pick(); }
+      }};
   }
 
-  /** Bind mouse, click, and keyboard focus to any dynamic entity. @param {string} group @param {object} row @param {string} label */
-  function events(group, row, label) {
-    const pick = () => onPick?.(group, row);
-    const hover = () => onHover?.(group, row);
-    const clear = () => onHover?.(null, null);
-    return {
-      role: "button", tabIndex: 0, "aria-label": label, "data-cad-part": row.id, className: "tc-pick",
-      "aria-pressed": active === row.id, onClick: pick, onMouseEnter: hover, onMouseLeave: clear, onFocus: hover, onBlur: clear,
-      onKeyDown: event => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); pick(); } },
-    };
-  }
-
-  return <div className="cad-bp-viewport tc-rail-cad">
-    <svg className="cad-bp-svg tc-sheet" viewBox="0 0 224 434" role="group" aria-label="机头朝上动态参数化机身 CAD">
-      <g className="cad-ref">
-        <path d="M 8 8 H 16 M 8 8 V 16 M 216 8 H 208 M 216 8 V 16 M 8 426 H 16 M 8 426 V 418 M 216 426 H 208 M 216 426 V 418"
-          className="cad-corner-mark"/>
-        <line x1={CX} y1="6" x2={CX} y2="428" className="cad-centerline"/>
-        {length > 0 && <>
-          <path d={`M ${hullL} ${wingY1} L 12 ${wingY1 + 40} L 12 ${wingY1 + 58} L ${hullL} ${wingY2}`}
-            fill="#38bdf80b" strokeDasharray="4 2.5" strokeWidth="1"/>
-          <path d={`M ${hullR} ${wingY1} L 212 ${wingY1 + 40} L 212 ${wingY1 + 58} L ${hullR} ${wingY2}`}
-            fill="#38bdf80b" strokeDasharray="4 2.5" strokeWidth="1"/>
-          <path d={`M ${hullL} ${pressurizedY1 + 16} C ${hullL} ${noseTipY + 14} ${CX - 18} ${noseTipY + 2} ${CX} ${noseTipY} C ${CX + 18} ${noseTipY + 2} ${hullR} ${noseTipY + 14} ${hullR} ${pressurizedY1 + 16} L ${hullR} ${pressurizedY2} C ${hullR - 2} ${tailTipY - 22} ${CX + 10} ${tailTipY - 10} ${CX} ${tailTipY} C ${CX - 10} ${tailTipY - 10} ${hullL + 2} ${tailTipY - 22} ${hullL} ${pressurizedY2} Z`}
-            fill="#143a5428" stroke="#6cc2de" strokeWidth="1.3"/>
-          <path d={`M ${CX - 10} ${tailTipY - 24} L 56 ${tailTipY - 5} L 56 ${tailTipY + 2} L ${CX - 4} ${tailTipY - 8}`}
-            fill="#38bdf810" strokeWidth="1"/>
-          <path d={`M ${CX + 10} ${tailTipY - 24} L 168 ${tailTipY - 5} L 168 ${tailTipY + 2} L ${CX + 4} ${tailTipY - 8}`}
-            fill="#38bdf810" strokeWidth="1"/>
-        </>}
-      </g>
-
-      {/* Proportional dynamic cabin segments (supports parallel split lanes) */}
-      {sections.map((s, idx) => {
-        const zIdx = zones.findIndex(z => z.id === s.zone_id);
-        const tone = color(zIdx >= 0 ? zIdx : idx);
-        const innerW = HULL_HALF * 2 - 8;
-        const laneW = innerW / s.colCount;
-        const rx = hullL + 4 + s.col * laneW;
-        const panes = s.windows.reduce((sum, w) => sum + w.count, 0);
-        const title = [s.name || s.id, zones[zIdx]?.name, s.left.label + " → " + s.right.label,
-          fmt(s.length) + " m", panes && panes + " 窗", fmt(s.net, 2) + " m²",
-          Number.isFinite(s.power) && watts(s.power)].filter(Boolean).join(" / ");
-        const shortName = (s.name || s.id).replace(/（.*?）/g, "");
-        return <Hint key={s.id} text={title}><g {...events("segments", s, title)} style={{color: tone}}>
-          <rect x={rx + Math.min(1,laneW/4)} y={s.y1 + Math.min(1,s.size/4)}
-            width={laneW - Math.min(2,laneW/2)} height={s.size - Math.min(2,s.size/2)}
-            rx="2" fill={tone} fillOpacity=".20" stroke={tone} strokeWidth="1.15" className="tc-zone"/>
-          {!!s.floors.length && <line x1={rx + 4} y1={s.y1 + 3} x2={rx + 4} y2={s.y2 - 3} stroke="#ffcd79" strokeWidth="2"/>}
-          {panes > 0 && idx === 0 && <path d={`M ${rx + 5} ${s.y1 + 6} Q ${rx + laneW / 2} ${s.y1 + 2} ${rx + laneW - 5} ${s.y1 + 6} L ${rx + laneW - 7} ${s.y1 + 14} L ${rx + 7} ${s.y1 + 14} Z`}
-            fill="#bae6fd66" stroke="#dff6ff" strokeWidth="0.9"/>}
-          {panes > 0 && idx > 0 && (() => {
-            const slots = Math.min(panes, Math.max(2, Math.floor(s.size / 14)));
-            return Array.from({length: slots}, (_, i) => {
-              const py = s.y1 + ((i + 0.5) / slots) * s.size;
-              return <g key={i} fill="#bcecff" opacity=".85">
-                <rect x={hullL + 1.5} y={py - 2.5} width="3.5" height="5" rx="1.5"/>
-                <rect x={hullR - 5} y={py - 2.5} width="3.5" height="5" rx="1.5"/>
-              </g>;
-            });
-          })()}
-          {s.size >= 18 && <text x={rx + laneW / 2} y={s.midY + 3} fill={tone} style={{fontSize: s.colCount > 1 ? 8.5 : 9.5}}>
-            {shortName.length > (s.colCount > 1 ? 3 : 6) ? shortName.slice(0, s.colCount > 1 ? 3 : 5) + "…" : shortName}
-          </text>}
-          {s.col === s.colCount - 1 && s.size >= 14 && Number.isFinite(s.power) && <text x={hullR + 6} y={s.midY + 3}
-            textAnchor="start" fill={s.power > 0 ? "#ffc37c" : "#91ddff"} style={{fontSize: 8.5}}>
-            {watts(s.power)}
-          </text>}
-        </g></Hint>;
+  return <>
+    <ThermalSideView layout={layout}>
+      {sections.map(row => {
+        const zone = zones.find(z => z.id === row.zone_id);
+        const power = current?.final_totals?.by_segment?.[row.id] ?? current?.physical_outputs?.segments?.[row.id]?.heat_w;
+        const panes = row.windows.reduce((n,w) => n+(w.count ?? 0),0);
+        const label = [row.name || row.id,Number.isFinite(power) && watts(power),zone?.name,
+          (row.left.label ?? row.left.id)+" → "+(row.right.label ?? row.right.id),fmt(row.length)+" m",
+          panes && panes+" 窗",fmt(row.net,2)+" m²"].filter(Boolean).join(" / ");
+        const height = (bottom-top-2)/row.colCount;
+        return <g key={row.id} {...events("segments",row,label)}>
+          <rect className="tc-zone" x={row.x1} y={top+1+height*row.col} width={row.x2-row.x1} height={height}
+            fill="transparent" stroke={row.colCount > 1 ? "#94a3b8" : "none"} strokeWidth=".95"/>
+        </g>;
       })}
-
-      {/* Station ruler & frame ribs */}
-      <line x1={hullL - 9} y1={yStart} x2={hullL - 9} y2={yEnd} className="cad-ruler-line"/>
-      {frames.map(frame => {
-        const fy = yOf(frame);
-        const major = keyFrameIds.has(frame.id) || active === frame.id;
-        const showLabel = labeledFrameIds.has(frame.id);
-        const label = (frame.label || frame.id) + " / " + frame.x_m.toFixed(3) + " m";
-        return <React.Fragment key={frame.id}>
-          <line x1={hullL + 1} y1={fy} x2={hullR - 1} y2={fy} stroke="#cbeefa"
-            strokeWidth={active === frame.id ? 2 : major ? 1 : 0.45}
-            opacity={active === frame.id ? 1 : major ? 0.65 : 0.25} pointerEvents="none"/>
-          <Hint text={label}><g {...events("frames", frame, label)} data-cad-frame={frame.label}>
-            <line x1={major ? hullL - 14 : hullL - 11} y1={fy} x2={hullL - 7} y2={fy}
-              stroke={active === frame.id ? "#fbbf24" : "#8cd8f7"} strokeWidth={major ? 1.2 : 0.65}/>
-            {showLabel && <>
-              <rect x="4" y={fy - 6} width={hullL - 16} height="12" fill="transparent"/>
-              <text x={hullL - 17} y={fy + 3} textAnchor="end" fill={active === frame.id ? "#fbbf24" : "#9cd4e8"}
-                style={{fontSize: 8.8}}>{frame.label || frame.id}</text>
-            </>}
-          </g></Hint>
-        </React.Fragment>;
-      })}
-
-      {/* Bulkheads across exact station lines */}
       {partitions.map(row => {
-        const tone = row.kind === "interzone" ? "#ebb4ff" : row.kind === "specified" ? "#7dd3fc" : "#ffbe70";
-        const label = [row.name || row.id, row.frameLabel,
-          ({interzone: "舱间隔板", specified: "指定边温", exterior: "外端隔板"})[row.kind ?? "exterior"]].join(" / ");
-        const width = (HULL_HALF * 2 + 8) / row.colCount;
-        const x = hullL - 4 + row.col * width;
-        const marker = row.colCount > 1 && row.col === 0 ? x + 4 : x + width - 4;
-        return <Hint key={row.id} text={label}><g {...events("bulkheads", row, label)}>
-          <line x1={x + 1} y1={row.y} x2={x + width - 1} y2={row.y} stroke={tone} strokeWidth="3.2" pointerEvents="none"/>
-          <path d={`M ${marker} ${row.y - 4} l 4 4 -4 4 -4 -4 Z`} fill={tone} pointerEvents="none"/>
-          <rect x={x} y={row.y1} width={width} height={row.y2-row.y1} fill="transparent"/>
-        </g></Hint>;
+        const frame = layout.drawing.byId.get(row.frame_id);
+        const label = [row.name || row.id,"FR."+(frame.label ?? frame.id),
+          ({interzone:"舱间隔板",specified:"指定边温",exterior:"外端隔板"})[row.kind ?? "exterior"]].join(" / ");
+        const height = (bottom-top)/row.colCount;
+        const y = top + row.col*height;
+        return <g key={row.id} {...events("bulkheads",row,label)}>
+          <rect x={row.x1} y={y} width="6" height={height} fill="transparent"/>
+          <path d={`M${row.x1+3} ${y} v${height}`} stroke="transparent" strokeWidth="1.9"/>
+          <path d={`M${row.x1+1} ${y} h4 l-2 2 Z`} fill="#94a3b8"/>
+        </g>;
       })}
-    </svg>
-    {!!zones.length && <div className="tc-row tc-legend tc-rail-legend">{zones.map((zone, i) => {
-      const power = current?.final_totals?.by_zone?.[zone.id];
-      const Icon = power > 0 ? ArrowDown : ArrowUp;
-      return <span key={zone.id} style={{color: color(i)}}>{zone.name || zone.label || zone.id}
-        {Number.isFinite(power) && <>{power !== 0 && <Icon/>}{watts(power)}</>}</span>;
-    })}</div>}
-  </div>;
+      {frames.map((frame,i) => {
+        const x = stationX.get(frame.id);
+        const left = i ? (stationX.get(frames[i-1].id)+x)/2 : x-5;
+        const right = i+1 < frames.length ? (stationX.get(frames[i+1].id)+x)/2 : x+5;
+        const label = "FR."+(frame.label ?? frame.id)+" / "+fmt(frame.x_m)+" m";
+        return <g key={frame.id} {...events("frames",frame,label)} data-cad-frame={frame.label ?? frame.id}>
+          <rect x={Math.max(left,x-6)} y={bottom} width={Math.max(.1,Math.min(x+6,right)-Math.max(left,x-6))} height="16" fill="transparent"/>
+          <path d={`M${x} ${bottom+1} V${bounds.has(frame.id) ? 59 : 55}`} stroke="#7e98a8" strokeWidth=".65"/>
+        </g>;
+      })}
+      {stationX.has(active) && <path d={`M${stationX.get(active)} ${top} V${bottom}`}
+        stroke="#38bdf8" strokeWidth="1" pointerEvents="none"/>}
+    </ThermalSideView>
+    <div className={expanded ? "tc-cad-zones" : "sr-only"}>{zones.map(zone => {
+      const power = current?.final_totals?.by_zone?.[zone.id] ?? current?.by_zone?.[zone.id];
+      return <span key={zone.id}>{zone.name || zone.label || zone.id}{Number.isFinite(power) && " "+watts(power)}</span>;
+    })}</div>
+  </>;
 }
 
-/** Forward legacy props and render vertical nose-up CAD blueprints in the left rail. @param {object} props */
+/** Keep the historical renderer available for the handoff profile. @param {object} props @returns {React.JSX.Element} */
 export function DynamicCabinBlueprint(props) {
   if (props.project.physics_profile !== "parametric_cabin_v1") return <AircraftBlueprint {...props}/>;
   return <ParametricOverview {...props}/>;
 }
 
-/** Dispatch entity picks to the actual workflow node with its stable part ID. @param {object} props */
-function ParametricOverview({project, resolved, current, stale, target, onSelectNode, onHoverPart}) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [selected, setSelected] = useState(null);
+/** Use a portal for the enlarged sheet so rail clipping never constrains the drawing. @param {object} props @returns {React.JSX.Element} */
+function ParametricOverview({project,resolved,current,stale,target,onSelectNode,onHoverPart}) {
+  const [collapsed,setCollapsed] = useState(false);
+  const [expanded,setExpanded] = useState(false);
+  const [selected,setSelected] = useState(null);
+  const [hover,setHover] = useState(null);
   const nodes = project.workflow?.nodes ?? [];
-  const nodeId = (nodes.find(node => node.type === "thermal.parametric") ?? nodes[0])?.id;
-  const framesCount = project.model?.frames?.length ?? 0;
-  return <TooltipProvider><section className={`tc tc-overview cad-blueprint cad-blueprint-rail ${collapsed ? "is-collapsed" : ""}`}
-    data-testid="aircraft-blueprint"
-    data-cad-expanded={expanded && !collapsed ? "true" : undefined}
-    aria-label="座舱结构蓝图">
-    <header className="cad-bp-bar">
-      <div className="cad-bp-readout">
-        <span>机身蓝图 ({framesCount} 框)</span>
-        {Number.isFinite(current?.total_w) && <strong>{stale && "上次 "}{watts(current.total_w)}</strong>}
-      </div>
-      <div className="cad-bp-controls">
-        {!collapsed && <Action label={expanded ? "还原蓝图高度" : "全高查看蓝图"} icon={expanded ? Minimize2 : Maximize2}
-          onClick={() => setExpanded(v => !v)}/>}
+  const nodeId = (nodes.find(node => node.type === "parametric.geometry") ??
+    nodes.find(node => node.type === "thermal.parametric") ?? nodes[0])?.id;
+  const layout = sideLayout(catalogGeometry(project,resolved));
+  const ready = layout.drawing?.length > 0 && layout.spans.length > 0;
+  const power = current?.total_w ?? current?.final_totals?.total_w;
+  const reading = hover?.label ?? (Number.isFinite(power) ? watts(power) : layout.frames.length+" 框");
+  const drawing = ready ? <InteractiveElevation {...{layout,current,expanded}} active={hover?.part ?? target?.part ?? target?.id ?? selected}
+    onHover={(group,row,label) => {
+      const next = row ? {source:"blueprint",nodeId,group,part:row.id,id:row.id,label} : null;
+      setHover(next);
+      onHoverPart?.(next);
+    }}
+    onPick={(group,row) => {
+      setSelected(row.id);
+      pickEntity(project.model,group,row.id);
+      if (nodeId) onSelectNode?.(nodeId,undefined,row.id);
+    }}/> : <EmptyGeometry/>;
+  const readout = <span className="tc-cad-readout" title={reading}>{stale && current && "上次 "}{reading}</span>;
+  return <TooltipProvider><section className="tc tc-overview left-rail-blueprint" aria-label="座舱结构蓝图"
+    data-testid="aircraft-blueprint" data-cad-layout="horizontal" data-cad-expanded={expanded} data-collapsed={collapsed}>
+    <Dialog open={expanded} onOpenChange={open => {
+      setExpanded(open);
+      setHover(null);
+      onHoverPart?.(null);
+    }}>
+      <header className="tc-cad-tools">
+        {readout}
+        {!collapsed && ready && <DialogTrigger asChild>
+          <Button type="button" size="icon-xs" variant="ghost" aria-label="全高查看蓝图"><Maximize2/></Button>
+        </DialogTrigger>}
         <Action label={collapsed ? "展开" : "收起"} icon={collapsed ? ChevronDown : ChevronUp}
-          data-testid="toggle-aircraft-blueprint" onClick={() => setCollapsed(v => !v)}/>
-      </div>
-    </header>
-    {!collapsed && <VerticalParametricCad model={project.model} {...{resolved, current}}
-      active={target?.part ?? target?.id ?? selected}
-      onHover={(group, row) => onHoverPart?.(row ? {source: "blueprint", nodeId, group, part: row.id, id: row.id, label: row.name || row.label} : null)}
-      onPick={(group, row) => {
-        setSelected(row.id);
-        pickEntity(project.model, group, row.id);
-        if (nodeId) onSelectNode?.(nodeId, undefined, row.id);
-      }}/>}
+          data-testid="toggle-aircraft-blueprint" aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}/>
+      </header>
+      {!collapsed && !expanded && drawing}
+      <DialogContent className="tc tc-cad-dialog" showCloseButton={false} aria-describedby={undefined}>
+        <header className="tc-cad-tools">
+          <DialogTitle>机身纵剖</DialogTitle>{readout}
+          <DialogClose asChild><Button type="button" variant="ghost" size="icon-xs" aria-label="还原蓝图高度"><Minimize2/></Button></DialogClose>
+        </header>
+        {expanded && drawing}
+      </DialogContent>
+    </Dialog>
   </section></TooltipProvider>;
 }

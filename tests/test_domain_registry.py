@@ -78,3 +78,66 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaisesRegex(InputError, "parametric_cabin_v1"):
                 registry.get(**identity).compile({"physics_profile": "parametric_cabin_v1"}, {})
             self.assertTrue(registry.list_presets("equipment_bay"))
+
+    def test_parametric_4stage_workflow_and_legacy_single_node_compat(self) -> None:
+        """v3 parametric presets project a 4-stage 6-module DAG while preserving legacy 1-node JSON compatibility."""
+        app = WorkflowApplication(builtin_workflow_registry())
+        catalog = app.catalog({})
+        airliner = next(p for p in catalog["presets"] if p["id"] == "preset:airliner-78")
+        self.assertEqual(airliner["domain_title"], "座舱热载荷")
+        self.assertEqual(len(airliner["workflow"]["nodes"]), 6)
+        self.assertEqual(len(airliner["view_projection"]["stages"]), 4)
+        self.assertEqual(len(airliner["view_projection"]["modules"]), 6)
+
+        first_case_id = airliner["default_project"]["scenario_sets"][0]["scenarios"][0]["id"]
+        result = app.calculate({"project": airliner["default_project"], "scenario_id": first_case_id, "single_case_only": True})
+        case = result["cases"][0]
+        for key in ("outer_temp_c", "net_area_m2", "wall_w", "floor_bulkhead_w", "glazing_solar_w", "total_w"):
+            self.assertIn(key, case)
+        self.assertAlmostEqual(
+            case["wall_w"] + case["floor_bulkhead_w"] + case["glazing_solar_w"] + case["internal_w"],
+            case["total_w"],
+            places=6,
+        )
+        for node_id in ("boundary", "geometry", "wall", "floor_bulkhead", "glazing_solar", "balance"):
+            self.assertIn(node_id, case["node_traces"])
+
+        # Legacy 1-node thermal.parametric project continues calculating identically.
+        legacy_project = {
+            **airliner["default_project"],
+            "workflow": {"id": "parametric-cabin", "version": 1, "nodes": [{"id": "balance", "type": "thermal.parametric"}], "edges": [], "strategies": {}},
+        }
+        legacy_result = app.calculate({"project": legacy_project, "scenario_id": first_case_id, "single_case_only": True})
+        self.assertAlmostEqual(legacy_result["cases"][0]["total_w"], case["total_w"], places=6)
+
+        # P1-1: Reject disconnected or cyclic 6-node graphs; normalize shuffled node order into canonical stage order.
+        bad_disconnected = {**airliner["default_project"], "workflow": {**airliner["default_project"]["workflow"], "edges": []}}
+        with self.assertRaisesRegex(InputError, "DAG"):
+            app.plan({"project": bad_disconnected})
+        bad_cyclic = {
+            **airliner["default_project"],
+            "workflow": {
+                **airliner["default_project"]["workflow"],
+                "edges": [*airliner["default_project"]["workflow"]["edges"], {"from": "balance", "to": "boundary"}],
+            },
+        }
+        with self.assertRaisesRegex(InputError, "DAG"):
+            app.plan({"project": bad_cyclic})
+        shuffled = {
+            **airliner["default_project"],
+            "workflow": {
+                **airliner["default_project"]["workflow"],
+                "nodes": list(reversed(airliner["default_project"]["workflow"]["nodes"])),
+            },
+        }
+        plan_out = app.plan({"project": shuffled})
+        self.assertEqual(plan_out["execution_order"], ["boundary", "geometry", "wall", "floor_bulkhead", "glazing_solar", "balance"])
+
+        # P1-2 & P1-3: Reject dangling floor segment_id and verify net_area_m2 reports exact net skin area (< opaque area with ribs).
+        self.assertLess(case["net_area_m2"], sum(r["area_m2"] for r in case["physical_outputs"]["segments"].values()))
+        bad_floor_model = {
+            **airliner["default_project"]["model"],
+            "floors": [{**airliner["default_project"]["model"]["floors"][0], "segment_id": "missing_segment"}],
+        }
+        with self.assertRaisesRegex(InputError, "unknown segment"):
+            app.calculate({"project": {**airliner["default_project"], "model": bad_floor_model}, "scenario_id": first_case_id, "single_case_only": True})

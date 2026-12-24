@@ -573,6 +573,7 @@ function App() {
   const [selected, setSelected] = useState("v2");
   const [sessions, setSessions] = useState({v2: {id: "v2"}});
   const [workflowSessions] = useState(() => new Map());
+  const [sessionSummaries, setSessionSummaries] = useState({});
   const [files, setFiles] = useState({});
   const [openError, setOpenError] = useState("");
   const [opening, setOpening] = useState(false);
@@ -594,6 +595,29 @@ function App() {
   const session = sessions.v2;
   const sessionKey = session.key || session.id;
   const preset = session.preset || presets.find(item => item.key === session.id);
+
+  /** Record live per-project calculation summaries for the L2 Fleet Rail badges and hover cards. @param {string} key @param {object} summary */
+  function updateSessionSummary(key, summary) {
+    setSessionSummaries(old => {
+      const prev = old[key];
+      if (prev?.badgeText === summary.badgeText && prev?.stale === summary.stale && prev?.current === summary.current) return old;
+      return {...old, [key]: summary};
+    });
+  }
+
+  /** Clone the active project (including any unsaved edits) into an independent editable L2 scheme. */
+  function cloneActiveProject() {
+    if (!preset) return;
+    const cached = workflowSessions.get(sessionKey);
+    const source = structuredClone(cached?.history?.present?.project ?? session.project ?? preset.default_project);
+    const cloneKey = "clone-" + crypto.randomUUID();
+    const baseTitle = (files[selected]?.label || preset.title || "方案").replace(/\s*\|\s*v\d+$/, "").replace(/\s*（方案\s*\d+）$/, "");
+    const variantNum = Object.keys(files).filter(k => k.startsWith("clone-")).length + 2;
+    const label = `${baseTitle}（方案 ${variantNum}）`;
+    const entry = {project: source, preset, label, key: cloneKey};
+    setFiles(old => ({...old, [cloneKey]: entry}));
+    activate(cloneKey, entry);
+  }
 
   /** Offer the last saved snapshot separately from the unmodified classic example. @param {string|null} text @param {boolean} update */
   function offerSaved(text, update = false) {
@@ -662,8 +686,12 @@ function App() {
     files,
     selectedId: selected,
     disabled: opening,
+    sessionSummaries,
     onSelect: selectProjectById,
+    onClone: cloneActiveProject,
+    onOpenFile: () => fileControl.current?.click(),
     getSilhouette: item => getDomainUI(item?.domain_id)?.catalogSilhouette?.(item) ?? null,
+    getBreakdown: (item, summary) => getDomainUI(item?.domain_id)?.catalogBreakdown?.(item, summary) ?? null,
   };
   const projectTools = <div className="project-tools">
     <LayoutGrid className="project-plane" size={30} aria-hidden="true"/>
@@ -681,6 +709,7 @@ function App() {
       if (file) openProject(file);
     }}/>
     {preset && <WorkflowWorkbench key={sessionKey} sessionKey={sessionKey} sessions={workflowSessions}
+      onSummaryChange={updateSessionSummary}
       active={!classic} initialProject={session.project} preset={preset} projectTools={projectTools} fleetCatalog={fleetCatalog}/>}
     {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic}
       initialProject={sessions.v1.project} projectTools={projectTools} onStored={offerSaved}/>}

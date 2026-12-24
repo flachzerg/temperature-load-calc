@@ -264,6 +264,7 @@ class ParametricCabinRun:
         sankey = [{"source": "ambient", "target": item["id"], "value_w": item["heat_w"]} for item in applied]
         return {
             "scenario_id": str(_value(scenario, "id", _value(scenario, "scenario_id", "case"))),
+            "outer_temp_c": outer_temp,
             "scenario": scenario if isinstance(scenario, Mapping) else asdict(scenario) if hasattr(scenario, "__dataclass_fields__") else repr(scenario),
             "physical_outputs": physical_outputs, "applied_contributions": applied, "excluded": excluded,
             "final_totals": final_totals, "node_traces": node_traces, "sankey": sankey,

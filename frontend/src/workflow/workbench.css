@@ -463,7 +463,8 @@
   grid-column: auto; border-left: 1px solid var(--workflow-border); box-shadow: -8px 0 28px #192c3322;
 }
 @media (max-width: 848px) {
-  .workflow-execution { position: relative; grid-template-columns: 36px minmax(0, 1fr); }
+  .workflow-execution,
+  .workflow-execution[data-has-blueprint=true] { position: relative; grid-template-columns: 36px minmax(0, 1fr); }
   .workflow-execution[data-collapsed=false] .workflow-case-list { position: absolute; z-index: 10; inset: 0 auto 0 0; width: 300px; box-shadow: 4px 0 18px #192c3317; }
 }
 @media (max-width: 1160px) {

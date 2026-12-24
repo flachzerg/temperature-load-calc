@@ -2,26 +2,24 @@
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  border: 1px solid #163d56;
+  border: 1px solid #1e3748;
   margin: clamp(8px, 1.5cqi, 14px);
-  border-radius: 9px;
+  border-radius: 7px;
   overflow: hidden;
   background:
-    linear-gradient(90deg, #5ed4e01c 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(0deg, #5ed4e01c 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(90deg, #5ed4e00c 1px, transparent 1px) 0 0 / 12px 12px,
-    linear-gradient(0deg, #5ed4e00c 1px, transparent 1px) 0 0 / 12px 12px,
-    radial-gradient(ellipse at 50% 24%, #133c58 0%, #0a2234 72%, #071927 100%);
-  color: #cbe9f2;
-  box-shadow: inset 0 1px 0 #7dd3fc24, 0 4px 14px #091d2b1c;
+    linear-gradient(90deg, #94a3b812 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(0deg, #94a3b812 1px, transparent 1px) 0 0 / 32px 32px,
+    #0d2230;
+  color: #e6edf3;
   user-select: none;
 }
 
-.left-rail-blueprint .cad-blueprint {
+.left-rail-blueprint .cad-blueprint,
+.tno-cad-inset .cad-blueprint {
   margin: 0;
   border: 0;
   border-radius: 0;
-  box-shadow: inset 0 1px 0 #7dd3fc1a;
+  box-shadow: none;
   height: 100%;
 }
 
@@ -30,11 +28,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 32px;
-  padding: 4px 8px;
-  border-bottom: 1px solid #38bdf828;
-  background: linear-gradient(90deg, #103248, #143c55 50%, #103248);
-  font-size: 11.5px;
+  min-height: 26px;
+  padding: 2px 7px;
+  border-bottom: 1px solid #94a3b824;
+  background: #0b1c28;
+  font-size: 11px;
 }
 
 .cad-blueprint.is-collapsed .cad-bp-bar { border-bottom: 0; }
@@ -86,8 +84,8 @@
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  height: 310px;
-  padding: 4px 4px 6px;
+  height: 116px;
+  padding: 2px 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -95,7 +93,7 @@
 }
 
 .cad-blueprint[data-cad-expanded=true] .cad-bp-viewport {
-  height: 100%;
+  height: 230px;
 }
 
 .cad-bp-svg {

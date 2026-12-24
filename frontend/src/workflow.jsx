@@ -3,7 +3,7 @@ import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
 import {getDomainUI} from "./workbench/domainUI";
-import {GenericProductionLines, TnoProductionRail} from "./workbench/production";
+import {FleetRail, TnoProductionRail} from "./workbench/production";
 import {useResolvedModel} from "./workbench/state/usePreview";
 import {GenericDomainPanels, GenericCases, GenericEnvelope, joinResults} from "./workbench/views/GenericDomainPanels";
 import {strategyFieldSpecs} from "./workflow/strategy/strategyModel";
@@ -347,13 +347,12 @@ function prepareDraft(graph, entries) {
 }
 
 /** Mount one editor and retain its document and calculation baseline by instance. @param {object} props */
-export function WorkflowWorkbench({active, initialProject, projectTools, preset, sessionKey, sessions, fleetCatalog}) {
+export function WorkflowWorkbench({active, initialProject, projectTools, preset, sessionKey, sessions, fleetCatalog, onSummaryChange}) {
   const metadata = useMemo(() => ({...preset, parameter_catalog: adaptParameterCatalog(preset.parameter_catalog)}), [preset]);
   const ui = getDomainUI(preset.domain_id);
   const generic = !metadata.parameter_catalog;
   const projection = metadata.view_projection;
   const Overview = ui.overview;
-  const ProductionLines = ui.productionLines;
   const EnvelopeView = ui.envelopeView;
   const CaseList = generic ? GenericCases : Cases;
   const [mode, setMode] = useState("studio");
@@ -579,7 +578,17 @@ export function WorkflowWorkbench({active, initialProject, projectTools, preset,
     const node = draft?.nodes.find(n => n.id === id);
     if (!node) return;
     if (generic) {
-      setSidebarTab(part && ui.entityEditors ? "geometry" : "trace");
+      if (ui.entityEditors) {
+        const editorByType = {
+          "parametric.geometry": "geometry",
+          "parametric.glazing_solar": "geometry",
+          "parametric.wall": "layer_stack",
+          "parametric.floor_bulkhead": "floor",
+        };
+        setSidebarTab(part ? "geometry" : editorByType[node.type] || "trace");
+      } else {
+        setSidebarTab("trace");
+      }
       return;
     }
     const category = categoryForModule(moduleForNode(node.type, port));
@@ -749,15 +758,20 @@ export function WorkflowWorkbench({active, initialProject, projectTools, preset,
     current={drawingCase} {...{project, stale}}
     onSelectNode={(id, port, part) => selectNode(id, port, part)}
     onHoverPart={setBlueprintHover}/>;
+  useEffect(() => {
+    if (!onSummaryChange || !sessionKey) return;
+    const metric = projection?.metrics?.[0];
+    const rawVal = metric ? drawingCase?.[metric.key] : drawingCase?.total_w;
+    const badgeText = Number.isFinite(rawVal)
+      ? (!metric || metric.unit === "W" ? formatWatts(rawVal) : formatValue(rawVal, 2) + (metric.unit ? " " + metric.unit : ""))
+      : "";
+    onSummaryChange(sessionKey, {current: drawingCase, stale, badgeText});
+  }, [onSummaryChange, sessionKey, drawingCase, stale, projection]);
   const railExtremes = useMemo(() => !generic ? envelopeExtremes(cases) : run?.envelope_summary?.extremes || {}, [generic, cases, run]);
   const railExtremeLabels = useMemo(() => !generic ? extremeLabels
     : Object.fromEntries((projection?.extremes || []).map(item => [item.id, item.label])), [generic, projection]);
-  const productionContent = project && (ProductionLines
-    ? <ProductionLines {...{project, resolved, catalog: metadata, current: drawingCase, stale, busy}}
-        blueprint={blueprintElement} onCommitProject={commitProject} onSelectNode={selectNode}
-        onNavigateEditor={tab => setSidebarTab(tab)} onHoverPart={setBlueprintHover}/>
-    : <GenericProductionLines {...{project, catalog: metadata, current: drawingCase, scenarioSetId, stale, busy}}
-        onCommitProject={commitProject} onSelectNode={selectNode} onNavigateEditor={tab => setSidebarTab(tab)}/>);
+  const fleetContent = fleetCatalog ? <FleetRail {...fleetCatalog} activeOverview={blueprintElement}/>
+    : blueprintElement;
   const casesContent = <CaseList embedded view={projection} {...{cases, current, collapsed, project, scenarioSetId, busy}}
     onSwitch={id => { edit({type: "edit", project, scenarioSetId: id, compare}); calculate(project, id, compare); }}
     onChoose={chooseCase} onToggle={toggleLeft} notify={setNotice}/>;
@@ -829,7 +843,7 @@ export function WorkflowWorkbench({active, initialProject, projectTools, preset,
           <TnoProductionRail collapsed={collapsed} onToggle={toggleLeft} railTab={railTab} onRailTabChange={setRailTab}
             cases={cases} current={drawingCase} view={projection} generic={generic} stale={stale} busy={busy}
             onChooseCase={chooseCase} extremes={railExtremes} extremeLabels={railExtremeLabels}
-            fleetCatalog={fleetCatalog} productionContent={productionContent} casesContent={casesContent}/>
+            fleetContent={fleetContent} casesContent={casesContent}/>
           <div className="workflow-main" role={active ? "main" : undefined} data-selected-node={selected} data-selected-port={selectedPort}>
             <Canvas projection={projection} generic={generic} moduleIcon={ui.moduleIcon || (!generic ? BlueprintMini : undefined)}
               {...{project, scenarioSetId, compare, serializePayload, draft, core, catalog, current: drawingCase, traces,

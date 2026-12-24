@@ -1,5 +1,6 @@
 import "./tno-rail.css";
 
+export {FleetRail} from "./FleetRail";
 export {TnoSegmentedMeter} from "./TnoSegmentedMeter";
 export {TnoSlotGrid} from "./TnoSlotGrid";
 export {TnoStepControl} from "./TnoStepControl";

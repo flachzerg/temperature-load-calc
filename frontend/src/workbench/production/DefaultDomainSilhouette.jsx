@@ -1,60 +1,38 @@
 import React from "react";
 
-/** Draw a manifest-driven CAD wireframe variant (enclosure, layered stack, or condition waveform). @param {object} props */
-export function DefaultDomainSilhouette({preset, rows, variant = "chassis"}) {
-  const ports = Math.min(12, preset?.node_catalog?.length ?? preset?.default_project?.workflow?.nodes?.length ?? 0);
-  const modules = Math.min(8, rows?.length ?? preset?.entity_schemas?.length ?? 0);
-  if (variant === "stack") {
-    const count = Math.max(2, Math.min(6, modules || 3));
-    const totalW = 92;
-    const gap = 3;
-    const w = (totalW - gap * (count - 1)) / count;
-    return <svg className="tno-chassis" viewBox="0 0 150 104" aria-hidden="true" fill="none"
-      stroke="currentColor" strokeWidth="1" strokeLinejoin="round" strokeLinecap="round">
-      <path opacity=".42" strokeDasharray="4 3" d="M10 18h130M10 86h130M75 8v88"/>
-      {Array.from({length: count}, (_, i) => {
-        const x = 28 + i * (w + gap);
-        const odd = i % 2 === 1;
-        return <g key={i} opacity={rows?.[i]?.enabled === false ? .35 : 1}>
-          <rect x={x} y="22" width={w} height="60" fill={odd ? "#28d7b820" : "#0b2430"} stroke={odd ? "var(--tno-cyan)" : "currentColor"}/>
-          {odd && <path opacity=".65" d={`M${x + 3} 30l${w - 6} 12M${x + 3} 48l${w - 6} 12M${x + 3} 66l${w - 6} 12`}/>}
-        </g>;
-      })}
-      <path stroke="var(--tno-cyan)" d="M12 52h12m-4-4 4 4-4 4M126 52h12m-4-4 4 4-4 4"/>
-    </svg>;
-  }
-  if (variant === "wave") {
-    const count = Math.max(2, Math.min(6, modules || 3));
-    return <svg className="tno-chassis" viewBox="0 0 150 104" aria-hidden="true" fill="none"
-      stroke="currentColor" strokeWidth="1" strokeLinejoin="round" strokeLinecap="round">
-      <path opacity=".4" strokeDasharray="3 3" d="M18 24h116M18 52h116M18 80h116"/>
-      <path d="M18 14v70h118"/>
-      <path stroke="var(--tno-cyan)" strokeWidth="1.4" d="M24 72 C46 72 54 28 76 34 C98 40 106 62 128 24"/>
-      {Array.from({length: count}, (_, i) => {
-        const cx = 30 + (i / Math.max(1, count - 1)) * 94;
-        const cy = 70 - (i % 2 === 0 ? 12 + i * 7 : 38 - i * 3);
-        return <circle key={i} cx={cx} cy={cy} r="3" fill="#071820" stroke="var(--tno-cyan)" strokeWidth="1.2"/>;
-      })}
-    </svg>;
-  }
-  const pitch = 40 / Math.max(1, modules);
-  return <svg className="tno-chassis" viewBox="0 0 150 104" aria-hidden="true" fill="none"
-    stroke="currentColor" strokeWidth="1" strokeLinejoin="round" strokeLinecap="round">
-    <path opacity=".48" strokeDasharray="4 3" d="M6 49h138M76 4v96M8 85l55-32h73"/>
-    <path opacity=".7" d="M17 82v13m72-13v13M14 91h78M14 94l6-6m66 6 6-6M95 85l42-24m-43 21 3 6m37-30 4 6"/>
-    <path fill="#122f39" d="M17 31 57 8h72L89 31Z"/>
-    <path fill="#0b2029" d="M89 31 129 8v51L89 82Z"/>
-    <path fill="#071820" d="M17 31h72v51H17Z"/>
-    <path d="M20 34h66v45H20ZM24 36v41m58-41v41M22 84h9m44 0h9"/>
-    <g opacity=".75">{Array.from({length: 9}, (_, i) => <path key={i}
-      d={`M${32 + i * 6} 27l25-14m${39 - i * 2} ${22 - i * 2.3}v37`}/>)}</g>
-    <g transform="translate(27 37)">{Array.from({length: modules}, (_, i) =>
-      <g key={i} transform={`translate(0 ${i * pitch})`} opacity={rows?.[i]?.enabled === false ? .35 : 1}>
-        <rect width="40" height={pitch - 1.6} rx=".8"/>
-        <path d={`M4 ${(pitch - 1.6) / 2}h17m5 0h3`}/>
-        <circle cx="35" cy={(pitch - 1.6) / 2} r="1" fill="var(--tno-cyan)" stroke="none"/>
-      </g>)}</g>
-    <g stroke="var(--tno-cyan)">{Array.from({length: ports}, (_, i) =>
-      <circle key={i} cx={72 + (i % 2) * 6} cy={40 + Math.floor(i / 2) * 6.5} r="1.85"/>)}</g>
+/** Draw a finned enclosure on three isometric planes, with a port for each visible graph node. @param {object} props */
+export function DefaultDomainSilhouette({preset}) {
+  const nodes = preset?.default_project?.workflow?.nodes ?? preset?.workflow?.nodes ?? preset?.node_catalog;
+  const ports = Math.max(1, Math.min(6, nodes?.length ?? 4));
+  return <svg className="tno-chassis" viewBox="0 0 224 128" aria-hidden="true" fill="none"
+    stroke="#94a3b8" strokeWidth="0.9" strokeLinejoin="round" strokeLinecap="round">
+    <g stroke="#64748b" strokeWidth="0.7" strokeDasharray="12 3 2 3">
+      <path vectorEffect="non-scaling-stroke" d="M34 92 190 2M33 18 191 109M112 2v124"/>
+    </g>
+    <g stroke="#e6edf3" strokeWidth="1.6">
+      <path vectorEffect="non-scaling-stroke" d="M48 46 116 6.76 176 41.38V81.38L108 120.62 48 86Z"/>
+      <path vectorEffect="non-scaling-stroke" d="M48 46 108 80.62 176 41.38M108 80.62v40"/>
+    </g>
+    <g transform="matrix(1 .577 1 -.577 48 46)">
+      <rect x="4" y="4" width="52" height="60" rx="2"/>
+      {[[7, 7], [53, 7], [7, 61], [53, 61], [30, 7], [30, 61]].map(([x, y]) =>
+        <circle key={x + "-" + y} cx={x} cy={y} r="1.35"/>)}
+      {Array.from({length: 8}, (_, i) => <rect key={i} x="12" y={12 + 3 * i} width="22" height="1.2" rx=".6"/>)}
+      <path d="M36 41h14v15H36zM39 45h8m-8 4h8m-8 3h4"/>
+    </g>
+    <g transform="matrix(1 -.577 0 1 108 80.62)">
+      <rect x="3" y="3" width="62" height="33" rx="2"/>
+      {Array.from({length: 12}, (_, i) => <path key={i} transform={`translate(${5 + i * 5} 5)`}
+        d="M0 27V0l3 3v26l-3-2M3 3h2"/>)}
+      <path d="M0 37h68l5 3H5l-5-3M5 40v2h68v-2M9 38.5h5m44 0h5"/>
+    </g>
+    <g transform="matrix(1 .577 0 1 48 46)">
+      <rect x="3" y="3" width="54" height="34" rx="2"/>
+      <path d="M9 8h18v10H9zM33 8h18v10H33zM12 11h12m-12 3h8m16-3h12m-12 3h8"/>
+      {[[6, 6], [54, 6], [6, 34], [54, 34]].map(([x, y]) => <circle key={x + "-" + y} cx={x} cy={y} r="1"/>)}
+      {Array.from({length: ports}, (_, i) => <g key={i} transform={`translate(${6 + (i + .5) * 48 / ports} 27)`}>
+        <circle r="3.5"/><circle r="1.7"/><path d="M0-3.5v1.8"/>
+      </g>)}
+    </g>
   </svg>;
 }

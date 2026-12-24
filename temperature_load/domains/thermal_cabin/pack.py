@@ -26,7 +26,63 @@ from .reports import historical_export
 
 PARAMETRIC_ID = "parametric-cabin"
 PARAMETRIC_NODE = "thermal.parametric"
-PARAMETRIC_COLUMNS = [("scenario_id", "工况 ID", ""), ("label", "工况", ""), ("total_w", "总热载荷", "W")]
+PARAMETRIC_STAGE_SPECS = (
+    ("boundary", "parametric.boundary", "边界与工况", "boundary", "outer_temp_c", "°C"),
+    ("geometry", "parametric.geometry", "机身几何与站位", "geometry", "net_area_m2", "m²"),
+    ("wall", "parametric.wall", "外壁层栈与框桁", "structure", "wall_w", "W"),
+    ("floor_bulkhead", "parametric.floor_bulkhead", "气密地板与端隔板", "structure", "floor_bulkhead_w", "W"),
+    ("glazing_solar", "parametric.glazing_solar", "透明面与太阳辐射", "glazing", "glazing_solar_w", "W"),
+    ("balance", "parametric.balance", "多温区热平衡", "loads", "total_w", "W"),
+)
+PARAMETRIC_NODE_TYPES = {node_type for _, node_type, *_ in PARAMETRIC_STAGE_SPECS}
+PARAMETRIC_EDGES = (
+    {"from": "boundary", "to": "geometry"},
+    {"from": "geometry", "to": "wall"},
+    {"from": "geometry", "to": "floor_bulkhead"},
+    {"from": "geometry", "to": "glazing_solar"},
+    {"from": "wall", "to": "balance"},
+    {"from": "floor_bulkhead", "to": "balance"},
+    {"from": "glazing_solar", "to": "balance"},
+)
+PARAMETRIC_METRICS = [
+    ("total_w", "总热载荷", "W"),
+    ("wall_w", "外壁与框桁", "W"),
+    ("floor_bulkhead_w", "地板与隔板", "W"),
+    ("glazing_solar_w", "透明面与太阳", "W"),
+]
+PARAMETRIC_COLUMNS = [
+    ("scenario_id", "工况 ID", ""),
+    ("label", "工况", ""),
+    ("outer_temp_c", "边界外温", "°C"),
+    ("wall_w", "外壁与框桁", "W"),
+    ("floor_bulkhead_w", "地板与隔板", "W"),
+    ("glazing_solar_w", "透明面与太阳", "W"),
+    ("total_w", "总热载荷", "W"),
+]
+
+
+def _parametric_node_specs() -> list[Row]:
+    """Build catalog NodeSpec dictionaries for the 4-stage parametric flow plus legacy balance alias."""
+    specs = []
+    for _, node_type, title, category, out_name, out_unit in PARAMETRIC_STAGE_SPECS:
+        item = NodeSpec(node_type, title, category, out_name).to_dict()
+        item["outputs"] = [{"name": out_name, "label": title, "unit": out_unit}]
+        specs.append(item)
+    legacy = NodeSpec(PARAMETRIC_NODE, "多温区热平衡", "loads", "total_w").to_dict()
+    legacy["outputs"] = [{"name": "total_w", "label": "总热载荷", "unit": "W"}]
+    specs.append(legacy)
+    return specs
+
+
+def _parametric_default_graph() -> Row:
+    """Return the canonical 4-stage, 6-module left-to-right DAG for parametric cabin projects."""
+    return {
+        "id": PARAMETRIC_ID,
+        "version": 1,
+        "nodes": [{"id": node_id, "type": node_type} for node_id, node_type, *_ in PARAMETRIC_STAGE_SPECS],
+        "edges": [dict(edge) for edge in PARAMETRIC_EDGES],
+        "strategies": {},
+    }
 
 
 def parametric_available() -> bool:
@@ -36,12 +92,25 @@ def parametric_available() -> bool:
 
 def parametric_catalog() -> Row:
     """Build genuine v3 projects from the optional model factories and public conditions."""
-    view = projection(["热平衡"], [(1, "balance", "多温区热平衡", [PARAMETRIC_NODE])],
-                      PARAMETRIC_COLUMNS[-1:], PARAMETRIC_COLUMNS,
-                      [("maximum", "最大负荷", "total_w", "max"), ("minimum", "最小负荷", "total_w", "min")],
-                      ["csv", "json"], view_projection()["ui_slots"])
-    spec = NodeSpec(PARAMETRIC_NODE, "多温区热平衡", "loads", "total").to_dict()
-    result = {"physics_profile": PARAMETRIC, "node_catalog": [spec], "entity_schemas": [],
+    view = projection(
+        ["工况边界", "几何", "分项换热", "热平衡"],
+        [
+            (1, "boundary", "边界与工况", ["parametric.boundary"]),
+            (2, "geometry", "机身几何与站位", ["parametric.geometry"]),
+            (3, "wall", "外壁层栈与框桁", ["parametric.wall"]),
+            (3, "floor_bulkhead", "气密地板与端隔板", ["parametric.floor_bulkhead"]),
+            (3, "glazing_solar", "透明面与太阳辐射", ["parametric.glazing_solar"]),
+            (4, "balance", "多温区热平衡", ["parametric.balance", PARAMETRIC_NODE]),
+        ],
+        PARAMETRIC_METRICS,
+        PARAMETRIC_COLUMNS,
+        [("maximum", "最大负荷", "total_w", "max"), ("minimum", "最小负荷", "total_w", "min")],
+        ["csv", "json"],
+        view_projection()["ui_slots"],
+    )
+    specs = _parametric_node_specs()
+    spec_by_type = {item["type"]: item for item in specs}
+    result = {"physics_profile": PARAMETRIC, "node_catalog": specs, "entity_schemas": [],
               "view_projection": view, "presets": []}
     if not parametric_available():
         return {**result, "diagnostics": ["parametric_cabin_v1 尚未就绪，需要 parametric_run 与 presets 模块"]}
@@ -64,8 +133,7 @@ def parametric_catalog() -> Row:
                                        required="None" not in str(field.type)))
         result["entity_schemas"].append(EntitySchema(key, label, tuple(columns)).to_dict())
     handoff = load_project(DEMO_PATH.with_name("handoff_cabin_20261220.json"))
-    graph = {"id": PARAMETRIC_ID, "version": 1, "nodes": [{"id": "balance", "type": PARAMETRIC_NODE}],
-             "edges": [], "strategies": {}}
+    graph = _parametric_default_graph()
     # The single-zone case uses the published free-stream conditions in example_3_1.
     textbook = [{"id": "supersonic", "name": "教材例 3-1 飞行条件", "scenarios": [
         {"id": "cruise", "label": "超声速巡航", "mach": 1.67, "altitude_m": 15000,
@@ -79,8 +147,9 @@ def parametric_catalog() -> Row:
         project = {"schema_version": 3, "domain_id": "thermal_cabin", "physics_profile": PARAMETRIC,
                    "model": json.loads(json.dumps(model.to_dict())), "workflow": deepcopy(graph),
                    "scenario_sets": deepcopy(groups)}
+        enriched_nodes = [{**spec_by_type[node["type"]], **node, "enabled": True} for node in graph["nodes"]]
         result["presets"].append({"id": model.id, "title": label, "schema_version": 3, "workflow": {
-            **deepcopy(graph), "nodes": [{**spec, **graph["nodes"][0], "enabled": True}]}, "default_project": project,
+            **deepcopy(graph), "nodes": enriched_nodes}, "default_project": project,
             "default_scenario_set_id": project["scenario_sets"][0]["id"]})
     return result
 
@@ -98,12 +167,52 @@ class ParametricAdapter:
 
         self.project, self.workflow = project, workflow
         graph = WorkflowDefinition.from_dict(workflow)
-        if len(graph.nodes) != 1 or graph.nodes[0]["type"] != PARAMETRIC_NODE or graph.edges or graph.strategies:
-            raise InputError("Expected one parametric balance node with no external edges or strategy overrides")
-        self.node = graph.nodes[0]
-        if self.node.get("enabled", True) is not True:
-            raise InputError("The parametric balance node is required")
-        self.run = ParametricCabinRun(ParametricCabinModel.from_dict(project["model"]))
+        if graph.strategies:
+            raise InputError("该参数化求解器不支持外部策略覆写")
+        legacy_single = len(graph.nodes) == 1 and graph.nodes[0]["type"] == PARAMETRIC_NODE and not graph.edges
+        stage_types = [node["type"] for node in graph.nodes]
+        canonical_stages = (
+            len(graph.nodes) == len(PARAMETRIC_STAGE_SPECS)
+            and set(stage_types) == PARAMETRIC_NODE_TYPES
+            and len(set(stage_types)) == len(PARAMETRIC_STAGE_SPECS)
+        )
+        if not (legacy_single or canonical_stages):
+            raise InputError("Expected canonical 4-stage parametric workflow or legacy single parametric balance node")
+        if any(node.get("enabled", True) is not True for node in graph.nodes):
+            raise InputError("All parametric workflow stages are required")
+        if canonical_stages:
+            node_by_type = {node["type"]: node for node in graph.nodes}
+            id_by_type = {t: n["id"] for t, n in node_by_type.items()}
+            expected_edges = {
+                (id_by_type["parametric.boundary"], id_by_type["parametric.geometry"]),
+                (id_by_type["parametric.geometry"], id_by_type["parametric.wall"]),
+                (id_by_type["parametric.geometry"], id_by_type["parametric.floor_bulkhead"]),
+                (id_by_type["parametric.geometry"], id_by_type["parametric.glazing_solar"]),
+                (id_by_type["parametric.wall"], id_by_type["parametric.balance"]),
+                (id_by_type["parametric.floor_bulkhead"], id_by_type["parametric.balance"]),
+                (id_by_type["parametric.glazing_solar"], id_by_type["parametric.balance"]),
+            }
+            actual_edges = [(edge["from"].partition(".")[0], edge["to"].partition(".")[0]) for edge in graph.edges]
+            if len(actual_edges) != len(expected_edges) or set(actual_edges) != expected_edges:
+                raise InputError("Parametric 4-stage workflow edges do not match the canonical DAG topology")
+            self.nodes = [node_by_type[node_type] for _, node_type, *_ in PARAMETRIC_STAGE_SPECS]
+        else:
+            self.nodes = list(graph.nodes)
+        self.node = next((n for n in self.nodes if n["type"] in ("parametric.balance", PARAMETRIC_NODE)), self.nodes[-1])
+        self.legacy_single = legacy_single
+        model = ParametricCabinModel.from_dict(project["model"])
+        segment_ids = {seg.id for seg in model.segments}
+        zone_ids = {z.id for z in model.zones}
+        for seg in model.segments:
+            if seg.zone_id not in zone_ids:
+                raise InputError(f"Segment {seg.id!r} references unknown zone {seg.zone_id!r}")
+        for floor in model.floors:
+            if floor.segment_id not in segment_ids:
+                raise InputError(f"Floor {floor.id!r} references unknown segment {floor.segment_id!r}")
+        for window in model.windows:
+            if window.segment_id not in segment_ids:
+                raise InputError(f"Window {window.id!r} references unknown segment {window.segment_id!r}")
+        self.run = ParametricCabinRun(model)
         self.lengths = segment_lengths(self.run.model)
 
     def plan(self, **options: Any) -> Row:
@@ -114,25 +223,121 @@ class ParametricAdapter:
         if options.get("validation_mode") == "observed":
             for row in rows:
                 self.execute_case(row)
-        order = [self.node["id"]]
+        order = [node["id"] for node in self.nodes]
         report = {"valid": True, "warnings": [], "errors": [], "execution_order": order,
-                  "branch_states": {order[0]: "active"}}
-        return {**report, "plan": {**report, **self.run.plan(), "nodes": [self.node],
-                                     "stages": [{"id": "stage-1", "node_ids": order}]}}
+                  "branch_states": {node_id: "active" for node_id in order}}
+        if self.legacy_single:
+            stages = [{"id": "stage-1", "node_ids": order}]
+        else:
+            by_type = {node["type"]: node["id"] for node in self.nodes}
+            stages = [
+                {"id": "stage-1", "node_ids": [by_type["parametric.boundary"]]},
+                {"id": "stage-2", "node_ids": [by_type["parametric.geometry"]]},
+                {"id": "stage-3", "node_ids": [by_type["parametric.wall"], by_type["parametric.floor_bulkhead"], by_type["parametric.glazing_solar"]]},
+                {"id": "stage-4", "node_ids": [by_type["parametric.balance"]]},
+            ]
+        return {**report, "plan": {**report, **self.run.plan(), "nodes": self.nodes, "stages": stages}}
 
     def execute_case(self, scenario: Row) -> Row:
-        """Keep individual entity traces and publish a selectable aggregate node."""
+        """Keep individual entity traces and publish real per-stage module metrics and traces."""
         case = self.run.execute_case(scenario)
         records = {}
         for item in case["node_traces"]:
             key = item["node_id"]
             records[key] = {**item, "node_type": key.partition(":")[0], "formula_text": item["formula"],
                             "formula_mathml": mathml(item["formula"])}
-        total = case["final_totals"]["total_w"]
-        key = self.node["id"]
-        records[key] = {"node_id": key, "node_type": self.node["type"], "formula_text": "Q = Σ Q_i",
-                        "formula_mathml": mathml("Q = Σ Q_i"), "outputs": [{"name": "total_w", "value": total, "unit": "W"}]}
-        return {**case, "label": scenario.get("label", scenario["id"]), "total_w": total, "node_traces": records}
+        phys = case.get("physical_outputs", {})
+        seg_rows = list(phys.get("segments", {}).values())
+        floor_rows = list(phys.get("floors_by_id", {}).values())
+        part_rows = list(phys.get("partitions_by_id", {}).values())
+        win_rows = list(phys.get("windows_by_id", {}).values())
+        int_rows = list(phys.get("internal_loads_by_id", {}).values())
+
+        wall_w = sum(float(r.get("heat_w", 0.0)) for r in seg_rows)
+        floor_w = sum(float(r.get("heat_w", 0.0)) for r in floor_rows if r.get("status") == "solved")
+        bulkhead_w = sum(float(sum(r.get("contributions", {}).values())) for r in part_rows)
+        floor_bulkhead_w = floor_w + bulkhead_w
+        glazing_solar_w = sum(float(r.get("heat_w", 0.0)) for r in win_rows)
+        internal_w = sum(float(r.get("heat_w", 0.0)) for r in int_rows)
+        net_area_m2 = sum(float(r.get("net_skin_area_m2", r.get("area_m2", 0.0))) for r in seg_rows)
+        opaque_area_m2 = sum(float(r.get("area_m2", 0.0)) for r in seg_rows)
+        outer_temp_c = float(case.get("outer_temp_c", scenario.get("skin_c", scenario.get("ambient_c", 0.0))))
+        total = float(case["final_totals"]["total_w"])
+
+        node_by_type = {node["type"]: node["id"] for node in self.nodes}
+        stage_traces = {
+            "parametric.boundary": (
+                "T_ext = T_skin 或 T_rec(Ma)",
+                [{"name": "ambient_c", "label": "环境温度", "value": scenario.get("ambient_c"), "unit": "°C"},
+                 {"name": "altitude_m", "label": "高度", "value": scenario.get("altitude_m"), "unit": "m"},
+                 {"name": "mach", "label": "马赫数", "value": scenario.get("mach", 0.0), "unit": ""}],
+                [{"name": "outer_temp_c", "label": "边界外温", "value": outer_temp_c, "unit": "°C"}],
+            ),
+            "parametric.geometry": (
+                "A_skin = Σ A_seg,skin",
+                [{"name": "frame_count", "label": "隔框总数", "value": len(self.run.model.frames), "unit": ""},
+                 {"name": "segment_count", "label": "舱段总数", "value": len(self.run.model.segments), "unit": ""},
+                 {"name": "zone_count", "label": "温区总数", "value": len(self.run.model.zones), "unit": ""},
+                 {"name": "opaque_area_m2", "label": "不透明外壁总面积（含框桁）", "value": opaque_area_m2, "unit": "m²"}],
+                [{"name": "net_area_m2", "label": "净蒙皮面积", "value": net_area_m2, "unit": "m²"}],
+            ),
+            "parametric.wall": (
+                "Q_wall = Σ (Q_skin + Q_rib)",
+                [{"name": seg_id, "label": seg_id, "value": float(row.get("heat_w", 0.0)), "unit": "W"}
+                 for seg_id, row in phys.get("segments", {}).items()],
+                [{"name": "wall_w", "label": "外壁与框桁传热", "value": wall_w, "unit": "W"}],
+            ),
+            "parametric.floor_bulkhead": (
+                "Q_fb = Σ Q_floor + Σ Q_bulkhead",
+                [{"name": "floor_w", "label": "气密地板传热", "value": floor_w, "unit": "W"},
+                 {"name": "bulkhead_w", "label": "端隔板传热", "value": bulkhead_w, "unit": "W"}],
+                [{"name": "floor_bulkhead_w", "label": "地板与隔板合计", "value": floor_bulkhead_w, "unit": "W"}],
+            ),
+            "parametric.glazing_solar": (
+                "Q_glz = Σ (U A ΔT + q_s A_opt τ)",
+                [{"name": win_id, "label": win_id, "value": float(row.get("heat_w", 0.0)), "unit": "W"}
+                 for win_id, row in phys.get("windows_by_id", {}).items()],
+                [{"name": "glazing_solar_w", "label": "透明面与太阳合计", "value": glazing_solar_w, "unit": "W"}],
+            ),
+            "parametric.balance": (
+                "Q_total = Q_wall + Q_fb + Q_glz + Q_int",
+                [{"name": "wall_w", "label": "外壁与框桁", "value": wall_w, "unit": "W"},
+                 {"name": "floor_bulkhead_w", "label": "地板与隔板", "value": floor_bulkhead_w, "unit": "W"},
+                 {"name": "glazing_solar_w", "label": "透明面与太阳", "value": glazing_solar_w, "unit": "W"},
+                 {"name": "internal_w", "label": "内部负荷", "value": internal_w, "unit": "W"}],
+                [{"name": "total_w", "label": "总热载荷", "value": total, "unit": "W"}],
+            ),
+        }
+        for node_type, (formula, inputs_list, outputs_list) in stage_traces.items():
+            nid = node_by_type.get(node_type)
+            if nid:
+                records[nid] = {
+                    "node_id": nid,
+                    "node_type": node_type,
+                    "formula_text": formula,
+                    "formula_mathml": mathml(formula),
+                    "inputs": inputs_list,
+                    "outputs": outputs_list,
+                }
+        if self.legacy_single:
+            key = self.node["id"]
+            records[key] = {"node_id": key, "node_type": self.node["type"], "formula_text": "Q = Σ Q_i",
+                            "formula_mathml": mathml("Q = Σ Q_i"),
+                            "outputs": [{"name": "total_w", "value": total, "unit": "W"}]}
+        return {
+            **case,
+            "label": scenario.get("label", scenario["id"]),
+            "outer_temp_c": outer_temp_c,
+            "net_area_m2": net_area_m2,
+            "wall_w": wall_w,
+            "floor_w": floor_w,
+            "bulkhead_w": bulkhead_w,
+            "floor_bulkhead_w": floor_bulkhead_w,
+            "glazing_solar_w": glazing_solar_w,
+            "internal_w": internal_w,
+            "total_w": total,
+            "node_traces": records,
+        }
 
     def compare_case(self, scenario: Row, request: Row | None, active: Row) -> Row | None:
         """Reject unsupported strategy selectors instead of comparing identical models."""

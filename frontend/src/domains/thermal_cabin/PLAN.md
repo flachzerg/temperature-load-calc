@@ -12,3 +12,15 @@
 按审查清单先补前端回归，再对照求解器核实净空、参考框和绝对站位。剖面单列等效热阻，纵向蓝图按元数据分栏并为同框隔板划分独立热区。两种蓝图都要验证空模型。
 
 共用工作台按实例保存编辑历史，通用文本保留业务标识，策略编辑全程以绑定区分字段。执行七项 JS 测试和 Vite 构建，核对三个发布文件及控件约束。
+
+# Scheme 1 — Track C
+
+Scope follows the approved [workbench design](../../../../openspec/changes/scheme1-unified-fleet-workbench/design.md).
+Keep all changes in this domain. The shell owns historical interactive drawings and fleet state.
+
+1. Extend `thermal.test.mjs` with render, solver-data and interaction checks. Verify failures against the old implementation.
+2. In `production/`, normalize catalog geometry, render one side elevation for both card modes and build the hover readings. Register the hooks in `index.js` and retain prior exports.
+3. Replace only the rail view in `views/DynamicCabinBlueprint.jsx`. Retain the editor ruler, station IDs, entity picks and legacy workflow fallback. Verify compact and enlarged views in Chrome.
+4. Render material sections in `layers/StackSection.jsx` from the existing clearance preview. Scope drafting styles in `thermal-domain.css`. Verify compression, blank gaps, fin dimensions and layer focus.
+
+Run `node frontend/src/domains/thermal_cabin/thermal.test.mjs` from the repository root, also with `PLAYWRIGHT_CORE_PATH` and `CHROME_PATH` set for the mounted test. Verify the domain diff and leave unrelated work untouched.

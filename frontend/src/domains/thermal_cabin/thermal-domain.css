@@ -26,13 +26,32 @@
 .tc .tc-heading { justify-content: space-between; }
 .tc .tc-heading strong { font-size: 13px; }
 .tc .tc-heading small { font: 12px var(--tc-mono); color: #5f747d; }
-.tc-overview .tc-heading { padding: 5px 12px; border-bottom: 1px solid #9bd3df33; }
-.tc-overview .cad-bp-readout span { color: #e2f4fa; }
-.tc-overview .tc-heading button, .tc-overview .cad-bp-controls button { color: #dff4ff; width: 22px; height: 22px; padding: 0; }
-.tc-overview .tc-heading button:hover, .tc-overview .cad-bp-controls button:hover { background: #89bdd42e; color: #fff; }
-.tc-rail-cad { flex-direction: column; padding-bottom: 0; }
-.tc-rail-cad .tc-sheet { flex: 1 1 auto; min-height: 0; width: 100%; height: 100%; }
-.tc-rail-legend { width: 100%; padding: 4px 8px; gap: 4px 10px; font-size: 10.5px; justify-content: center; flex: none; }
+.tc.tc-overview, .tc.tc-cad-dialog, .tc .tc-drawing.tc-wall-section { background: #0d2230; color: #e6edf3; }
+.tc.tc-overview { height: 116px; max-height: none; display: grid; grid-template-rows: 24px minmax(0,1fr); }
+.tc.tc-overview[data-collapsed=true] { height: 24px; }
+.tc.tc-cad-dialog {
+  width: min(1100px, 94vw); max-width: none; max-height: 92dvh; padding: 12px;
+  gap: 8px; border-color: #64748b; overflow: auto;
+}
+.tc-cad-tools, .tc-cad-zones { display: flex; align-items: center; gap: 6px; padding-inline: 6px; min-width: 0; }
+.tc.tc-overview .tc-cad-tools { padding: 0 6px; }
+.tc-cad-zones { flex-wrap: wrap; justify-content: center; gap: 12px; font: 13px var(--tc-mono); }
+.tc-cad-tools [data-slot=button] { color: #e6edf3; width: 22px; height: 22px; padding: 0; }
+.tc-cad-tools [data-slot=button]:hover { background: #243f50; }
+.tc-cad-readout { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--tc-mono); }
+.tc-cad-dialog .tc-cad-readout { font-size: 13px; text-align: center; }
+.tc-side-view { display: block; width: 100%; height: 100%; min-height: 0; background: #0d2230; }
+.tc-cad-dialog .tc-side-view { height: auto; }
+.tc-side-view :is(rect,path,ellipse), .tc-wall-section :is(rect,path,circle) { vector-effect: non-scaling-stroke; }
+.tc-cad-pick { cursor: pointer; outline: none; }
+.tc-cad-pick:is(:hover,:focus-visible,[aria-pressed=true]) :is(rect,path) { stroke: #38bdf8; }
+.tc-cad-pick:is(:hover,:focus-visible,[aria-pressed=true]) rect { fill: #38bdf823; }
+.tc .tc-wall-section .tc-sheet { color: #e6edf3; }
+.tc .tc-wall-section .tc-sheet text { font-size: 13px; }
+.tc .tc-wall-section .tc-sheet .tc-section-title { font-size: 15px; font-weight: 600; letter-spacing: 1px; }
+.tc .tc-wall-section .tc-pick:is(:hover,:focus-visible) { filter: none; }
+.tc .tc-wall-section .tc-pick:is(:hover,:focus-visible) .tc-layer { stroke: #38bdf8; }
+.tc .tc-wall-section .tc-layer { transition: none; }
 .tc .tc-drawing {
   overflow: hidden;
   border-radius: 8px;
