@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workflow project v3",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "domain_id",
+    "model",
+    "workflow",
+    "scenario_sets"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 3
+    },
+    "domain_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "physics_profile": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "model_version": {"type": "string"},
+        "frame_stations": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
+        "stringer_stations": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
+        "thermal_defaults": {"type": "object", "additionalProperties": true},
+        "solar_policy": {"type": "object", "additionalProperties": true}
+      },
+      "if": {"required": ["model_version"], "properties": {"model_version": {"const": "vnext-1"}}},
+      "then": {"required": ["id", "name", "revision", "reference_datum_m", "floor_enabled", "materials",
+                            "thermal_defaults", "solar_policy", "frame_stations", "stringer_stations",
+                            "zones", "segments", "partitions", "internal_loads"]},
+      "additionalProperties": true
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "version",
+        "nodes",
+        "edges"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 1
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "minItems": 0
+        },
+        "strategies": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {"enum": ["handoff_compat", "ch3_steady_full", "ch3_transient", "custom"]},
+            "switches": {"type": "object", "additionalProperties": false,
+              "properties": {"wall": {"type": "boolean"}, "floor": {"type": "boolean"},
+                             "partitions": {"type": "boolean"}, "glazing_conduction": {"type": "boolean"},
+                             "solar_radiation": {"type": "boolean"}, "internal_radiation": {"type": "boolean"},
+                             "personnel": {"type": "boolean"}, "equipment": {"type": "boolean"},
+                             "anti_icing": {"type": "boolean"}, "leakage": {"type": "boolean"},
+                             "ventilated_gap": {"type": "boolean"}, "transient": {"type": "boolean"}}},
+            "methods": {"type": "object", "additionalProperties": false,
+              "properties": {"skin_boundary": {"enum": ["handoff_table", "adiabatic_recovery", "adiabatic_radiation_3_68", "coupled_balance_3_67"]},
+                             "exterior_h": {"enum": ["none", "laminar_plate_3_76", "turbulent_plate_3_76p"]},
+                             "interior_h": {"enum": ["direct", "velocity_linear_3_75", "density_corrected_3_71", "cabin_flow_3_73", "passenger_plate_3_72"]},
+                             "air_gap": {"enum": ["handoff_legacy", "textbook_cavity_3_15_20", "ventilated_gap_3_36_39"]},
+                             "partition": {"enum": ["simple_1d", "textbook_edge_fin_3_43"]},
+                             "glazing_optics": {"enum": ["single_transmittance", "multilayer_reflection_3_41"]},
+                             "transient_solver": {"enum": ["lumped_bi_lt_01", "insulated_series_bi_gt_01", "implicit_fdm_profile"]}}},
+            "transient_config": {"type": "object", "additionalProperties": false,
+              "properties": {"duration_s": {"type": "number", "exclusiveMinimum": 0},
+                             "dt_s": {"type": "number", "exclusiveMinimum": 0},
+                             "spatial_nodes": {"type": "integer", "minimum": 2},
+                             "initial_temp_mode": {"enum": ["steady_start", "ambient", "cabin"]}}}
+          }
+        },
+        "solver": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "strategy_parameters": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "scenario_sets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "scenarios"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "minItems": 0
+          }
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "if": {"properties": {"model": {"required": ["model_version"], "properties": {"model_version": {"const": "vnext-1"}}}}},
+  "else": {"properties": {"scenario_sets": {"items": {"properties": {"scenarios": {"minItems": 1}}}}}}
+}

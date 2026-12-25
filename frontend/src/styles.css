@@ -9,30 +9,210 @@
   --color-popover: var(--card);
   --color-popover-foreground: var(--foreground);
   --color-primary: var(--primary);
-  --color-primary-foreground: #fff;
-  --color-secondary: #eaf3f3;
-  --color-secondary-foreground: #174044;
-  --color-accent: #edf4f4;
-  --color-accent-foreground: #164449;
-  --color-muted: #eff3f3;
-  --color-muted-foreground: #51656c;
-  --color-border: #dce5e5;
-  --color-input: #cad8d9;
-  --color-destructive: #b12f38;
-  --color-ring: #549494;
-  --radius-sm: .375rem;
-  --radius-md: .5rem;
-  --radius-lg: .625rem;
-  --radius-xl: .75rem;
-  --font-sans: "Aptos", "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  --font-mono: "Cascadia Mono", "Consolas", monospace;
+  --color-primary-foreground: var(--ds-surface);
+  --color-secondary: var(--ds-selected);
+  --color-secondary-foreground: var(--ds-secondary-text);
+  --color-accent: var(--ds-accent);
+  --color-accent-foreground: var(--ds-accent-text);
+  --color-muted: var(--ds-muted-bg);
+  --color-muted-foreground: var(--ds-muted);
+  --color-border: var(--ds-border);
+  --color-input: var(--ds-input);
+  --color-destructive: var(--ds-danger);
+  --color-ring: var(--ds-ring);
+  --radius-sm: var(--ds-radius-4);
+  --radius-md: var(--ds-radius-6);
+  --radius-lg: var(--ds-radius-8);
+  --radius-xl: var(--ds-radius-12);
+  --font-sans: var(--ds-font-sans);
+  --font-mono: var(--ds-font-mono);
 }
 
 :root {
-  --background: #f5f8f8;
-  --foreground: #192c33;
-  --card: #fff;
-  --primary: #155b60;
+  --ds-background: #f5f8f8;
+  --ds-canvas: #f7f9f9;
+  --ds-surface: #fff;
+  --ds-subtle: #fafcfc;
+  --ds-text: #192c33;
+  --ds-muted: #51656c;
+  --ds-muted-bg: #eff3f3;
+  --ds-disabled: #94a3b8;
+  --ds-brand: #155b60;
+  --ds-brand-hover: #0f4b50;
+  --ds-selected: #eaf3f3;
+  --ds-secondary-text: #174044;
+  --ds-accent: #edf4f4;
+  --ds-accent-text: #164449;
+  --ds-border: #dce5e5;
+  --ds-border-hover: #cfe0e1;
+  --ds-border-popover: #cbdcdc;
+  --ds-border-tooltip: #2b444c;
+  --ds-input: #cad8d9;
+  --ds-ring: #549494;
+  --ds-focus-ring: 0 0 0 3px #155b6026;
+  --ds-table-head: #f5f7f8;
+  --ds-row-alt: #f7f9fa;
+  --ds-row-hover: #eef5f5;
+  --ds-blueprint-bg: #0d2230;
+  --ds-success: #1d7a5f;
+  --ds-danger: #b12f38;
+  --ds-danger-bg: #fbe5e1;
+  --ds-invalid-bg: #fff5f3;
+  --ds-warning-bg: #fff3d8;
+  --ds-hot: #b45309;
+  --ds-cold: #0e7490;
+
+  --ds-font-sans: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --ds-font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --ds-text-xs: 11px;
+  --ds-text-sm: 12px;
+  --ds-text-md: 13px;
+  --ds-text-lg: 14px;
+  --ds-text-xl: 17px;
+  --ds-control-xs: 24px;
+  --ds-control-sm: 28px;
+  --ds-control-md: 32px;
+  --ds-control-lg: 40px;
+  --ds-radius-4: 4px;
+  --ds-radius-5: 5px;
+  --ds-radius-6: 6px;
+  --ds-radius-8: 8px;
+  --ds-radius-12: 12px;
+  --ds-radius-16: 16px;
+  --ds-radius-pill: 999px;
+  --ds-shadow-card: 0 1px 3px #133b3d0a, 0 5px 18px #133b3d0d;
+  --ds-shadow-float: 0 1px 4px #103d4110, 0 14px 36px #103d4126;
+  --ds-shadow-modal: 0 4px 12px #103d4114, 0 24px 64px #103d4133;
+  --ds-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ds-z-popover: 2700;
+  --ds-z-hover: 2800;
+  --ds-z-tooltip: 2900;
+  --ds-z-select: 3100;
+
+  --background: var(--ds-background);
+  --foreground: var(--ds-text);
+  --card: var(--ds-surface);
+  --primary: var(--ds-brand);
+}
+
+/* Mirror the legacy workspace names on portals as well as the workspace itself. */
+:root, :root .project-workspace {
+  --workflow-canvas: var(--ds-canvas);
+  --workflow-surface: var(--ds-surface);
+  --workflow-subtle: var(--ds-subtle);
+  --workflow-border: var(--ds-border);
+  --workflow-text: var(--ds-text);
+  --workflow-muted: var(--ds-muted);
+  --workflow-brand: var(--ds-brand);
+  --workflow-success: var(--ds-success);
+  --workflow-selected: var(--ds-selected);
+  --workflow-disabled: var(--ds-disabled);
+  --workflow-hot: var(--ds-hot);
+  --workflow-cold: var(--ds-cold);
+  --ease: var(--ds-ease);
+  --shadow: var(--ds-shadow-card);
+}
+:root .workflow-workbench {
+  --font-mono: var(--ds-font-mono);
+  font-family: var(--ds-font-sans);
+  font-size: var(--ds-text-md);
+}
+
+@keyframes ds-tooltip-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes ds-tooltip-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(.96); } }
+[data-slot="tooltip-content"] {
+  z-index: var(--ds-z-tooltip);
+  pointer-events: none;
+  max-width: 240px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  border-color: rgba(255, 255, 255, .12);
+  border-radius: var(--ds-radius-6);
+  background-color: #172d34;
+  color: var(--ds-surface);
+  box-shadow: 0 6px 18px rgba(15, 38, 44, .22);
+}
+[data-slot="tooltip-content"][data-state="delayed-open"],
+[data-slot="tooltip-content"][data-state="instant-open"] { animation: ds-tooltip-in 110ms var(--ds-ease) both; }
+[data-slot="tooltip-content"][data-state="closed"] { animation: ds-tooltip-out 75ms ease-in both; }
+[data-radix-popper-content-wrapper] [data-slot="popover-content"] {
+  z-index: var(--ds-z-popover);
+  border-color: var(--ds-border-popover);
+  border-radius: var(--ds-radius-12);
+  box-shadow: var(--ds-shadow-float);
+}
+@keyframes ds-hover-card-in { from { opacity: 0; transform: translateY(4px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes ds-hover-card-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(3px) scale(.99); } }
+.ds-hover-card,
+[data-radix-popper-content-wrapper] [data-slot="hover-card-content"],
+[data-slot="popover-content"].wf-popover {
+  z-index: var(--ds-z-hover);
+  border: 1px solid var(--ds-border-hover);
+  border-radius: var(--ds-radius-8);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  box-shadow: var(--ds-shadow-float);
+  font: var(--ds-text-sm)/1.5 var(--ds-font-sans);
+}
+.ds-hover-card[data-state="open"],
+[data-radix-popper-content-wrapper] [data-slot="hover-card-content"][data-state="open"],
+[data-slot="popover-content"].wf-popover[data-state="open"] {
+  animation: ds-hover-card-in 155ms var(--ds-ease) both;
+}
+.ds-hover-card[data-state="closed"],
+.ds-hover-card.is-closing,
+[data-radix-popper-content-wrapper] [data-slot="hover-card-content"][data-state="closed"],
+[data-slot="popover-content"].wf-popover[data-state="closed"],
+[data-slot="popover-content"].wf-popover.is-closing {
+  animation: ds-hover-card-out 120ms ease-in both;
+  pointer-events: none;
+}
+[data-radix-popper-content-wrapper] [data-slot="select-content"] {
+  z-index: var(--ds-z-select);
+}
+
+/* Keep the branch trigger in the middle column of the three-stage projection. */
+.modular-pipeline .mp-grid {
+  grid-template-columns: 1fr 1.88fr 1.2fr;
+}
+.modular-pipeline .mp-stage:not(:last-child) .mp-row {
+  padding-block: calc(var(--mp-row) / 2);
+}
+.modular-pipeline .mp-stage .mp-link {
+  width: calc(var(--mp-gap) / 2);
+}
+.modular-pipeline .mp-stage:last-child .mp-link {
+  left: auto;
+  right: 100%;
+}
+
+/* Pipeline portals sit outside the module that normally supplies these aliases. */
+[data-slot="popover-content"].mp-popover {
+  --mp-brand: var(--ds-brand);
+  --mp-muted: var(--ds-muted);
+  --mp-ink: var(--ds-text);
+  --mp-rule: var(--ds-border);
+  position: relative;
+  max-height: var(--radix-popover-content-available-height);
+  font-size: var(--ds-text-md);
+  background: var(--ds-surface);
+}
+.mp-popover button { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.mp-zones {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--ds-border-hover);
+  font-size: var(--ds-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Disabled controls use the focusable tooltip wrapper as their toolbar item. */
+.param-files > [data-tooltip-trigger] > button:disabled {
+  height: 26px;
+  min-width: 26px;
+  border-radius: var(--ds-radius-4);
 }
 
 @layer base {
@@ -42,6 +222,353 @@
   button:disabled { @apply cursor-default; }
   button:focus-visible, select:focus-visible { @apply outline-2 outline-offset-2 outline-ring; }
   [hidden] { display: none !important; }
+}
+
+/* Shared design-system controls live outside Tailwind layers so component-local rules cannot resize them. */
+[data-slot="switch"] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  box-sizing: border-box;
+  cursor: pointer;
+  background: #c4d3d6;
+  box-shadow: inset 0 1px 1.5px rgba(15, 38, 44, .14);
+  transition: background-color 160ms ease;
+}
+[data-slot="switch"][data-size="sm"] { width: 30px; height: 17px; }
+[data-slot="switch"]:hover:not(:disabled) { background: #b0c4c8; }
+[data-slot="switch"][data-state="checked"] { background: var(--ds-brand); }
+[data-slot="switch"][data-state="checked"]:hover:not(:disabled) { background: var(--ds-brand-hover); }
+[data-slot="switch"]:disabled { opacity: .48; cursor: not-allowed; }
+[data-slot="switch-thumb"] {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  display: block;
+  pointer-events: none;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2.5px rgba(15, 38, 44, .28), 0 0 0 .5px rgba(15, 38, 44, .06);
+  transform: translateX(0);
+  transition: transform 180ms var(--ds-ease), background-color 160ms ease;
+}
+[data-slot="switch-thumb"][data-size="sm"] { width: 13px; height: 13px; }
+[data-slot="switch"][data-state="checked"] > [data-slot="switch-thumb"] { transform: translateX(16px); }
+[data-slot="switch"][data-size="sm"][data-state="checked"] > [data-slot="switch-thumb"] { transform: translateX(13px); }
+[data-slot="switch"]:focus-visible { outline: none; box-shadow: var(--ds-focus-ring), inset 0 1px 1.5px rgba(15, 38, 44, .14); }
+
+:where([data-slot="button"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding-inline: 12px;
+  padding-block: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-6);
+  font-family: inherit;
+  font-size: var(--ds-text-md);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  transition: color 150ms var(--ds-ease), background-color 150ms var(--ds-ease), border-color 150ms var(--ds-ease), box-shadow 150ms var(--ds-ease), transform 120ms var(--ds-ease);
+}
+:where([data-slot="button"] svg) { flex-shrink: 0; pointer-events: none; }
+:where([data-slot="button"]):focus-visible { outline: none; border-color: var(--ds-ring); box-shadow: var(--ds-focus-ring); }
+:where([data-slot="button"]):disabled { opacity: .48; cursor: default; pointer-events: none; }
+:where([data-slot="button"]):enabled:active { transform: translateY(.5px); }
+
+:where([data-slot="button"][data-size="xs"]) { height: 24px; padding-inline: 8px; gap: 4px; font-size: 11.5px; }
+:where([data-slot="button"][data-size="sm"]) { height: 28px; padding-inline: 10px; gap: 5px; font-size: 12px; }
+:where([data-slot="button"][data-size="default"]) { height: 32px; padding-inline: 12px; gap: 6px; font-size: 13px; }
+:where([data-slot="button"][data-size="lg"]) { height: 38px; padding-inline: 16px; gap: 7px; font-size: 13.5px; }
+:where([data-slot="button"][data-size="icon-xs"]) { width: 24px; height: 24px; padding: 0; gap: 0; }
+:where([data-slot="button"][data-size="icon-sm"]) { width: 28px; height: 28px; padding: 0; gap: 0; }
+:where([data-slot="button"][data-size="icon"]) { width: 32px; height: 32px; padding: 0; gap: 0; }
+:where([data-slot="button"][data-size="icon-lg"]) { width: 38px; height: 38px; padding: 0; gap: 0; }
+
+:where([data-slot="button"][data-variant="default"]) {
+  background: var(--ds-brand);
+  border-color: var(--ds-brand);
+  color: var(--ds-surface);
+  box-shadow: 0 1px 2px rgba(15, 38, 44, .14), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+:where([data-slot="button"][data-variant="default"]):enabled:hover {
+  background: var(--ds-brand-hover);
+  border-color: var(--ds-brand-hover);
+  color: var(--ds-surface);
+  box-shadow: 0 2px 6px rgba(15, 75, 80, .24);
+}
+:where([data-slot="button"][data-variant="default"]):enabled:active {
+  background: #0c3e42;
+  border-color: #0c3e42;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .18);
+}
+
+:where([data-slot="button"][data-variant="outline"]) {
+  background: var(--ds-surface);
+  border-color: #cedbdb;
+  color: var(--ds-text);
+  box-shadow: 0 1px 1.5px rgba(15, 38, 44, .04);
+}
+:where([data-slot="button"][data-variant="outline"]):enabled:hover {
+  background: var(--ds-selected);
+  border-color: #8bb5b6;
+  color: var(--ds-brand);
+}
+:where([data-slot="button"][data-variant="outline"]):enabled:active {
+  background: #ddecec;
+  border-color: var(--ds-brand);
+  color: var(--ds-brand-hover);
+}
+
+:where([data-slot="button"][data-variant="secondary"]) {
+  background: var(--ds-accent);
+  border-color: #d6e4e4;
+  color: var(--ds-accent-text);
+}
+:where([data-slot="button"][data-variant="secondary"]):enabled:hover {
+  background: #dfecec;
+  border-color: #bfd4d5;
+  color: var(--ds-brand);
+}
+:where([data-slot="button"][data-variant="secondary"]):enabled:active {
+  background: #d2e4e4;
+  color: var(--ds-brand-hover);
+}
+
+:where([data-slot="button"][data-variant="ghost"]) {
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
+:where([data-slot="button"][data-variant="ghost"]):enabled:hover {
+  background: var(--ds-selected);
+  color: var(--ds-brand);
+}
+:where([data-slot="button"][data-variant="ghost"]):enabled:active {
+  background: #dcebeb;
+  color: var(--ds-brand-hover);
+}
+
+:where([data-slot="button"][data-variant="destructive"]) {
+  background: var(--ds-danger);
+  border-color: var(--ds-danger);
+  color: var(--ds-surface);
+  box-shadow: 0 1px 2px rgba(177, 47, 56, .18);
+}
+:where([data-slot="button"][data-variant="destructive"]):enabled:hover {
+  background: #96242c;
+  border-color: #96242c;
+  color: var(--ds-surface);
+}
+:where([data-slot="button"][data-variant="destructive"]):enabled:active {
+  background: #811d24;
+  border-color: #811d24;
+}
+:where([data-slot="button"][data-variant="destructive"]):focus-visible {
+  border-color: var(--ds-danger);
+  box-shadow: 0 0 0 3px rgba(177, 47, 56, .22);
+}
+
+:where([data-slot="button"][data-variant="link"]) {
+  height: auto;
+  padding-inline: 2px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ds-brand);
+  text-underline-offset: 3px;
+}
+:where([data-slot="button"][data-variant="link"]):enabled:hover {
+  color: var(--ds-brand-hover);
+  text-decoration: underline;
+}
+:where([data-slot="button"][data-variant="link"]):enabled:active {
+  transform: none;
+}
+
+:where([data-slot="card"]) {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-12);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  box-shadow: var(--ds-shadow-card);
+  transition: border-color 150ms var(--ds-ease), box-shadow 150ms var(--ds-ease);
+}
+
+:where([data-slot="input"]) {
+  height: var(--ds-control-md);
+  padding-inline: 10px;
+  border: 1px solid var(--ds-input);
+  border-radius: var(--ds-radius-6);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: var(--ds-text-md);
+  transition: border-color 150ms var(--ds-ease), box-shadow 150ms var(--ds-ease), background-color 150ms var(--ds-ease);
+}
+:where([data-slot="input"]):hover:not(:disabled):not(:focus) { border-color: #a9c1c3; }
+:where([data-slot="input"]):focus,
+:where([data-slot="input"]):focus-visible {
+  outline: none;
+  border-color: var(--ds-ring);
+  box-shadow: var(--ds-focus-ring);
+}
+:where([data-slot="input"][aria-invalid="true"]) {
+  border-color: var(--ds-danger);
+  background: var(--ds-invalid-bg);
+}
+:where([data-slot="input"]):disabled {
+  background: var(--ds-muted-bg);
+  color: var(--ds-muted);
+  opacity: .72;
+  cursor: not-allowed;
+}
+
+@keyframes ds-dialog-overlay-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ds-dialog-overlay-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes ds-dialog-content-in { from { opacity: 0; transform: scale(.975) translateY(6px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes ds-dialog-content-out { from { opacity: 1; transform: scale(1) translateY(0); } to { opacity: 0; transform: scale(.975) translateY(4px); } }
+[data-slot="dialog-overlay"][data-state="open"] { animation: ds-dialog-overlay-in 180ms var(--ds-ease) both; }
+[data-slot="dialog-overlay"][data-state="closed"] { animation: ds-dialog-overlay-out 150ms ease-in both; pointer-events: none !important; }
+[data-slot="dialog-content"][data-state="open"] { animation: ds-dialog-content-in 180ms var(--ds-ease) both; }
+[data-slot="dialog-content"][data-state="closed"] { animation: ds-dialog-content-out 150ms ease-in both; pointer-events: none !important; }
+
+.create-aircraft-dialog {
+  width: min(568px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(740px, calc(100dvh - 32px));
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--ds-border-hover);
+  border-radius: var(--ds-radius-12);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-modal);
+}
+.create-aircraft-header {
+  padding: 18px 22px 16px;
+  background: linear-gradient(180deg, #f6fafa 0%, #ffffff 100%);
+  border-bottom: 1px solid var(--ds-border);
+}
+.create-aircraft-title-row { display: flex; align-items: center; gap: 12px; }
+.create-aircraft-icon, .create-aircraft-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--ds-brand);
+  background: var(--ds-selected);
+  border: 1px solid #c0d8d9;
+  transition: background-color 150ms var(--ds-ease), border-color 150ms var(--ds-ease), color 150ms var(--ds-ease);
+}
+.create-aircraft-icon { width: 38px; height: 38px; border-radius: var(--ds-radius-8); }
+.create-aircraft-title-row [data-slot="dialog-title"] { font-size: var(--ds-text-xl); font-weight: 650; color: var(--ds-text); line-height: 1.25; }
+.create-aircraft-title-row [data-slot="dialog-description"] { margin-top: 4px; color: var(--ds-muted); font-size: var(--ds-text-sm); line-height: 1.45; }
+.create-aircraft-body { display: grid; min-height: 0; gap: 16px; overflow: auto; padding: 18px 22px; background: var(--ds-surface); }
+.create-aircraft-name { display: grid; gap: 7px; color: var(--ds-secondary-text); font-size: var(--ds-text-sm); font-weight: 600; }
+.create-aircraft-name [data-slot="input"] { height: 36px; padding-inline: 11px; font-weight: 450; }
+.create-aircraft-options { display: grid; gap: 15px; }
+.create-aircraft-card {
+  width: 100%;
+  min-height: 60px;
+  height: auto;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: var(--ds-radius-8);
+  border-color: #d5e2e3;
+  background: var(--ds-surface);
+  text-align: left;
+  white-space: normal;
+  line-height: 1.35;
+}
+.create-aircraft-card:enabled:hover {
+  background: #f3f9f9;
+  border-color: #7eb0b2;
+  box-shadow: 0 3px 10px rgba(21, 91, 96, .08);
+}
+.create-aircraft-card:enabled:hover .create-aircraft-card-icon {
+  background: var(--ds-brand);
+  border-color: var(--ds-brand);
+  color: var(--ds-surface);
+}
+.create-aircraft-card:enabled:hover .create-aircraft-card-arrow {
+  transform: translate(1.5px, -1.5px);
+  color: var(--ds-brand);
+}
+.create-aircraft-card-icon { width: 32px; height: 32px; border-radius: var(--ds-radius-6); }
+.create-aircraft-card-copy { display: grid; min-width: 0; gap: 5px; }
+.create-aircraft-card-copy strong {
+  color: var(--ds-text);
+  font-size: var(--ds-text-md);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-aircraft-card-copy small { color: var(--ds-muted); font-size: var(--ds-text-xs); line-height: 1.4; font-weight: 450; }
+.create-aircraft-blank { border-style: dashed; border-color: #93bfc0; background: #f8fcfc; }
+.create-aircraft-blank:enabled:hover { border-style: solid; border-color: var(--ds-brand); background: #eef7f7; }
+.create-aircraft-baselines { display: grid; min-height: 0; gap: 9px; }
+.create-aircraft-section-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--ds-secondary-text); font-size: var(--ds-text-sm); font-weight: 600; }
+.create-aircraft-section-title span { display: inline-flex; align-items: center; gap: 6px; }
+.create-aircraft-section-title svg { color: var(--ds-brand); }
+.create-aircraft-count {
+  padding: 2px 8px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-muted-bg);
+  color: var(--ds-muted);
+  font-size: var(--ds-text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.create-aircraft-baseline-list { display: grid; gap: 8px; max-height: min(330px, 42dvh); overflow: auto; padding: 2px; scrollbar-width: thin; }
+.create-aircraft-facts { display: flex; flex-wrap: wrap; gap: 5px; }
+.create-aircraft-facts small {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid #d7e6e6;
+  border-radius: var(--ds-radius-pill);
+  background: #f1f7f7;
+  color: var(--ds-accent-text);
+  font-family: var(--ds-font-mono);
+  font-size: 10.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+.create-aircraft-card:enabled:hover .create-aircraft-facts small {
+  background: #e4f2f2;
+  border-color: #b7d5d6;
+  color: var(--ds-brand);
+}
+.create-aircraft-card-arrow { color: var(--ds-muted); transition: transform 150ms var(--ds-ease), color 150ms var(--ds-ease); }
+.create-aircraft-error { margin: 0; padding: 9px 11px; color: var(--ds-danger); background: var(--ds-invalid-bg); border: 1px solid #efc8c5; border-radius: var(--ds-radius-6); font-size: var(--ds-text-sm); }
+.create-aircraft-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 13px 22px 15px;
+  background: var(--ds-subtle);
+  border-top: 1px solid var(--ds-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="switch-thumb"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], .ds-hover-card, [data-slot="hover-card-content"], [data-slot="popover-content"].wf-popover { transition: none; animation-duration: 0ms !important; }
 }
 
 .math-display { overflow-x: auto; overflow-y: hidden; min-width: 0; padding-block: .4rem; }

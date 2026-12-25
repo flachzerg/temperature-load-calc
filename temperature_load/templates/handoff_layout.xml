@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<reportTemplate xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" breakStyle="Normal">
+  <pages>
+    <page id="body">
+      <w:sectPr>
+        <w:pgSz w:w="11906" w:h="16838" />
+        <w:pgMar w:top="1361" w:right="1474" w:bottom="1247" w:left="1474" w:header="720" w:footer="720" w:gutter="0" />
+        <w:cols w:space="720" />
+        <w:titlePg />
+        <w:docGrid w:linePitch="360" />
+      </w:sectPr>
+    </page>
+    <page id="results">
+      <w:sectPr>
+        <w:pgSz w:w="16838" w:h="11906" w:orient="landscape" />
+        <w:pgMar w:top="850" w:right="907" w:bottom="794" w:left="907" w:header="720" w:footer="720" w:gutter="0" />
+        <w:cols w:space="720" />
+        <w:titlePg />
+        <w:docGrid w:linePitch="360" />
+      </w:sectPr>
+    </page>
+    <page id="appendix">
+      <w:sectPr>
+        <w:pgSz w:w="11906" w:h="16838" />
+        <w:pgMar w:top="1361" w:right="1474" w:bottom="1247" w:left="1474" w:header="720" w:footer="720" w:gutter="0" />
+        <w:cols w:space="720" />
+        <w:titlePg />
+        <w:docGrid w:linePitch="360" />
+      </w:sectPr>
+    </page>
+  </pages>
+  <tableStyle>
+    <w:tblPr>
+      <w:tblStyle w:val="TableGrid" />
+      <w:jc w:val="center" />
+      <w:tblBorders>
+        <w:top w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:left w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:right w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto" />
+        <w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto" />
+      </w:tblBorders>
+      <w:tblLayout w:type="fixed" />
+      <w:tblCellMar>
+        <w:top w:w="28" w:type="dxa" />
+        <w:left w:w="48" w:type="dxa" />
+        <w:bottom w:w="28" w:type="dxa" />
+        <w:right w:w="48" w:type="dxa" />
+      </w:tblCellMar>
+      <w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1" />
+    </w:tblPr>
+  </tableStyle>
+  <!-- Allocate rounding differences across columns so each grid spans the declared twips. -->
+  <heatFlowTable width="14515">
+    <column width="794">高度 m</column>
+    <column width="737">舱温 ℃</column>
+    <column width="737">蒙皮 ℃</column>
+    <column width="1105" group="结构热载荷 W">驾驶舱</column>
+    <column width="1106" group="结构热载荷 W">客舱</column>
+    <column width="1106" group="太阳辐射 W">驾驶舱</column>
+    <column width="1105" group="太阳辐射 W">客舱</column>
+    <column width="1106" group="人员热载荷 W">驾驶舱</column>
+    <column width="1106" group="人员热载荷 W">客舱</column>
+    <column width="1105" group="电子电气设备 W">驾驶舱</column>
+    <column width="1106" group="电子电气设备 W">客舱</column>
+    <column width="1134" group="总热载荷 W">驾驶舱</column>
+    <column width="1134" group="总热载荷 W">客舱</column>
+    <column width="1134" group="总热载荷 W">总</column>
+  </heatFlowTable>
+  <uaTable width="13381">
+    <column width="1588">高度 m</column>
+    <column width="1474">舱温 ℃</column>
+    <column width="1474">蒙皮 ℃</column>
+    <column width="2948">驾驶舱 UA</column>
+    <column width="2948">客舱 UA</column>
+    <column width="2949">总 UA</column>
+  </uaTable>
+  <equationTable width="8958">
+    <column width="7484" />
+    <column width="1474" />
+  </equationTable>
+</reportTemplate>

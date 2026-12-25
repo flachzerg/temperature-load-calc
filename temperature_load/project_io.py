@@ -9,12 +9,16 @@ import sys
 from bisect import bisect_left
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .workbench.registry import WorkflowRegistry
 
 
 SCHEMA_PATH = Path(__file__).with_name("project.schema.json")
 DEMO_PATH = Path(__file__).resolve().parents[1] / "examples" / "challenger_3500.json"
 PROJECT_SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+PROJECT_V3_SCHEMA = json.loads(SCHEMA_PATH.with_name("project.v3.schema.json").read_text(encoding="utf-8"))
 
 
 class InputError(ValueError):
@@ -63,7 +67,8 @@ def validate_value(value: Any, spec: dict[str, Any], path: str) -> None:
             entry = fields.get(name, spec.get("additionalProperties", False))
             if entry is False:
                 raise input_error(f"{path}.{name}", "unknown field", item)
-            validate_value(item, entry, f"{path}.{name}")
+            if entry is not True:
+                validate_value(item, entry, f"{path}.{name}")
     elif kind == "array":
         if not isinstance(value, list):
             raise input_error(path, "expected an array", value)
@@ -268,8 +273,15 @@ def check_profiles(profiles: list[dict[str, Any]], path: str) -> dict[str, dict[
     return indexed
 
 
-def validate_project(project: Any) -> dict[str, Any]:
+def validate_project(project: Any, *, node_registry: Any | None = None,
+                     workflow_registry: "WorkflowRegistry | None" = None) -> dict[str, Any]:
     """Validate schema version, version-bound geometry, and all operating conditions."""
+    if isinstance(project, dict) and project.get("schema_version") in (2, 3):
+        from .workflow_io import validate_v2_project, validate_v3_project
+
+        if project["schema_version"] == 3:
+            return validate_v3_project(project, workflow_registry)
+        return validate_v2_project(project, node_registry=node_registry)
     validate_value(project, PROJECT_SCHEMA, "project")
     default_zones = check_aircraft(project["aircraft"])
     default_profiles = check_profiles(project.get("solar_profiles", []), "solar_profiles")
@@ -290,15 +302,11 @@ def validate_project(project: Any) -> dict[str, Any]:
     return project
 
 
-def load_project(source: Path | str, *, node_registry: Any | None = None) -> dict[str, Any]:
+def load_project(source: Path | str, *, node_registry: Any | None = None,
+                 workflow_registry: "WorkflowRegistry | None" = None) -> dict[str, Any]:
     """Read a project path or decode project JSON text and validate it."""
     text = source.read_text(encoding="utf-8-sig") if isinstance(source, Path) else source
-    project = parse_json(text)
-    if isinstance(project, dict) and project.get("schema_version") == 2:
-        from .workflow_io import validate_v2_project
-
-        return validate_v2_project(project, node_registry=node_registry)
-    return validate_project(project)
+    return validate_project(parse_json(text), node_registry=node_registry, workflow_registry=workflow_registry)
 
 
 def select_version(project: dict[str, Any], set_id: str | None) -> dict[str, Any]:

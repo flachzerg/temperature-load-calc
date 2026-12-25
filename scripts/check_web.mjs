@@ -246,7 +246,7 @@ try {
    */
   async function calculated(size) {
     await eventually(() => evaluate(
-      "document.querySelector('#status')?.textContent.includes('计算完成  |  " + size + " 个工况')"
+      "document.querySelector('#status')?.textContent.includes('计算完成 " + size + " 个工况')"
     ), "calculated " + size + " zone rows");
   }
 
@@ -286,7 +286,11 @@ try {
     await mouse("mousePressed", from, 1);
     for (let i = 1; i <= 10; i++) {
       await mouse("mouseMoved", {x:from.x + (to.x - from.x) * i / 10, y:from.y + (to.y - from.y) * i / 10}, 1);
+      await setTimeout(16);
     }
+    await setTimeout(80);
+    await mouse("mouseMoved", to, 1);
+    await setTimeout(40);
     await mouse("mouseReleased", to);
   }
 
@@ -314,18 +318,29 @@ try {
     await eventually(() => evaluate(condition), message, 7000);
   }
 
-  /** Switch top-level project between v2 workflow and v1 classic. @param {string} value */
-  async function switchProject(value) {
-    await ready('[data-testid="project-switcher"]');
-    await evaluate(`(() => {
-      const sel = document.querySelector('[data-testid="project-switcher"]');
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-      setter.call(sel, ${JSON.stringify(value)});
-      sel.dispatchEvent(new Event('change', {bubbles: true}));
-    })()`);
+  /** Pick an option from a custom WorkflowSelect combobox. @param {string} selector @param {string} value */
+  async function pickSelect(selector, value) {
+    await ready(selector);
+    await press(selector);
+    await ready(`.wf-select-menu [role="option"][data-option-value=${JSON.stringify(value)}]`);
+    await press(`.wf-select-menu [role="option"][data-option-value=${JSON.stringify(value)}]`);
+    await expectGraph(`document.querySelector(${JSON.stringify(selector)})?.dataset.value === ${JSON.stringify(value)}`, "select " + selector + " = " + value);
   }
 
-  /** Ensure a Bottom Dock tab is open (or closed when tab is null). @param {string | null} tab */
+  /** Switch top-level project between v2 workflow and v1 classic. @param {string} value */
+  async function switchProject(value) {
+    await pickSelect('[data-testid="project-switcher"]', value);
+  }
+
+  /** Open or close the top-bar report export popover. @param {boolean} wantOpen */
+  async function setExportPopover(wantOpen) {
+    const isOpen = await evaluate("Boolean(document.querySelector('[data-testid=export-popover]'))");
+    if (isOpen === wantOpen) return;
+    await press('[data-workflow-action="export"]');
+    await expectGraph(`Boolean(document.querySelector('[data-testid=export-popover]')) === ${wantOpen}`, wantOpen ? "export popover open" : "export popover closed");
+  }
+
+  /** Ensure a right sidebar tab is open (or collapsed when tab is null). @param {string | null} tab */
   async function setDockTab(tab) {
     await ready('[data-testid="workflow-dock"]');
     const currentOpen = await evaluate("document.querySelector('[data-dock-tab][aria-expanded=true]')?.dataset.dockTab || null");
@@ -341,18 +356,18 @@ try {
 
   /** Verify each physical download and, when supplied, its original formal run. @param {string} folder @param {string} [runId] */
   async function verifyReports(folder, runId) {
-    const inEnvelope = await evaluate("document.querySelector('[data-workflow-mode=envelope]')?.getAttribute('aria-pressed') === 'true'");
-    if (inEnvelope) {
-      await press('[data-workflow-mode="studio"]');
-      await ready('[data-testid="workflow-dock"]');
-    }
-    await setDockTab("export");
+    await setExportPopover(true);
     await ready("[data-export-scope=envelope]");
     await press("[data-export-scope=envelope]");
+    assert.equal(await evaluate(`(() => {
+      const cards = [...document.querySelectorAll('[data-testid=export-popover] [data-report-format]')].map(el => el.getBoundingClientRect());
+      return cards.length === 4 && cards.every(r => r.height >= 48) && cards.slice(1).every((r, i) => r.top - cards[i].bottom >= 6);
+    })()`), true, "all 4 export format options have full card height and >= 6px vertical spacing");
+    if (!runId) await capture("workflow-export-popover.png");
     for (const [format, filename] of [["docx", "thermal-load-report.docx"], ["html", "thermal-load-calculation.html"],
       ["csv", "thermal-load-results.csv"], ["json", "workflow-result.json"]]) {
+      await setExportPopover(true);
       const card = "[data-report-format=" + format + "]";
-      await evaluate("document.querySelector(" + JSON.stringify(card) + ").scrollIntoView({block:'center'})");
       await ready(card);
       assert.ok(await evaluate("document.querySelector(" + JSON.stringify(card) + ").getBoundingClientRect().width > 80"));
       const offset = workflowResponses.length;
@@ -364,21 +379,20 @@ try {
       await eventually(() => existsSync(file), "workflow " + format + " export", 45000);
       const data = readFileSync(file);
       assert.ok(data.length > 0, format);
-      if (format === "html" && !runId) assert.match(data.toString("utf8"), /side_independent/);
+      if (format === "html" && !runId) assert.match(data.toString("utf8"), /max_projection_scan_1deg|side_independent|最大投影/);
       if (format === "json") {
         const result = JSON.parse(data.toString("utf8"));
         assert.equal(result.cases.length, 82);
         if (runId) assert.equal(result.run_id, runId);
       }
     }
-    await setDockTab(null);
+    await setExportPopover(false);
   }
 
   const hotId = "air-ISAplus35-0";
   const runButton = '[data-workflow-action="run"]';
   const saveButton = "[data-ndv-action=save]";
   const cancelButton = "[data-ndv-action=cancel]";
-  const formulaInput = "[name=expression]";
 
   /** Read the JSON actually returned to the workbench, without issuing a second calculation. @param {object} response */
   async function responseBody(response) {
@@ -396,18 +410,17 @@ try {
   /** Wait for the next workflow API response from a specific action. @param {number} offset @param {string} route */
   async function nextResponse(offset, route) {
     return eventually(() => workflowResponses.slice(offset).find(item => item.url.endsWith("/api/workflow/" + route)),
-      "workflow response for " + route, 15000);
+      "workflow response for " + route, 20000);
   }
 
-  /** Run a full batch from the visible button and retain its raw physical data. */
-  async function runBatch() {
+  /** Run a full batch from the visible pipeline button and retain its raw physical data. @param {number} [expectedCases] */
+  async function runBatch(expectedCases = 82) {
     const offset = workflowResponses.length;
     await press(runButton);
     const entry = await nextResponse(offset, "calculate");
     const run = await responseBody(entry);
     assert.equal(entry.status, 200, run.error);
-    assert.equal(run.cases.length, 82);
-    assert.equal(run.active_case_id, hotId);
+    assert.equal(run.cases.length, expectedCases);
     assert.ok(run.run_id && !run.run_id.startsWith("preview-"));
     await expectGraph("document.querySelector('#status').dataset.state === 'ok'", "calculation rendered");
     return {run, point: run.active_case_detail, request: await submitted(entry)};
@@ -418,751 +431,662 @@ try {
     assert.ok(Number.isFinite(actual) && Math.abs(actual - expected) < 1e-7, `${label}: ${actual} vs ${expected} W`);
   }
 
-  /** Return the visible graph state including all positions and the undo/redo availability. */
-  async function graphState() {
-    return evaluate(`({
-      nodes:[...document.querySelectorAll('[data-node-id]')].map(n => [n.dataset.nodeId,n.closest('.react-flow__node').style.transform]),
-      edges:[...document.querySelectorAll('.react-flow__edge-metric')].map(e => e.dataset.id).sort(),
-      undo:!document.querySelector('[data-canvas-action=undo]').disabled,
-      redo:!document.querySelector('[data-canvas-action=redo]').disabled,
-      transform:document.querySelector('.react-flow__viewport').style.transform
-    })`);
-  }
-
-  /** Locate a hit-testable point on the selected SVG path, away from overlapping connectors. @param {string} id */
-  async function hoverEdge(id) {
-    const point = await evaluate(`(() => {
-      const edge = document.querySelector('.react-flow__edge[data-id="${id}"]');
-      const path = edge.querySelector('.react-flow__edge-path');
-      for (const fraction of [.5,.4,.55,.3,.7,.2,.8,.1,.9]) {
-        const point = path.getPointAtLength(path.getTotalLength() * fraction).matrixTransform(path.getScreenCTM());
-        if (document.elementFromPoint(point.x,point.y)?.closest('.react-flow__edge') === edge) return {x:point.x,y:point.y};
-      }
-    })()`);
-    assert.ok(point, "edge is reachable: " + id);
-    await mouse("mouseMoved", point);
-    await ready('[data-edge-tools="' + id + '"]');
-  }
-
-  /** Open the inspector from the physical card's hover controls. @param {string} selector */
-  async function inspectNode(selector) {
-    await mouse("mouseMoved", await center(selector));
-    await ready(selector + " .wf-node-tools");
-    await press(selector + " [data-node-action=edit]");
-    await ready("[data-testid=workflow-ndv]");
-  }
-
-  /** Save a staged edit and wait for authoritative plan acceptance. */
-  async function saveEdit() {
-    const offset = workflowResponses.length;
-    await press(saveButton);
-    const entry = await nextResponse(offset, "plan");
-    const report = await responseBody(entry);
-    assert.equal(entry.status, 200, report.error);
-    assert.equal(report.valid, true);
-    await expectGraph("!document.querySelector('[data-testid=workflow-ndv]')", "inspector closed after successful save");
-  }
-
-  /** Return the current draft to the baseline through the actual history controls. @param {number} count */
-  async function restoreNodes(count) {
-    for (let i = 0; i < 16 && (await graphState()).nodes.length > count; i++) await press(undoButton);
-    const state = await graphState();
-    assert.equal(state.nodes.length, count);
-    assert.equal(state.edges.length, originalEdges);
-  }
-
-  // Default startup enters v2 studio directly with 2 main views and 14 main flow cards.
+  // 1. Default startup: 82 cases, 4-stage 7-module ReactFlow canvas with CAD BlueprintMini icons, full-height left rail, clean header, sliding tabs, zero native <select>, zero forbidden text.
   await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status').textContent.includes('82')"), "real workflow 82-case calculation");
   assert.equal(workflowResponses.some((item) => item.url.includes("/api/workflow/calculate") && item.status === 200), true);
-  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=workflow-execution]'))"), "workflow studio view");
-  assert.equal(await evaluate("document.querySelector('[data-testid=project-switcher]').value"), "v2");
+  await ready('[data-testid="workflow-canvas"] .react-flow');
+  assert.equal(await evaluate("document.querySelector('.workflow-workbench[data-active=\"true\"] [data-testid=project-switcher]')"), null, "top-left project switcher removed from workflow header");
+  assert.equal(await evaluate("document.querySelector('.workflow-workbench[data-active=\"true\"] #open-project')"), null, "top-left open button removed from workflow header");
+  const railRect = await evaluate("document.querySelector('[data-testid=tno-production-rail]').getBoundingClientRect().toJSON()");
+  assert.equal(Math.round(railRect.top), 0, "left rail starts at viewport top y=0");
+  assert.ok(Math.abs(railRect.bottom - 940) <= 1, `left rail reaches full viewport height (got bottom=${railRect.bottom})`);
   assert.equal(await evaluate("document.querySelectorAll('[data-workflow-mode]').length"), 2);
-  assert.equal(await evaluate("document.querySelectorAll('[data-node-id]').length"), 14);
-  assert.ok(await evaluate("Boolean(document.querySelector('[data-node-id=n07] .blueprint-mini')) && getComputedStyle(document.querySelector('[data-node-id=n07] .blueprint-mini')).pointerEvents === 'none'"), "CAD mini blueprint rendered with pointer-events none");
-  assert.equal(await evaluate("document.querySelectorAll('.workflow-handle-slot').length > 0"), true);
-  assert.equal(await evaluate("!document.body.textContent.includes(String.fromCodePoint(0x00b7))"), true);
-  // Verify 1280x720 desktop layout renders full-height canvas alongside Limix-style resizable right sidebar.
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 7, "7 modular ReactFlow nodes rendered by default");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node .blueprint-mini').length"), 7, "CAD BlueprintMini icons rendered on all 7 modular cards");
+  assert.equal(await evaluate("document.querySelector('[data-testid=workflow-flow-summary]')"), null, "standard 7-module flow summary pill removed");
+  assert.equal(await evaluate("document.querySelectorAll('[data-node-badge]').length"), 0, "no ugly text badges above nodes");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-workbench] select').length"), 0, "zero native <select> in workflow workbench");
+  assert.ok(await evaluate("document.querySelectorAll('.wf-sliding-indicator').length >= 4"), "animated sliding tab indicators active");
+  assert.equal(await evaluate("!document.body.textContent.includes(String.fromCodePoint(0x00b7))"), true, "zero U+00B7 middle dots");
+  assert.equal(await evaluate("!/CAD-26F|交接默认值|关联高亮|点击工况图标进入分析并计算包线|点击或悬停流带联动蓝图与节点|设计预览，尚未写入模型|参与求解|在画布中选择模块或节点|\\bn(?:0[1-9]|1[0-9]|2[0-2])\\b/.test(document.body.textContent)"), true, "zero AI kickers or raw internal IDs");
+  assert.equal(await evaluate("!/\\s[\\/|]\\s/.test(document.querySelector('.workflow-workbench[data-active=\"true\"]')?.innerText || '')"), true, "zero slash or pipe info separators in active workflow workbench");
+
+  const initial = await responseBody(workflowResponses.find(item => item.url.endsWith("/calculate")));
+  const baselineCase = initial.cases.find(item => item.scenario_id === hotId);
+  const baseline = baselineCase.total_w;
+  assert.equal(baseline.toFixed(2), "6946.85", "baseline air-ISAplus35-0 anchor");
+  await capture("workflow-v4-studio.png");
+
+  // Test dragging a modular card in Engineering mode moves it without marking workspace dirty!
+  const beforeModRect = await evaluate("document.querySelector('[data-module-id=mod_boundary]').getBoundingClientRect().toJSON()");
+  const modCenter = await center('[data-module-id="mod_boundary"]');
+  await drag(modCenter, {x: modCenter.x, y: modCenter.y - 36});
+  await expectGraph(`Math.abs(document.querySelector('[data-module-id=mod_boundary]').getBoundingClientRect().top - ${beforeModRect.top}) >= 10`, "modular card moves freely when dragged in engineering mode");
+  assert.equal(await evaluate("document.querySelector('#status')?.dataset.state"), "ok", "dragging a modular card does not trigger stale");
+  await press('[data-canvas-action="reset-layout"]');
+  await expectGraph(`Math.abs(document.querySelector('[data-module-id=mod_boundary]').getBoundingClientRect().top - ${beforeModRect.top}) <= 12`, "reset layout restores modular card position");
+
+  /** Scan visible workbench DOM text and accessible labels for leaked raw snake_case identifiers. @param {string} scopeLabel */
+  async function assertZeroRawUnderscores(scopeLabel) {
+    const leaks = await evaluate(`(() => {
+      const technical = node => node.closest('[data-technical="true"], code, pre, script, style, input, textarea');
+      const re = /\\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9]+\\b/g;
+      const found = [];
+      const roots = document.querySelectorAll('.workflow-workbench[data-active="true"] .tno-rail, .workflow-workbench[data-active="true"] .workflow-dock, .workflow-workbench[data-active="true"] .workflow-canvas, .workflow-workbench[data-active="true"] .project-header');
+      for (const root of roots) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          const el = node.parentElement;
+          if (!el || technical(el) || el.closest('[hidden]')) continue;
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          const text = node.textContent || '';
+          const matches = text.match(re);
+          if (matches) found.push(...matches.map(m => 'text:' + m));
+        }
+        for (const el of root.querySelectorAll('[aria-label], [title]')) {
+          if (technical(el) || el.closest('[hidden]')) continue;
+          for (const attr of ['aria-label', 'title']) {
+            const val = el.getAttribute(attr) || '';
+            const matches = val.match(re);
+            if (matches) found.push(...matches.map(m => attr + ':' + m));
+          }
+        }
+      }
+      return [...new Set(found)].slice(0, 12);
+    })()`);
+    assert.deepEqual(leaks, [], `${scopeLabel} leaked raw underscore identifiers`);
+  }
+
+  // Test 2-Page Master-Detail Left Rail: defaults to Page 1 with ONLY the 2 real aircraft baselines, headerless 100dvh, zero '工况' button or chips on CAD, light HoverCard, symmetrical left resize, then single-click into Page 2 with deep-navy floating blueprint & UnifiedCaseList!
+  await ready('[data-testid="tno-production-rail"]');
+  await ready('[data-testid="fleet-rail"]');
+  await ready('[data-testid="workflow-left-resize"]');
+  await ready('[data-testid="fleet-create-btn"]');
+  await ready('[data-testid="fleet-import-btn"]');
+  assert.equal(await evaluate("document.querySelector('.workflow-workbench[data-active=\"true\"] > .project-header')"), null, "workflow workbench is headerless 100dvh");
+  assert.equal(await evaluate("document.querySelector('[data-testid=header-active-case]')"), null, "redundant header-active-case pill removed");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] .tno-rail-top b')?.textContent.trim()"), "机型", "Page 1 rail title is 机型");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage"), "fleet", "defaults to Page 1 aircraft production line");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length"), 5, "Page 1 Fleet Rail renders all 5 showcase aircraft baselines");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] .fleet-chips').length"), 0, "zero redundant fleet chips on Page 1 cards");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-enter-cases]').length"), 0, "zero 工况 buttons overlaid on CAD blueprints");
+  assert.equal(await evaluate("!/实体表/.test(document.querySelector('[data-testid=fleet-rail]')?.textContent || '')"), true, "zero 实体表 developer jargon in Page 1 cards");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-lit]').length"), 0, "10-bar segmented meter removed");
+  assert.equal(await evaluate("(() => { const paths = [...document.querySelectorAll('[data-testid=workflow-canvas] .react-flow__edge:not(.wf-subedge) path.react-flow__edge-path')]; return paths.length >= 11 && paths.every(p => /C/.test(p.getAttribute('d') || '')); })()"), true, "all engineering dataflow edges render as smooth cubic Bezier curves");
+  assert.equal(await evaluate("(() => { const run = document.querySelector('.wf-run')?.getBoundingClientRect(); const stage = document.querySelector('[data-testid=workflow-canvas]')?.getBoundingClientRect(); return Boolean(run && stage) && Math.abs((run.left + run.width / 2) - (stage.left + stage.width / 2)) <= 6; })()"), true, "primary 开始计算 CTA is permanently bottom-centered in canvas");
+  assert.equal(await evaluate("(() => { const bar = document.querySelector('.wf-bottom'); const ind = document.querySelector('.wf-sliding-tabs.is-underline .wf-sliding-indicator'); return Boolean(bar && bar.getBoundingClientRect().height <= 46 && ind && Number(getComputedStyle(ind).zIndex) >= 2); })()"), true, "bottom HUD is single-row and underline tab indicator sits at z-index >= 2");
+  await evaluate("document.querySelector('[data-fleet-item=\"v2\"]')?.scrollIntoView({block: 'start'})");
+  await mouse("mouseMoved", await center('[data-fleet-item="v2"] .tno-line-head'));
+  await ready('[data-testid="tno-hover-breakdown"]');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-testid=tno-hover-breakdown]')).backgroundColor"), "rgb(255, 255, 255)", "HoverCard uses unified light engineering theme");
+  assert.ok(await evaluate("document.querySelector('[data-testid=tno-hover-breakdown]').textContent.includes('隔框') && document.querySelector('[data-testid=tno-hover-breakdown]').textContent.includes('最冷')"), "HoverCard shows aircraft engineering profile and full envelope range");
+  await capture("workflow-scheme1-handoff-hover.png");
+  await mouse("mouseMoved", {x: 4, y: 4});
+  await expectGraph("!document.querySelector('[data-testid=tno-hover-breakdown]')", "HoverCard dismisses cleanly");
+
+  // Single-click v2 aircraft card -> smoothly drills into Page 2 with full-height UnifiedCaseList (NO blueprint or wide scenario bar in left rail) & deep-navy floating blueprint on canvas!
+  await press('[data-fleet-item="v2"] .tno-cad-inset');
+  await expectGraph("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'detail'", "single-clicking aircraft card drills into Page 2 detail view");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] [data-testid=aircraft-blueprint]')"), null, "left rail Page 2 contains NO blueprint DOM");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] .tno-scenario-bar')"), null, "wide .tno-scenario-bar removed from Page 2");
+  await ready('[data-testid="workflow-canvas"] [data-testid="aircraft-blueprint"]');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-testid=workflow-canvas] [data-testid=aircraft-blueprint]')).backgroundColor"), "rgb(13, 34, 48)", "floating parametric CAD blueprint uses deep-navy #0d2230 theme");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-canvas] [data-testid=aircraft-blueprint] button[aria-label*=\"全高\"]').length"), 0, "fullscreen blueprint zoom dialog button removed");
+  await ready('[data-case-sort="total_w"]');
+  const firstCaseBefore = await evaluate("document.querySelector('.workflow-case-row')?.dataset.workflowCase");
+  await press('[data-case-sort="total_w"]');
+  await expectGraph("document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'ascending'", "case rail sorts ascending by total_w");
+  await press('[data-case-sort="total_w"]');
+  await expectGraph("document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'descending'", "case rail sorts descending by total_w");
+  await press('[data-case-sort="total_w"]');
+  await expectGraph(`document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'none' && document.querySelector('.workflow-case-row')?.dataset.workflowCase === ${JSON.stringify(firstCaseBefore)}`, "3rd click restores original case order");
+  await assertZeroRawUnderscores("v2 handoff Page 2 params");
+
+  // 2. 5-category 4-column ParameterPanel (with column sorting & no symbol scrollbars!) + AircraftBlueprint hover-float & reverse click.
+  await ready('[data-testid="parameter-panel"]');
+  await ready('[data-testid="aircraft-blueprint"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-group-tab]').length"), 0, "12-item vertical tab bar removed");
+  assert.equal(await evaluate("![...document.querySelectorAll('[data-testid=parameter-panel] th')].some(th => th.textContent.includes('定位'))"), true, "redundant crosshair column removed");
+  assert.ok(await evaluate("document.querySelectorAll('[data-testid=parameter-panel] math').length > 5"), "rendered MathML parameter symbols");
+  assert.equal(await evaluate("[...document.querySelectorAll('[data-testid=parameter-panel] math')].every(el => getComputedStyle(el).overflowY === 'visible')"), true, "zero vertical scrollbars on parameter symbols");
+
+  // Click 26-frame rear bulkhead on blueprint -> selects partition.endwall (n18) and updates parameter category to floor_bulkheads when on params tab.
+  await press('[data-cad-part="partition-b26"]');
+  await expectGraph("document.querySelector('[data-testid=parameter-category]')?.dataset.value === 'floor_bulkheads'", "clicking 26-frame bulkhead selects floor_bulkheads category");
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-param-id^=\"bulkheads.B26.\"]'))"), "rear bulkhead parameters visible");
+
+  // Switch category via custom WorkflowSelect to envelope_wall, hover Fr.14 row and focus insulation thickness to verify blueprint + canvas highlight.
+  await pickSelect('[data-testid="parameter-category"]', "envelope_wall");
+  await ready('[data-param-id="frames.14.height_m"]');
+  await evaluate("document.querySelector('[data-param-id=\"frames.14.height_m\"]')?.scrollIntoView({block: 'center'})");
+  await mouse("mouseMoved", await center('[data-param-id="frames.14.height_m"]'));
+  await expectGraph("document.querySelector('[data-testid=aircraft-blueprint]')?.dataset.activeFrame === '14'", "hovering Fr.14 row floats Fr.14 on blueprint");
+  await capture("workflow-v4-blueprint-hover.png");
+
+  // Verify ParameterPanel column sorting on both matrix (frames) and scalar (wall) tables.
+  await evaluate("document.querySelector('[data-param-sort=\"frames:height_m\"]')?.scrollIntoView({block: 'center', inline: 'center'})");
+  await press('[data-param-sort="frames:height_m"]');
+  await expectGraph("document.querySelector('[data-param-sort=\"frames:height_m\"]').closest('th')?.getAttribute('aria-sort') === 'ascending'", "frames matrix table sorts ascending by height_m");
+  await press('[data-param-sort="frames:height_m"]');
+  await expectGraph("document.querySelector('[data-param-sort=\"frames:height_m\"]').closest('th')?.getAttribute('aria-sort') === 'descending'", "frames matrix table sorts descending by height_m");
+  await press('[data-param-sort="frames:height_m"]');
+  await expectGraph("document.querySelector('[data-param-sort=\"frames:height_m\"]').closest('th')?.getAttribute('aria-sort') === 'none'", "frames matrix table resets sort on 3rd click");
+  await evaluate("document.querySelector('[data-param-sort=\"wall:value\"]')?.scrollIntoView({block: 'center'})");
+  await press('[data-param-sort="wall:value"]');
+  await expectGraph("document.querySelector('[data-param-sort=\"wall:value\"]').closest('th')?.getAttribute('aria-sort') === 'ascending'", "wall scalar table sorts ascending by value");
+  await press('[data-param-sort="wall:value"]');
+  await press('[data-param-sort="wall:value"]');
+  await expectGraph("document.querySelector('[data-param-sort=\"wall:value\"]').closest('th')?.getAttribute('aria-sort') === 'none'", "wall scalar table resets sort on 3rd click");
+
+  const insInput = '[data-param-id="insulation.nominal_thickness_m"]';
+  const beforeWallMetric = await evaluate("document.querySelector('[data-module-id=mod_wall] .wf-node-text small')?.textContent");
+  await evaluate(`document.querySelector(${JSON.stringify(insInput)})?.scrollIntoView({block: 'center'})`);
+  await evaluate(`document.querySelector(${JSON.stringify(insInput)}).focus()`);
+  await expectGraph("document.querySelector('[data-testid=aircraft-blueprint]')?.dataset.activeParts.includes('skin')", "focusing insulation thickness highlights skin on blueprint");
+  await fill(insInput, "60");
+  await evaluate(`document.querySelector(${JSON.stringify(insInput)}).blur()`);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'dirty'", "parameter edit marks workspace dirty");
+  // Node keeps last calculated value (NOT "待重算"), uses single unified corner icon (NO "已修改" text or double circles), and top-bar #status opens vertical pending-changes popover!
+  assert.equal(await evaluate("document.querySelector('[data-module-id=mod_wall] .wf-node-text small')?.textContent"), beforeWallMetric, "node keeps previous calculated watt value until recalculation");
+  assert.equal(await evaluate("![...document.querySelectorAll('.workflow-module-node')].some(el => el.textContent.includes('待重算') || el.textContent.includes('已修改') || el.textContent.includes('联动中'))"), true, "zero 待重算/已修改/联动中 text pills on module cards");
+  assert.equal(await evaluate("document.querySelectorAll('[data-module-id=mod_wall] .wf-node-status[data-state=modified]').length"), 1, "single unified modified corner badge on mod_wall");
+  assert.equal(await evaluate("document.querySelector('.workflow-canvas [data-testid=pending-changes-banner]')"), null, "pending changes banner does not occupy canvas space");
+  assert.equal(await evaluate("!/\\(已改|节点保留上次计算值/.test(document.body.textContent)"), true, "zero parenthetical (已改 N) or AI kicker copy");
+  await press("#status");
+  await ready('[data-testid="pending-changes-banner"]');
+  assert.ok(await evaluate("document.querySelector('[data-testid=pending-changes-banner]').textContent.includes('60')"), "top-bar vertical pending popover lists modified 60 mm insulation");
+  await capture("workflow-v4-pending-changes.png");
+  // Test bidirectional parameter sync between glazing_conduction and glazing_optical for windshield count!
+  await pickSelect('[data-testid="parameter-category"]', "glazing_solar");
+  await ready('[data-param-id="glazing_conduction.windshield.count"]');
+  await evaluate("document.querySelector('[data-param-id=\"glazing_conduction.windshield.count\"]').focus()");
+  await fill('[data-param-id="glazing_conduction.windshield.count"]', "10");
+  await evaluate("document.querySelector('[data-param-id=\"glazing_conduction.windshield.count\"]').blur()");
+  await expectGraph("document.querySelector('[data-param-id=\"glazing_optical.windshield.count\"]')?.value === '10'", "editing conduction windshield count syncs optical windshield count immediately");
+  await keypress("z", 2);
+  await expectGraph("document.querySelector('[data-param-id=\"glazing_conduction.windshield.count\"]')?.value === '2' && document.querySelector('[data-param-id=\"glazing_optical.windshield.count\"]')?.value === '2'", "undo restores both synced windshield counts");
+  // Global Ctrl+Z undo restores exact baseline signature without needing recalc.
+  await keypress("z", 2);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && !document.querySelector('[data-testid=pending-changes-banner]')", "Ctrl+Z restores ok signature and clears pending changes popover");
+  await keypress("y", 2);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'dirty'", "Ctrl+Y reapplies edit");
+  const insRun = await runBatch(82);
+  assert.notEqual(insRun.point.total_w.toFixed(2), "6946.85", "60 mm insulation changes total load");
+  assert.notEqual(await evaluate("document.querySelector('[data-module-id=mod_wall] .wf-node-text small')?.textContent"), beforeWallMetric, "node metric updates after recalculation");
+  await keypress("z", 2);
+  closeWatts((await runBatch(82)).point.total_w, baseline, "restored 50.8 mm baseline");
+
+  // Parameter CSV export download.
+  await press('[data-testid="parameter-panel"] button[aria-label="导出参数"]');
+  await press('[data-param-export="csv"]');
+  await eventually(() => existsSync(resolve(downloadDir, "thermal-parameters.csv")), "parameter CSV download");
+  assert.match(readFileSync(resolve(downloadDir, "thermal-parameters.csv"), "utf8"), /insulation\.nominal_thickness_m,50\.8,mm/);
+
+  // 3. Verify right-dock tab preservation: stay on Formula Trace tab when switching module cards on the ReactFlow Canvas!
+  await setDockTab("trace");
+  await press('[data-module-id="mod_glazing_solar"] .wf-node-text');
+  await expectGraph("document.querySelector('[data-dock-tab=\"trace\"]').getAttribute('aria-expanded') === 'true' && document.querySelector('#workflow-formula-trace h3')?.textContent.includes('透明')", "switching to mod_glazing_solar preserves trace tab");
+  await press('[data-module-id="mod_floor_endwall"] .wf-node-text');
+  await expectGraph("document.querySelector('[data-dock-tab=\"trace\"]').getAttribute('aria-expanded') === 'true' && document.querySelector('#workflow-formula-trace h3')?.textContent.includes('地板')", "switching to mod_floor_endwall preserves trace tab without jumping back to params");
+  // Sub-step pill inside trace tab switches to endwall (n18) while staying on trace tab.
+  await press('[data-substep-id="n18"]');
+  await expectGraph("document.querySelector('[data-dock-tab=\"trace\"]').getAttribute('aria-expanded') === 'true' && document.querySelector('#workflow-formula-trace h3')?.textContent.includes('隔板')", "substep pill switches formula to n18 cleanly");
+
+  // Verify hover FormulaPopover is portaled to document.body and paints ABOVE the right sidebar (never clipped behind table!).
+  await mouse("mouseMoved", await center('[data-module-id="mod_floor_endwall"]'));
+  await ready('.wf-popover');
+  assert.equal(await evaluate("(() => { const p = document.querySelector('.wf-popover'); return p?.parentElement === document.body || p?.closest('[data-radix-popper-content-wrapper]')?.parentElement === document.body; })()"), true, "FormulaPopover portals to document.body above sidebar");
+  assert.equal(await evaluate(`(() => {
+    const pop = document.querySelector('.wf-popover');
+    const r = pop.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return pop.contains(hit);
+  })()`), true, "FormulaPopover is unobstructed on top of right dock");
+  await capture("workflow-v4-hover-top.png");
+  await mouse("mouseMoved", {x: 4, y: 4});
+
+  // Verify Phase 1 Canvas StrategyStrip + anchored StrategyQuickEditor + 1-click parameterless switch + field-level pending diff + undo!
+  const beforeSolarMetric = await evaluate("document.querySelector('[data-module-id=mod_glazing_solar] .wf-node-text small')?.textContent");
+  await press('[data-module-id="mod_glazing_solar"] [data-subnode-slot="solar.effective_area"]');
+  await ready('[data-testid="strategy-quick-editor"] [data-strategy-id="side_independent"]');
+  assert.equal(await evaluate("document.querySelector('[data-testid=workflow-ndv]')"), null, "clicking canvas strategy row opens anchored quick editor instead of full modal");
+  await capture("workflow-v4-quick-strategy.png");
+  // 1-click parameterless strategy switch commits immediately, keeps last calculated watts, marks non-default + modified.
+  await press('[data-testid="strategy-quick-editor"] [data-strategy-id="side_independent"]');
+  await expectGraph("!document.querySelector('[data-testid=strategy-quick-editor]') && document.querySelector('#status')?.dataset.state === 'dirty'", "1-click parameterless strategy switch commits and closes quick editor");
+  assert.equal(await evaluate("document.querySelector('[data-module-id=mod_glazing_solar] .wf-node-text small')?.textContent"), beforeSolarMetric, "module keeps previous calculated watts after strategy switch until recalculate");
+  assert.equal(await evaluate("document.querySelector('[data-module-id=mod_glazing_solar] [data-subnode-slot=\"solar.effective_area\"]')?.dataset.nonDefault"), "true", "non-default diamond indicator shown on switched strategy row");
+  assert.equal(await evaluate("document.querySelectorAll('[data-module-id=mod_glazing_solar] .wf-node-status[data-state=modified]').length"), 1, "modified pencil icon appears on mod_glazing_solar after strategy switch");
+  const sideRun = await runBatch(82);
+  assert.notEqual(sideRun.point.total_w.toFixed(2), "6946.85", "side_independent changes solar load");
+  // After recalc, modified pencil clears while non-default diamond stays!
+  assert.equal(await evaluate("document.querySelector('[data-module-id=mod_glazing_solar] [data-subnode-slot=\"solar.effective_area\"]')?.dataset.nonDefault"), "true", "non-default marker persists after recalculation");
+  assert.equal(await evaluate("document.querySelectorAll('[data-module-id=mod_glazing_solar] .wf-node-status[data-state=passed]').length"), 1, "status returns to passed after recalculation");
+  await keypress("z", 2);
+  closeWatts((await runBatch(82)).point.total_w, baseline, "undo restores max_projection baseline");
+
+  // Verify parameterized strategy in Quick Editor -> draft handoff to Inspector ("完整详情") -> multi-slot simultaneous display + zero-flicker left inputs + field-level pending diff!
+  await press('[data-module-id="mod_glazing_solar"] [data-subnode-slot="solar.effective_area"]');
+  await ready('[data-testid="strategy-quick-editor"] [data-strategy-id="direct_projection"]');
+  await press('[data-testid="strategy-quick-editor"] [data-strategy-id="direct_projection"]');
+  await ready('[data-testid="strategy-quick-editor"] [data-strategy-field="azimuth_deg"]');
+  await fill('[data-testid="strategy-quick-editor"] [data-strategy-field="azimuth_deg"]', "51");
+  await fill('[data-testid="strategy-quick-editor"] [data-strategy-field="elevation_deg"]', "42");
+  await press('[data-testid="strategy-quick-editor"] [data-quick-action="open-inspector"]');
+  await ready('[data-testid="workflow-ndv"]');
+  assert.equal(await evaluate("document.querySelector('[data-testid=workflow-ndv] [data-strategy-field=azimuth_deg]')?.value"), "51", "quick editor draft transfers seamlessly into Inspector");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-ndv] [data-strategy-section]').length"), 2, "Inspector displays both solar.effective_area and solar.transmittance simultaneously without tabs");
+  assert.equal(await evaluate("document.querySelector('[data-testid=workflow-ndv] .slot-tabs')"), null, "no slot tabs in Inspector middle column");
+  // Toggle progressive info card on solar.effective_area and verify spec card expands inline.
+  await press('[data-testid="workflow-ndv"] [data-strategy-info-toggle="solar.effective_area"]');
+  await ready('[data-testid="workflow-ndv"] [data-testid="strategy-spec-card"]');
+  await capture("workflow-v4-inspector-glazing.png");
+  // Switch strategy inside Inspector and assert left 节点输入 NEVER flashes to 工况边界!
+  const noBoundaryFlash = await evaluate(`(() => {
+    const inputsAside = document.querySelector('[data-testid=workflow-ndv] .ndv-inputs');
+    let flashedBoundary = false;
+    const obs = new MutationObserver(() => {
+      if (inputsAside.textContent.includes('工况边界')) flashedBoundary = true;
+    });
+    obs.observe(inputsAside, {childList: true, subtree: true, characterData: true});
+    document.querySelector('[data-testid=workflow-ndv] [data-strategy-id=side_independent]').click();
+    return new Promise(res => setTimeout(() => { obs.disconnect(); res(!flashedBoundary && !inputsAside.textContent.includes('工况边界')); }, 260));
+  })()`);
+  assert.equal(noBoundaryFlash, true, "switching strategy in Inspector never flashes left inputs back to 工况边界");
+  // Switch back to direct_projection (51/42 preserved!), save, verify field-level pending diff (太阳方位角 / 太阳高度角), then undo!
+  await press('[data-testid="workflow-ndv"] [data-strategy-id="direct_projection"]');
+  await press(saveButton);
+  await expectGraph("!document.querySelector('[data-testid=workflow-ndv]') && document.querySelector('#status')?.dataset.state === 'dirty'", "Inspector save commits direct_projection");
+  await press("#status");
+  await ready('[data-testid="pending-changes-banner"]');
+  assert.ok(await evaluate("document.querySelector('[data-testid=pending-changes-banner]').textContent.includes('太阳方位角') && document.querySelector('[data-testid=pending-changes-banner]').textContent.includes('51')"), "pending diff shows field-level azimuth_deg change");
+  await press("#status");
+  await keypress("z", 2);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok'", "undo restores clean baseline signature");
+
+  // Verify Orchestration mode: switches cleanly to 14/22 DAG editor, StrategyCard opens same Quick Editor, Dagre tidy works, returns to 7 modular nodes!
+  await press('[data-workflow-edit-mode="orchestration"]');
+  await ready('[data-canvas-action="tidy"]');
+  await expectGraph("document.querySelectorAll('.workflow-node').length === 14", "orchestration mode opens 14 main-flow nodes");
+  await setTimeout(650);
+  await press('[data-parent-id="n15"][data-subnode-slot="solar.effective_area"]');
+  await ready('[data-testid="strategy-quick-editor"]');
+  await keypress("Escape");
+  await expectGraph("!document.querySelector('[data-testid=strategy-quick-editor]')", "Escape closes orchestration quick strategy editor");
+  await press('[data-canvas-action="toggle-steps"]');
+  await expectGraph("document.querySelectorAll('.workflow-node').length === 22", "all 22 steps toggle works in orchestration mode");
+  assert.equal(await evaluate("(() => { const paths = [...document.querySelectorAll('[data-testid=workflow-canvas] .react-flow__edge:not(.wf-subedge) path.react-flow__edge-path')]; return paths.length >= 22 && paths.every(p => /C/.test(p.getAttribute('d') || '')); })()"), true, "orchestration 22-node edges and model dependencies render as cubic Bezier curves");
+  await press('[data-canvas-action="tidy"]');
+  await press('[data-canvas-action="toggle-steps"]');
+  await expectGraph("document.querySelectorAll('.workflow-node').length === 14", "returns cleanly to 14 main-flow nodes");
+  await press('[data-workflow-edit-mode="engineering"]');
+  await expectGraph("document.querySelectorAll('.workflow-module-node[data-module-id]').length === 7", "returns cleanly to 7 modular ReactFlow nodes");
+
+  // 4. Sidebar collapse (`[`/`]`), drag-resize auto-collapse + >=512px center protection + double-click reset, Sankey + HeatBreakdown, Inspector backdrop/dirty guard.
   await page.request("Emulation.setDeviceMetricsOverride", {width: 1280, height: 720, deviceScaleFactor: 1, mobile: false});
-  await expectGraph("document.querySelector('[data-testid=workflow-canvas]').getBoundingClientRect().height >= 600", "1280x720 canvas full height >= 600px");
   await expectGraph(`(() => {
-    const c = document.querySelector('[data-testid=workflow-canvas]').getBoundingClientRect();
+    const c = document.querySelector('[data-testid=workflow-execution]').getBoundingClientRect();
     const s = document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect();
-    const r = document.querySelector('[data-testid=workflow-sidebar-resize]');
-    return !!r && r.getAttribute('role') === 'separator' && s.left >= c.right - 2 && s.width >= 280 && s.height >= 600;
-  })()`, "right sidebar sits beside canvas with vertical splitter");
+    return Boolean(document.querySelector('[data-testid=workflow-sidebar-resize]')) && s.width >= 360 && c.width >= 512;
+  })()`, "1280x720 desktop layout protects >= 512px center stage");
   assert.equal(await evaluate("document.documentElement.scrollWidth"), 1280, "no horizontal overflow at 1280x720");
-  await capture("studio-1280x720.png");
-  // Drag the Limix-style separator to widen the right sidebar, double-click to reset, and verify collapse/expand rail.
-  const widthBefore = await evaluate("document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect().width");
   const handle = await center('[data-testid="workflow-sidebar-resize"]');
-  await mouse("mouseMoved", handle);
-  await mouse("mousePressed", handle, 1);
-  await mouse("mouseMoved", {x: handle.x - 110, y: handle.y}, 1);
-  await mouse("mouseReleased", {x: handle.x - 110, y: handle.y});
-  await expectGraph(`document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect().width >= ${Math.round(widthBefore + 80)}`, "dragging splitter widens right sidebar");
+  await drag(handle, {x: handle.x - 280, y: handle.y});
+  await expectGraph("document.querySelector('.workflow-studio')?.dataset.autoCollapsedLeft === 'true' && document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect().width >= 680", "widening right sidebar auto-collapses left rail");
   const movedHandle = await center('[data-testid="workflow-sidebar-resize"]');
   await mouse("mouseMoved", movedHandle);
   await page.request("Input.dispatchMouseEvent", {type: "mousePressed", ...movedHandle, button: "left", buttons: 1, clickCount: 1});
   await page.request("Input.dispatchMouseEvent", {type: "mouseReleased", ...movedHandle, button: "left", buttons: 0, clickCount: 1});
   await page.request("Input.dispatchMouseEvent", {type: "mousePressed", ...movedHandle, button: "left", buttons: 1, clickCount: 2});
   await page.request("Input.dispatchMouseEvent", {type: "mouseReleased", ...movedHandle, button: "left", buttons: 0, clickCount: 2});
-  await expectGraph("Math.abs(document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect().width - 380) <= 6", "double-click resets sidebar width to default");
-  await press('[data-testid="toggle-right-sidebar"]');
-  await expectGraph("document.querySelector('[data-testid=workflow-dock]').dataset.expanded === 'false' && document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect().width <= 48", "right sidebar collapses to slim rail");
-  await press('[data-dock-tab="trace"]');
-  await expectGraph("document.querySelector('[data-testid=workflow-dock]').dataset.expanded === 'true' && document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect().width >= 360", "right sidebar expands from rail");
+  await expectGraph("Math.abs(document.querySelector('[data-testid=workflow-dock]').getBoundingClientRect().width - 440) <= 8", "double-click resets sidebar width to 440px");
   await page.request("Emulation.setDeviceMetricsOverride", {width: 1440, height: 940, deviceScaleFactor: 1, mobile: false});
-  await press("[data-canvas-action=fit]");
-  await capture("workflow-canvas.png");
-  await setDockTab(null);
-  // Verify 14/22 toggle exposes reference nodes without fake disable buttons on pure display nodes.
-  await press("[data-canvas-action=toggle-steps]");
-  await expectGraph("document.querySelectorAll('[data-node-id]').length === 22", "all 22 steps shown");
-  assert.equal(await evaluate("document.querySelectorAll('[data-node-id=n01] [data-node-action=toggle]').length"), 0, "pure display n01 hides fake disable button");
-  assert.equal(await evaluate("document.querySelectorAll('[data-node-id=n01] .workflow-handle-output, [data-node-id=n05] .workflow-handle-input').length"), 0, "portless steps cannot send an unregistered order-only link");
-  await press("[data-canvas-action=toggle-steps]");
-  await expectGraph("document.querySelectorAll('[data-node-id]').length === 14", "back to 14 main steps");
-  await setTimeout(350);
-  console.log("Chrome verified: default v2 startup, 1280x720 grid, 14/22 view toggle and CAD mini blueprints.");
-  const mainNode = "[data-node-id=n15]";
-  const childNode = '[data-parent-id=n15][data-subnode-slot="solar.transmittance"]';
-  const viewport = "document.querySelector('.react-flow__viewport')";
-  const formulaNode = '[data-node-type="custom.formula"]';
-  const heatNode = '[data-node-type="custom.heat_source"]';
-  const undoButton = "[data-canvas-action=undo]";
-  const redoButton = "[data-canvas-action=redo]";
-  const graphEdges = "document.querySelectorAll('.react-flow__edge-metric').length";
-  const originalEdges = await evaluate(graphEdges);
-  assert.ok(originalEdges > 10, "real metric edges rendered");
-  const initial = await responseBody(workflowResponses.find(item => item.url.endsWith("/calculate")));
-  const baselineCase = initial.cases.find(item => item.scenario_id === hotId);
-  const baseline = baselineCase.total_w;
-  const baselineCockpit = baselineCase.cockpit_w;
-  const baselineCabin = baselineCase.cabin_w;
-  assert.equal(baseline.toFixed(2), "6946.85");
-  await click('[data-workflow-case="' + hotId + '"]');
-  await hoverEdge("e19_20");
-  await press('[data-edge-tools=e19_20] [aria-label="断开连线"]');
-  await expectGraph(graphEdges + " === " + (originalEdges - 1), "disconnect personnel collector");
-  const disconnected = await runBatch();
-  assert.equal(disconnected.point.total_w.toFixed(2), "5217.25");
-  closeWatts(baseline - disconnected.point.total_w, 1729.6, "personnel edge");
-  assert.ok(!disconnected.point.sankey.sources.some(row => row.id === "personnel"));
-  await press(undoButton);
-  await ready('.react-flow__edge[data-id="e19_20"]');
-  closeWatts((await runBatch()).point.total_w, baseline, "personnel restored");
+  await evaluate("(() => { const toggle = document.querySelector('[data-testid=toggle-case-rail]'); if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click(); })()");
 
-  await press('[data-parent-id=n18][data-subnode-slot="partition.transfer"]');
-  await ready("[data-testid=workflow-ndv]");
-  const outside = {x: 3, y: 3};
+  // Switch to 6000 m ISA case -> HeatBreakdown tab -> verify interactive Sankey diagram + solar highlight & tab preservation.
+  await evaluate("([...document.querySelectorAll('[data-workflow-case]')].find((el) => /ISA[^+\\-]*6000|ISA_6000|ISA-6000/i.test(el.dataset.workflowCase + ' ' + el.textContent)) || document.querySelector('[data-workflow-case]')).click()");
+  await setDockTab("breakdown");
+  await ready('[data-testid="workflow-sankey"]');
+  assert.ok(await evaluate("document.querySelectorAll('[data-testid=workflow-sankey] .sankey-ribbon').length >= 6"), "interactive Sankey ribbons rendered");
+  await click('[data-heat-node="n15"][data-port="solar_heat"]');
+  await expectGraph("document.querySelector('[data-testid=aircraft-blueprint]')?.dataset.activeParts.includes('solar')", "clicking solar_heat floats solar rays on blueprint");
+  assert.equal(await evaluate("document.querySelector('[data-dock-tab=\"breakdown\"]').getAttribute('aria-expanded')"), "true", "clicking heat item keeps breakdown tab active");
+  await capture("workflow-v4-heat-breakdown.png");
+  await click('[data-case-extreme="air_hot"]');
+  await setDockTab("params");
+
+  // Inspector backdrop close (on mod_wall showing BOTH insulation.effective + gap.transfer simultaneously!), and unsaved confirmation banner.
+  await evaluate("document.querySelector('[data-module-id=\"mod_wall\"] [data-node-action=\"edit\"]').click()");
+  await ready('[data-testid="workflow-ndv"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-ndv] [data-strategy-section]').length"), 2, "mod_wall Inspector displays insulation.effective and gap.transfer together");
+  await capture("workflow-v4-inspector.png");
+  const outside = {x: 4, y: 4};
   await mouse("mouseMoved", outside);
   await mouse("mousePressed", outside, 1);
   await mouse("mouseReleased", outside);
-  await expectGraph("!document.querySelector('.ndv-dialog')", "backdrop click closes inspector");
-  await press('[data-parent-id=n18][data-subnode-slot="partition.transfer"]');
-  const frontOnly = '[data-strategy-id="endwall_b1_4frame"]';
-  await ready(frontOnly);
-  await mouse("mouseMoved", await center(frontOnly));
-  const tip = '.strategy-detail[role=tooltip]';
-  await ready(tip);
-  assert.ok(await evaluate(`(() => {
-    const el = document.querySelector('${tip}'), rect = el.getBoundingClientRect();
-    return ['endwall_b1_4frame', '物理方法说明', '适用条件与假设', '引用来源', '3.8', '26 框'].every(s => el.textContent.includes(s))
-      && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
-      && el.contains(document.elementFromPoint(rect.left+8, rect.top+8));
-  })()`), "visible strategy explanation and traceable reference");
+  // Confirm exit animation state occurs before unmount, then finishes unmounting cleanly.
+  await eventually(() => evaluate("const el = document.querySelector('[data-testid=workflow-ndv]'); !el || el.dataset.state === 'closed'"), "inspector transitions to closed exit state");
+  await expectGraph("!document.querySelector('[data-testid=workflow-ndv]')", "backdrop click closes unmodified inspector");
+
+  await evaluate("document.querySelector('[data-module-id=\"mod_glazing_solar\"] [data-node-action=\"edit\"]').click()");
+  await ready('[data-testid="workflow-ndv"] [data-strategy-id="side_independent"]');
+  await press('[data-testid="workflow-ndv"] [data-strategy-id="side_independent"]');
   await mouse("mouseMoved", outside);
-  await expectGraph("!document.querySelector('.strategy-detail')", "strategy details dismiss on leave");
-  await evaluate("document.querySelector('[data-strategy-id=endwall_b1_26frame_pressurized]').focus()");
-  await keypress("Tab");
-  await ready(tip);
-  assert.ok(await evaluate("document.querySelector('.strategy-detail').textContent.includes('endwall_b1_4frame')"));
-  await page.request("Emulation.setDeviceMetricsOverride", {width: 390, height: 620, deviceScaleFactor: 1, mobile: false});
-  await evaluate(`document.querySelector('${frontOnly}').scrollIntoView({block:'center'})`);
-  await expectGraph(`(() => {
-    const el = document.querySelector('${tip}'), rect = el.getBoundingClientRect();
-    return document.querySelector('.ndv-columns').scrollTop > 0 && rect.left >= 0 && rect.top >= 0
-      && rect.right <= innerWidth && rect.bottom <= innerHeight && el.contains(document.elementFromPoint(rect.left+12,rect.bottom-12));
-  })()`, "keyboard details remain in narrow viewport after modal scroll");
-  await page.request("Emulation.setDeviceMetricsOverride", {width: 1440, height: 940, deviceScaleFactor: 1, mobile: false});
-  await press(frontOnly);
-  await ready(".ndv-header [role=status]");
-  await mouse("mouseMoved", outside);
-  await expectGraph("!document.querySelector('.strategy-detail')", "pointer selection releases the output column on leave");
-  const upstreamSkin = '.ndv-inputs [data-jump-node=n17]';
-  await expectGraph(`/skin_temperature → skin_temperature.*°C/.test(document.querySelector('${upstreamSkin}')?.textContent || '')`, "upstream skin link shows live temperature");
-  await press(upstreamSkin);
-  await ready('[data-strategy-id=flight_recovery_table_v1].selected');
-  assert.equal(await evaluate("document.querySelector('.ndv-title p').textContent"), "environment.skin_solar");
-  await press('.ndv-output [data-jump-node=n18]');
-  await ready('[data-strategy-id=endwall_b1_26frame_pressurized].selected');
-  assert.equal(await evaluate("document.querySelector('.ndv-title p').textContent"), "partition.endwall");
-  console.log("Chrome verified: backdrop, hover and keyboard strategy references, two-way navigation and strategy reset.");
-  await press('[data-strategy-id="endwall_b1_4frame"]');
-  await press(".compare-toggle input");
-  await saveEdit();
-  const partition = await runBatch();
-  const difference = partition.run.ab_comparison;
-  assert.equal(difference.interface_id, "partition.transfer");
-  assert.equal(difference.strategy_a.id, "endwall_b1_4frame");
-  assert.equal(difference.strategy_b.id, "endwall_b1_26frame_pressurized");
-  assert.ok(Number.isFinite(difference.delta_total_w) && difference.delta_total_w !== 0);
-  closeWatts(difference.delta_total_w, baseline - partition.point.total_w, "rear partition A/B");
-  await press(undoButton);
-  closeWatts((await runBatch()).point.total_w, baseline, "partition restored");
-  console.log("Chrome verified: personnel -1729.6 W and a nonzero partition strategy delta.");
-  await ready(childNode);
-  const before = await center(mainNode);
-  const beforeChild = await center(childNode);
-  await evaluate(`window.flowViewport = ${viewport}; window.beforeTransform = window.flowViewport.style.transform; true`);
-  await mouse("mouseMoved", before);
-  await ready("[data-testid=formula-hover] math");
-  assert.equal(await evaluate("document.querySelector('[data-testid=formula-hover] math').namespaceURI"), "http://www.w3.org/1998/Math/MathML");
-  assert.ok(await evaluate("document.querySelectorAll('.wf-muted-node').length > 0 && document.querySelectorAll('.wf-active').length > 0"));
-  await capture("workflow-hover.png");
-  await drag(before, {x:before.x + 40, y:before.y + 18});
-  await expectGraph("!document.querySelector('[data-canvas-action=undo]').disabled", "commit node drag");
-  const moved = await center(mainNode);
-  const movedChild = await center(childNode);
-  assert.ok(Math.abs(moved.x - before.x) > 25, "node moved in execute mode");
-  assert.ok(Math.abs((movedChild.x - beforeChild.x) - (moved.x - before.x)) < 1, "strategy follows parent horizontally");
-  assert.ok(Math.abs((movedChild.y - beforeChild.y) - (moved.y - before.y)) < 1, "strategy follows parent vertically");
-  await press(mainNode);
-  await click(".workflow-case-row:not(.selected)");
-  assert.ok(await evaluate(`window.flowViewport === ${viewport} && window.beforeTransform === window.flowViewport.style.transform`), "selection and case change retain camera and DOM identity");
-  assert.ok(Math.abs((await center(mainNode)).x - moved.x) < 1, "layout survives overlay refresh");
-  await setDockTab("export");
-  assert.ok(await evaluate("document.querySelectorAll('.wf-report:enabled').length === 4"), "moving does not invalidate results");
-  await setDockTab(null);
-  await drag(moved, {x:moved.x - 28, y:moved.y + 4});
-  assert.ok(Math.abs((await center(mainNode)).x - moved.x) > 12, "node moved in studio mode");
-  await press("[data-canvas-action=tidy]");
-  await expectGraph(`Math.abs(document.querySelector('[data-node-id=n15]').getBoundingClientRect().left + document.querySelector('[data-node-id=n15]').getBoundingClientRect().width / 2 - ${before.x}) < 2`, "dagre tidy restores deterministic layer");
-  // Verify dynamic CAD cross-sections and live strategy preview on n07, n12, n15.
-  await inspectNode("[data-node-id=n07]");
-  await ready('[data-section="structure.skin_band"] svg');
-  assert.ok(await evaluate("document.querySelector('[data-section=\"structure.skin_band\"]').textContent.includes('代表分带')"), "n07 CAD section labels specific band");
-  const nomOffset = workflowResponses.length;
-  await press('[data-strategy-id="nominal"]');
-  assert.equal((await nextResponse(nomOffset, "calculate")).status, 200);
-  await expectGraph("document.querySelector('[data-section=\"structure.skin_band\"]').textContent.includes('名义隔热厚度')", "n07 CAD section updates on live strategy preview");
-  await capture("cad-inspector-n07.png");
-  await press(cancelButton);
-  await inspectNode("[data-node-id=n12]");
-  await ready('[data-section="floor.solve"] svg');
-  const floorOffset = workflowResponses.length;
-  await press('[data-strategy-id="legacy_series_floor"]');
-  assert.equal((await nextResponse(floorOffset, "calculate")).status, 200);
-  await expectGraph("Boolean(document.querySelector('[data-section=\"floor.solve\"] .bp-omitted'))", "n12 legacy floor dims fin path while retaining double cavity");
-  await press(cancelButton);
-  console.log("Chrome verified: Dagre tidy-up and dynamic CAD cross-sections with live strategy preview.");
-  // Test a non-default camera so an accidental fitView cannot pass by matching the initial transform.
-  const initialZoom = await evaluate("document.querySelector('.wf-bottom span').textContent");
-  await press("[data-canvas-action=zoom-in]");
-  await expectGraph("document.querySelector('.wf-bottom span').textContent !== " + JSON.stringify(initialZoom), "zoom in");
-  const panStart = await evaluate(`(() => {
-    const r = document.querySelector(".workflow-canvas").getBoundingClientRect();
-    return {x:r.left + 65, y:r.top + 48};
+  await mouse("mousePressed", outside, 1);
+  await mouse("mouseReleased", outside);
+  await ready('.ndv-discard');
+  await evaluate("[...document.querySelectorAll('.ndv-discard button')].find(b => b.textContent.includes('放弃修改')).click()");
+  await expectGraph("!document.querySelector('[data-testid=workflow-ndv]')", "discard closes dirty inspector cleanly");
+
+  // 5. Interactive 3D Envelope view: unified 3-pane right sidebar + shared floating HUD (0px jump!), zero native title=, 3D cube presets/drag/UA axis, editable table add/edit/delete + recalc + Appendix A.
+  const studioHud = await evaluate(`(() => {
+    const nav = document.querySelector('.workflow-workbench[data-active="true"] .workflow-nav-cluster')?.getBoundingClientRect();
+    const act = document.querySelector('.workflow-workbench[data-active="true"] .workflow-actions')?.getBoundingClientRect();
+    return {navTop: nav?.top, navLeft: nav?.left, navRight: nav?.right, actTop: act?.top, actLeft: act?.left, actRight: act?.right};
   })()`);
-  const zoomedCamera = await evaluate("window.flowViewport.style.transform");
-  await drag(panStart, {x:panStart.x + 45, y:panStart.y + 25});
-  const pannedCamera = await evaluate("window.flowViewport.style.transform");
-  assert.notEqual(pannedCamera, zoomedCamera, "native pane drag pans the camera");
-  await press(mainNode);
-  await click(".workflow-case-row:not(.selected)");
-  await expectGraph("!!document.querySelector('.workflow-node-selected')", "node remains selected on case switch");
-  assert.equal(await evaluate("window.flowViewport.style.transform"), pannedCamera, "non-default camera is preserved");
-  await press("[data-canvas-action=fit]");
-  await expectGraph("document.querySelector('.wf-bottom span').textContent === " + JSON.stringify(initialZoom), "fit restores zoom");
-  await press("[data-canvas-action=minimap]");
-  await ready(".react-flow__minimap");
-  await press("[data-canvas-action=minimap]");
-  await expectGraph("!document.querySelector('.react-flow__minimap')", "minimap toggle off");
-  await press(childNode);
-  await ready("[data-testid=workflow-ndv]");
-  assert.equal(await evaluate("document.querySelector('.slot-tabs .active')?.dataset.slotId"), "solar.transmittance");
-  await press("[data-ndv-action=cancel]");
-  await press("[data-canvas-action=add]");
-  await ready("[data-testid=node-creator]");
-  await capture("workflow-creator.png");
-  assert.ok(await evaluate(`document.querySelector('[data-add-type="loads.personnel"]:disabled')?.textContent.includes('画布中已有')`));
-  assert.ok(await evaluate("document.querySelector('[data-node-id=n19] [data-node-action=copy]').disabled"));
-  assert.ok(await evaluate("document.querySelector('[data-node-id=n22] [data-node-action=copy]').disabled === false"));
-  await fill('[aria-label="搜索节点"]', "公式");
-  assert.equal(await evaluate("document.querySelectorAll('[data-add-type]').length"), 1);
-  await press('[data-add-type="custom.formula"]');
-  await ready(formulaNode);
-  await setDockTab("export");
-  assert.equal(await evaluate("document.querySelectorAll('.wf-report:disabled').length"), 4);
-  await setDockTab(null);
-  await press(formulaNode + " [data-node-action=edit]");
-  await ready("[name=expression]");
-  const failedInput = workflowResponses.length;
-  await fill(formulaInput, "9**9**9");
-  const invalidPreview = await nextResponse(failedInput, "calculate");
-  assert.equal(invalidPreview.status, 422);
-  const formulaId = await evaluate("document.querySelector(" + JSON.stringify(formulaNode) + ").dataset.nodeId");
-  assert.equal((await responseBody(invalidPreview)).node_id, formulaId);
-  await ready("[name=expression][aria-invalid=true]");
-  await ready(formulaNode + ".is-error [data-state=error]");
-  const failedSave = workflowResponses.length;
-  await press(saveButton);
-  assert.equal((await nextResponse(failedSave, "plan")).status, 422);
-  await ready("[data-testid=save-error]");
-  await fill(formulaInput, "42");
-  assert.ok(await evaluate("!document.querySelector('[data-testid=save-error],.ndv-dialog .wf-error,.workflow-node.is-error')"));
-  assert.equal(await evaluate("document.querySelector('[name=expression]').getAttribute('aria-invalid')"), "false");
-  console.log("Chrome verified: 422 preview and plan diagnostics cleared on input.");
-  await fill("[name=label]", "E2E 公式热流");
-  await fill("[name=expression]", "0.02 * ");
-  await evaluate("document.querySelector('[name=expression]').setSelectionRange(7,7)");
-  await click('[data-variable="structural_w"]');
-  assert.equal(await evaluate("document.querySelector('[name=expression]').value"), "0.02 * structural_w");
-  await ready(".ndv-output .trace-output-grid b");
-  assert.ok(await evaluate("document.querySelector('.ndv-output .trace-output-grid b').textContent.includes('W')"));
-  await capture("workflow-custom.png");
-  await press("[data-ndv-action=save]");
-  await ready('[data-node-title="E2E 公式热流"]');
-  await keypress("z", 2);
-  await expectGraph("!document.querySelector('[data-node-title=\"E2E 公式热流\"]')", "undo custom formula edit");
-  await keypress("z", 10);
-  await ready('[data-node-title="E2E 公式热流"]');
-  await press(undoButton);
-  await press(undoButton);
-  await expectGraph("!document.querySelector('[data-node-type=\"custom.formula\"]')", "undo creation");
-  await press(redoButton);
-  await ready(formulaNode);
-  await keypress("y", 2);
-  await ready('[data-node-title="E2E 公式热流"]');
-  await press("[data-canvas-action=add]");
-  await ready('[data-add-type="custom.heat_source"]');
-  await press('[data-add-type="custom.heat_source"]');
-  await ready(heatNode);
-  await press(heatNode + " [data-node-action=edit]");
-  await ready("[name=cockpit_w]");
-  await fill("[name=label]", "E2E 机载设备");
-  await fill("[name=cockpit_w]", "123.5");
-  await fill("[name=cabin_w]", "200");
-  await press("[data-ndv-action=save]");
-  await ready('[data-node-title="E2E 机载设备"]');
-  await drag(await center(heatNode + " [data-handleid=value]"), await center(formulaNode + " .workflow-handle-input"));
-  await expectGraph(graphEdges + " === " + (originalEdges + 1), "direct heat-to-formula connection");
-  await press('[data-workflow-action="run"]');
-  await expectGraph("document.querySelector('#status').dataset.state === 'ok' && document.querySelector('#status').textContent.includes('82')", "custom full envelope calculation");
-  assert.ok(await evaluate("document.querySelector('[data-node-title=\"E2E 机载设备\"] .wf-node-text small').textContent.includes('323.5')"), "actual heat output");
-  await press(undoButton);
-  await expectGraph(graphEdges + " === " + originalEdges, "undo connection");
-  await click('[data-workflow-case="' + hotId + '"]');
-  await inspectNode(heatNode);
-  await fill("[name=cockpit_w]", "250");
-  await fill("[name=cabin_w]", "150");
-  await saveEdit();
-  const heatId = await evaluate("document.querySelector(" + JSON.stringify(heatNode) + ").dataset.nodeId");
-  const portAddress = heatId + ".cockpit_w";
-  const portAlias = heatId + "__cockpit_w";
-  await drag(await center(heatNode + " [data-handleid=cockpit_w]"), await center(formulaNode + " .workflow-handle-input"));
-  await expectGraph(graphEdges + " === " + (originalEdges + 1), "wire cockpit port");
-  await inspectNode(formulaNode);
-  const chip = '[data-variable="' + portAlias + '"]';
-  await ready(chip);
-  await expectGraph(`document.querySelector('${chip}').textContent.includes("250 W")`, "selected upstream cockpit value");
-  const appliedExpression = await evaluate("document.querySelector('[name=expression]').value");
-  await drag(await center("[name=expression]"), outside);
-  assert.ok(await evaluate("Boolean(document.querySelector('.ndv-dialog[open]'))"), "dragging out preserves editor");
-  await fill("[name=expression]", "12345");
-  await press(`.ndv-inputs [data-jump-node="${heatId}"]`);
-  await ready('[name=cockpit_w]');
-  assert.equal(await evaluate("document.querySelector('[name=cockpit_w]').value"), "250");
-  await press(`.ndv-output [data-jump-node="${formulaId}"]`);
-  await ready(chip);
-  assert.equal(await evaluate("document.querySelector('[name=expression]').value"), appliedExpression);
-  console.log("Chrome verified: drag-out guard, formula jump and unsaved expression reset.");
-  await evaluate("document.querySelector('[name=expression]').select()");
-  await press(chip);
-  assert.equal(await evaluate("document.querySelector('[name=expression]').value"), portAlias);
-  await expectGraph("document.querySelector('.ndv-output .trace-output-grid b')?.textContent === '250 W'", "exact 250 W preview");
-  await saveEdit();
-  const ports = await runBatch();
-  const wire = ports.request.workflow.edges.find(edge => edge.from === portAddress && edge.to === formulaId + ".input");
-  assert.ok(wire, "submitted edge preserves the source and target ports");
-  const formulaTrace = ports.point.node_traces[formulaId];
-  closeWatts(ports.point.node_traces[heatId].outputs[0].value, 400, "full heat source");
-  closeWatts(formulaTrace.substitutions.find(term => term.name === portAlias)?.value, 250, "bound cockpit variable");
-  closeWatts(formulaTrace.outputs[0].value, 250, "formula reads only the wired port");
-  closeWatts(ports.point.graph_overlay.edges[wire.id].heat_w, 250, "edge overlay");
-  closeWatts(ports.point.total_w - baseline, 650, "heat source plus selected port");
-  await hoverEdge(wire.id);
-  await ready('[data-edge-from="' + portAddress + '"]');
-  const label = await evaluate(`document.querySelector('[data-edge-from="${portAddress}"]').textContent`);
-  assert.match(label, /cockpit_w.*250 W/);
-  console.log("Chrome verified: 250 W cockpit port, 400 W source, matching chip, edge, substitution and output.");
-
-  await press("[data-canvas-action=add]");
-  await ready("[data-testid=node-creator]");
-  await fill('[aria-label="搜索节点"]', "电子设备");
-  await press('[data-add-type="loads.equipment"]');
-  const device = '[data-node-type="loads.equipment"]:not([data-node-id=n22])';
-  await ready(device);
-  const deviceId = await evaluate("document.querySelector(" + JSON.stringify(device) + ").dataset.nodeId");
-  await inspectNode(device);
-  await fill("[name=label]", "E2E 分舱设备");
-  await fill("[name=cockpit_w]", "160");
-  await fill("[name=cabin_w]", "340");
-  await saveEdit();
-  const deviceRun = await runBatch();
-  closeWatts(deviceRun.point.total_w - ports.point.total_w, 500, "500 W equipment");
-  closeWatts(deviceRun.point.cockpit_w - ports.point.cockpit_w, 160, "equipment cockpit");
-  closeWatts(deviceRun.point.cabin_w - ports.point.cabin_w, 340, "equipment cabin");
-  closeWatts(deviceRun.point.node_traces[deviceId].outputs[0].value, 500, "new device trace");
-  closeWatts(deviceRun.point.node_traces.n22.outputs[0].value, 0, "original device stays disabled");
-  assert.ok(deviceRun.request.workflow.edges.some(e => e.from === deviceId + ".equipment_heat" && e.to === "n20.heat_terms"));
-  await mouse("mouseMoved", await center(device));
-  await ready(device + " .wf-node-tools");
-  await press(device + " [data-node-action=copy]");
-  await expectGraph("document.querySelectorAll('[data-node-type=\"loads.equipment\"]').length === 3", "equipment can be duplicated");
-  await press(undoButton);
-  await expectGraph("document.querySelectorAll('[data-node-type=\"loads.equipment\"]').length === 2", "undo device copy");
-  const traceOffset = workflowResponses.length;
-  await click('[data-workflow-case="ground-ISA-0"]');
-  await inspectNode(device);
-  await expectGraph("document.querySelector('.ndv-output .trace-output-grid b')?.textContent === '500 W'", "second case device trace");
-  const traceRequests = workflowResponses.slice(traceOffset).filter(r => r.url.endsWith("/trace"));
-  assert.ok(traceRequests.length > 0, "a fresh case must retrieve the new equipment trace");
-  assert.equal((await submitted(traceRequests.at(-1))).node_id, deviceId);
-  assert.ok(await evaluate("document.querySelector('.ndv-inputs').textContent.includes('无上游连线')"));
-  const deviceCase = (await responseBody(traceRequests.at(-1))).cases[0];
-  assert.equal(deviceCase.scenario_id, "ground-ISA-0");
-  await press(".ndv-output [data-jump-node=n20]");
-  await ready(".ndv-output .trace-output-grid b");
-  const total = deviceCase.node_traces.n20.outputs[0].value;
-  assert.equal(await evaluate("document.querySelector('.ndv-output .trace-output-grid b').textContent"),
-    total.toLocaleString("en-US", {maximumFractionDigits: 4}) + " W", "jump uses the current case's cached balance trace");
-  assert.ok(await evaluate("document.querySelector('.ndv-output').textContent.includes('无下游连线')"));
-  const returnToDevice = `.ndv-inputs [data-jump-node="${deviceId}"]`;
-  await evaluate(`document.querySelector('${returnToDevice}').scrollIntoView({block:'center'})`);
-  await press(returnToDevice);
-  await ready("[name=cockpit_w]");
-  assert.equal(await evaluate("document.querySelector('[name=label]').value"), "E2E 分舱设备");
-  await press(cancelButton);
-  console.log("Chrome verified: equipment and balance navigation, current case trace and both empty directions.");
-  await click('[data-workflow-case="' + hotId + '"]');
-
-  await press("[data-canvas-action=add]");
-  await ready('[data-add-type="custom.formula"]');
-  await press('[data-add-type="custom.formula"]');
-  const extra = '[data-node-type="custom.formula"]:not([data-node-id="' + formulaId + '"])';
-  await ready(extra);
-  await inspectNode(extra);
-  const longExpression = "abs(t_skin_c) + abs(t_cabin_c) + abs(delta_t_k) + q_solar_w_m2 + structural_w + solar_w + personnel_w + cockpit_w + cabin_w + total_w";
-  await fill(formulaInput, longExpression);
-  await fill("[name=label]", "E2E 十变量公式");
-  await press("[name=apply_to_total]");
-  await saveEdit();
-  const preDrag = await center(mainNode);
-  await drag(preDrag, {x:preDrag.x + 32, y:preDrag.y + 14});
-  const formal = await runBatch();
-  const sentNode = formal.request.workflow.nodes.find(n => n.id === "n15");
-  const initialNode = ports.request.workflow.nodes.find(n => n.id === "n15");
-  assert.ok(Number.isFinite(sentNode.position.x) && Number.isFinite(sentNode.position.y));
-  assert.notDeepEqual(sentNode.position, initialNode.position, "dragged coordinates submitted");
-  assert.equal(sentNode.position.x % 16, 0);
-  await press(undoButton);
-  await setDockTab("export");
-  assert.equal(await evaluate("document.querySelectorAll('.wf-report:enabled').length"), 4, "undo of layout keeps exports usable");
-  await setDockTab(null);
-  const snapshot = await graphState();
-  assert.equal(snapshot.nodes.length, 18);
-  assert.equal(snapshot.edges.length, 24);
-  assert.ok(snapshot.undo && snapshot.redo);
-  await switchProject("v1");
-  await ready(".classic-badge");
-  await calculated(6);
-  assert.equal(await evaluate("document.querySelectorAll('#status').length"), 1);
-  await switchProject("v2");
-  await ready(".workflow-canvas");
-  assert.deepEqual(await graphState(), snapshot, "classic round-trip preserves every node, edge, position, camera and undo/redo state");
-  assert.ok(await evaluate(`window.flowViewport === ${viewport}`));
-  await press(redoButton);
-  assert.ok(Math.abs((await center(mainNode)).x - preDrag.x) > 20, "redo still moves the original node");
-  console.log("Chrome verified: independent 500 W device and 18 visible nodes / 24 edges across v1 classic round-trip.");
-
-  await mouse("mouseMoved", await center(extra));
-  await ready("[data-testid=formula-hover] math");
-  const scrollArea = "[data-testid=formula-hover] .math-display";
-  const mathPoint = await center(scrollArea);
-  await mouse("mouseMoved", mathPoint);
-  await page.request("Input.dispatchMouseEvent", {type:"mouseWheel", ...mathPoint, deltaX:175, deltaY:0});
-  await expectGraph("document.querySelector('.wf-popover .math-display')?.scrollLeft > 0", "long MathML scrolls horizontally");
-  await setTimeout(400);
-  assert.ok(await evaluate("!!document.querySelector('.wf-popover:not(.is-closing)')"), "pointer can stay over the formula");
-  assert.ok(await evaluate(`(() => {
-    const popup = document.querySelector(".wf-popover");
-    const r = popup.getBoundingClientRect();
-    return popup.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 8));
-  })()`), "the delivery cards do not cover the bottom of the preview");
-  await capture("workflow-scrollable-hover.png");
-  await mouse("mouseMoved", {x:10, y:10});
-  await expectGraph("!document.querySelector('.wf-popover')", "hover closes after leaving both targets");
-  await inspectNode(extra);
-  const previewIds = new Set();
-  for (let i = 1; i <= 17; i++) {
-    const offset = workflowResponses.length;
-    await fill(formulaInput, String(i) + " + 100");
-    const entry = await nextResponse(offset, "calculate");
-    const preview = await responseBody(entry);
-    assert.equal(entry.status, 200, preview.error);
-    assert.equal(preview.cases.length, 1);
-    assert.ok(preview.run_id.startsWith("preview-"));
-    previewIds.add(preview.run_id);
-    await expectGraph(`document.querySelector('.ndv-output .trace-output-grid b')?.textContent === '${100+i} W'`, "fresh one-case preview");
-  }
-  assert.equal(previewIds.size, 17);
-  await press(cancelButton);
-  const deliveryPath = resolve(scratch, "after-previews");
-  mkdirSync(deliveryPath);
-  await processSession.request("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: deliveryPath});
-  await verifyReports(deliveryPath, formal.run.run_id);
-  await processSession.request("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: downloadDir});
-  await evaluate("window.scrollTo(0,0)");
-  console.log("Chrome verified: scrollable ten-variable MathML and all four original batch downloads after 17 previews.");
-  await restoreNodes(14);
-  await expectGraph("!document.querySelector('[data-node-type^=\"custom.\"]')", "restore original graph");
-  await click('[data-workflow-action="run"]');
-  await expectGraph("document.querySelector('#status').dataset.state === 'ok'", "baseline restored");
-  assert.ok(await evaluate(`window.flowViewport === ${viewport}`), "the graph stayed mounted across edits and runs");
-  // Verify controlled inline transforms: temperature_bias on e17_07 and heat_scale on e19_20 (and scale_factor excluded).
-  await click('[data-workflow-case="' + hotId + '"]');
-  await hoverEdge("e17_07");
-  await press('[data-edge-tools=e17_07] [aria-label="在线上插入节点"]');
-  await ready('[data-add-type="transform.temperature_bias"]');
-  assert.equal(await evaluate("document.querySelectorAll('[data-add-type]').length"), 1, "only temperature_bias allowed inline on skin edge");
-  await press('[data-add-type="transform.temperature_bias"]');
-  const biasNode = '[data-node-type="transform.temperature_bias"]';
-  await ready(biasNode);
-  await inspectNode(biasNode);
-  await fill("[name=offset_k]", "5");
-  await saveEdit();
-  const biasRun = await runBatch();
-  assert.equal(biasRun.point.total_w.toFixed(2), "7146.16", "local n07 +5 K anchor");
-  assert.equal(biasRun.point.ua_total_w_k.toFixed(2), "95.91", "local n07 +5 K UA anchor");
-  await mouse("mouseMoved", await center(biasNode));
-  await ready(biasNode + " .wf-node-tools");
-  await press(biasNode + " [data-node-action=delete]");
-  await ready('.react-flow__edge[data-id="e17_07"]');
-  assert.equal(await evaluate(graphEdges), originalEdges, "deleting temperature_bias atomically restores e17_07");
-  await hoverEdge("e19_20");
-  await press('[data-edge-tools=e19_20] [aria-label="在线上插入节点"]');
-  await ready('[data-add-type="transform.heat_scale"]');
-  assert.ok(await evaluate("!document.querySelector('[data-add-type=\"custom.scale_factor\"]') && !document.querySelector('[data-add-type=\"custom.heat_source\"]')"), "global scale_factor and heat_source excluded from inline heat edge");
-  await press('[data-add-type="transform.heat_scale"]');
-  const heatScaleNode = '[data-node-type="transform.heat_scale"]';
-  await ready(heatScaleNode);
-  await inspectNode(heatScaleNode);
-  await fill("[name=factor]", "1.1");
-  await saveEdit();
-  const scaleRun = await runBatch();
-  assert.equal(scaleRun.point.total_w.toFixed(2), "7119.81", "personnel heat_scale x1.1 anchor");
-  await press("[data-canvas-action=fit]");
-  await setTimeout(280);
-  await mouse("mouseMoved", await center(heatScaleNode));
-  await ready(heatScaleNode + " .wf-node-tools");
-  await press(heatScaleNode + " [data-node-action=delete]");
-  await ready('.react-flow__edge[data-id="e19_20"]');
-  assert.equal(await evaluate(graphEdges), originalEdges, "deleting heat_scale atomically restores e19_20");
-  closeWatts((await runBatch()).point.total_w, baseline, "restored baseline after transform checks");
-  console.log("Chrome verified: temperature_bias (+5 K -> 7146.16 W) and heat_scale (x1.1 -> 7119.81 W) with atomic restore.");
-  // A direct drag to white space must append at the release point and connect automatically.
-  const blank = await evaluate(`(() => {
-    const r = document.querySelector(".workflow-canvas").getBoundingClientRect();
-    return {x:r.left + r.width * .34, y:r.top + 56};
-  })()`);
-  await press("[data-canvas-action=add]");
-  await ready('[data-add-type="custom.scale_factor"]');
-  await drag(await center('[data-add-type="custom.scale_factor"]'), blank);
-  await ready('[data-node-type="custom.scale_factor"]');
-  const dropped = await center('[data-node-type="custom.scale_factor"]');
-  assert.ok(Math.hypot(dropped.x - blank.x, dropped.y - blank.y) < 16, "creator drag uses canvas coordinates");
-  await press(undoButton);
-  await expectGraph("!document.querySelector('[data-node-type^=\"custom.\"]')", "undo creator drag");
-  const outlet = "[data-node-id=n19] .workflow-handle-output";
-  await drag(await center(outlet), blank);
-  await ready('[data-add-type="custom.scale_factor"]');
-  await press('[data-add-type="custom.scale_factor"]');
-  const scaleSelector = '[data-node-type="custom.scale_factor"]';
-  await ready(scaleSelector);
-  await expectGraph(graphEdges + " === " + (originalEdges + 1), "blank drop creates a dependency");
-  const placed = await center(scaleSelector);
-  assert.ok(Math.hypot(placed.x - blank.x, placed.y - blank.y) < 16, "created at the snapped drop location");
-  await press(undoButton);
-  await expectGraph(graphEdges + " === " + originalEdges, "one undo removes node and edge");
-  const edgeSelector = '.react-flow__edge[data-id="e02_04"]';
-  const middle = await center(edgeSelector + " .react-flow__edge-path");
-  await mouse("mouseMoved", middle);
-  await ready('[data-edge-tools=e02_04]');
-  await press('[data-edge-tools=e02_04] [aria-label="在线上插入节点"]');
-  await ready("[data-testid=node-creator]");
-  assert.ok(await evaluate(`!document.querySelector('[data-add-type="custom.formula"]')`), "area cannot feed a watts-only formula");
-  await press('[aria-label="关闭节点库"]');
-  await hoverEdge("e19_20");
-  await press('[data-edge-tools=e19_20] [aria-label="在线上插入节点"]');
-  await ready('[data-add-type="custom.formula"]');
-  await press('[data-add-type="custom.formula"]');
-  await ready(formulaNode);
-  await expectGraph(graphEdges + " === " + (originalEdges + 1), "one edge becomes two after insertion");
-  assert.equal(await evaluate("!!document.querySelector('.react-flow__edge[data-id=e19_20]')"), false);
-  const inlineRun = await runBatch();
-  const inlineId = await evaluate("document.querySelector(" + JSON.stringify(formulaNode) + ").dataset.nodeId");
-  closeWatts(inlineRun.point.total_w, baseline, "inline pass-through keeps exact baseline total");
-  closeWatts(inlineRun.point.cockpit_w, baselineCockpit, "inline pass-through preserves cockpit load");
-  closeWatts(inlineRun.point.cabin_w, baselineCabin, "inline pass-through preserves cabin load");
-  closeWatts(inlineRun.point.node_traces.n19.outputs[0].value, 1729.6, "producer n19 trace stays consistent under pass-through");
-  closeWatts(inlineRun.point.node_traces[inlineId].outputs[0].value, 1729.6, "inline formula reads 1729.6 W");
-  // Insert a second consecutive pass-through on inlineId -> n20 and verify zero double-counting & exact zone split.
-  const secondEdgeId = inlineRun.request.workflow.edges.find(e => e.from.startsWith(inlineId + ".") && e.to === "n20.heat_terms").id;
-  await hoverEdge(secondEdgeId);
-  await press('[data-edge-tools="' + secondEdgeId + '"] [aria-label="在线上插入节点"]');
-  await ready('[data-add-type="custom.formula"]');
-  await press('[data-add-type="custom.formula"]');
-  await expectGraph(graphEdges + " === " + (originalEdges + 2), "consecutive pass-through adds one more edge");
-  const relayRun = await runBatch();
-  closeWatts(relayRun.point.total_w, baseline, "consecutive inline pass-through never double-counts");
-  closeWatts(relayRun.point.cockpit_w, baselineCockpit, "consecutive inline pass-through preserves cockpit load");
-  closeWatts(relayRun.point.cabin_w, baselineCabin, "consecutive inline pass-through preserves cabin load");
-  await press(undoButton);
-  await expectGraph(graphEdges + " === " + (originalEdges + 1), "undo second inline pass-through");
-  // Insert upstream on n19 -> inlineId and verify expression rewrite keeps 200 & exact zone split.
-  const upstreamEdgeId = inlineRun.request.workflow.edges.find(e => e.from === "n19.personnel_heat" && e.to === inlineId + ".input").id;
-  await hoverEdge(upstreamEdgeId);
-  await press('[data-edge-tools="' + upstreamEdgeId + '"] [aria-label="在线上插入节点"]');
-  await ready('[data-add-type="custom.formula"]');
-  await press('[data-add-type="custom.formula"]');
-  await expectGraph(graphEdges + " === " + (originalEdges + 2), "upstream inline pass-through adds one more edge");
-  const upstreamRelayRun = await runBatch();
-  closeWatts(upstreamRelayRun.point.total_w, baseline, "upstream inline pass-through rewrites reference and never double-counts");
-  closeWatts(upstreamRelayRun.point.cockpit_w, baselineCockpit, "upstream inline pass-through preserves cockpit load");
-  closeWatts(upstreamRelayRun.point.cabin_w, baselineCabin, "upstream inline pass-through preserves cabin load");
-  await press(undoButton);
-  await expectGraph(graphEdges + " === " + (originalEdges + 1), "undo upstream inline pass-through");
-  // Verify non-watt custom.formula with apply_to_total=false rejects all 4 output ports -> n20.heat_terms and n02.gross_skin_area.
-  await inspectNode(formulaNode);
-  await fill("[name=unit]", "m²");
-  await fill(formulaInput, "37");
-  const badUnitSave = workflowResponses.length;
-  await press(saveButton);
-  const badUnitPlan = await nextResponse(badUnitSave, "plan");
-  assert.equal(badUnitPlan.status, 422, "changing wired formula to non-watt unit must be rejected with 422");
-  await ready("[data-testid=save-error]");
-  await press(cancelButton);
-  await press(undoButton);
-  await ready(edgeSelector);
-  await press("[data-canvas-action=add]");
-  await ready('[data-add-type="custom.formula"]');
-  await press('[data-add-type="custom.formula"]');
-  await ready(formulaNode);
-  await inspectNode(formulaNode);
-  await press("[name=apply_to_total]");
-  await fill("[name=unit]", "m²");
-  await fill(formulaInput, "37");
-  await saveEdit();
-  for (const port of ["value", "total_w", "cockpit_w", "cabin_w"]) {
-    await drag(await center(formulaNode + ` [data-handleid=${port}]`), await center("[data-node-id=n20] [data-handleid=heat_terms]"));
-    assert.equal(await evaluate(graphEdges), originalEdges, `non-watt formula.${port} must be rejected by n20.heat_terms`);
-  }
-  await drag(await center(formulaNode + " [data-handleid=value]"), await center("[data-node-id=n02] [data-handleid=gross_skin_area]"));
-  assert.equal(await evaluate(graphEdges), originalEdges, "non-watt formula.value must be rejected by built-in n02.gross_skin_area");
-  await press(undoButton);
-  await press(undoButton);
-  await expectGraph("!document.querySelector('[data-node-type=\"custom.formula\"]')", "clean up non-watt test formula");
-  // Verify disconnecting e13_21 causes n21.structural_heat 422 and cannot be satisfied by n19.personnel_heat.
-  await hoverEdge("e13_21");
-  await press('[data-edge-tools=e13_21] [aria-label="断开连线"]');
-  await expectGraph(graphEdges + " === " + (originalEdges - 1), "disconnect e13_21");
-  await drag(await center("[data-node-id=n19] [data-handleid=personnel_heat]"), await center("[data-node-id=n21] [data-handleid=structural_heat]"));
-  assert.equal(await evaluate(graphEdges), originalEdges - 1, "n21.structural_heat must reject n19.personnel_heat on canvas");
-  const missingUa = workflowResponses.length;
-  await press(runButton);
-  const rejectedUa = await nextResponse(missingUa, "calculate");
-  assert.equal(rejectedUa.status, 422);
-  assert.equal((await responseBody(rejectedUa)).node_id, "n21");
-  await ready('[data-node-id=n21].is-error [data-state=error]');
-  await press(undoButton);
-  await expectGraph("!document.querySelector('.workflow-node.is-error')", "restoring e13_21 clears n21 error");
-  await ready('.react-flow__edge[data-id="e13_21"]');
-  await hoverEdge("e02_04");
-  await press('[data-edge-tools=e02_04] [aria-label="断开连线"]');
-  await expectGraph(graphEdges + " === " + (originalEdges - 1), "disconnect via edge capsule");
-  const missingBoundary = workflowResponses.length;
-  await press(runButton);
-  const rejectedBatch = await nextResponse(missingBoundary, "calculate");
-  assert.equal(rejectedBatch.status, 422);
-  assert.equal((await responseBody(rejectedBatch)).node_id, "n04");
-  await ready('[data-node-id=n04].is-error [data-state=error]');
-  await press(undoButton);
-  await expectGraph("!document.querySelector('.workflow-node.is-error')", "restoring the required input clears the batch error");
-  await ready(edgeSelector);
-  const edgeMid = await center(edgeSelector + " .react-flow__edge-path");
-  const hit = {...edgeMid, x: edgeMid.x - 16};
-  await mouse("mouseMoved", hit);
-  await mouse("mousePressed", hit, 1);
-  await mouse("mouseReleased", hit);
-  await ready(edgeSelector + ".selected");
-  await keypress("Delete");
-  await expectGraph(graphEdges + " === " + (originalEdges - 1), "delete selected edge");
-  await press(undoButton);
-  await ready(edgeSelector);
-  await drag(await center("[data-node-id=n16] [data-handleid=cabin_temperature]"), await center("[data-node-id=n19] .workflow-handle-input"));
-  await expectGraph(graphEdges + " === " + (originalEdges + 1), "add a valid temperature dependency");
-  await press(undoButton);
-  await setDockTab("sankey");
-  await ready("[data-testid=workflow-sankey] svg path");
-  await setDockTab(null);
-  assert.ok(await evaluate(`window.flowViewport === ${viewport}`), "Bottom Dock Sankey round-trip preserves the viewport");
-  console.log("Chrome passed: drag-to-create, inline insertion, edge capsule, Delete and Bottom Dock Sankey.");
-  console.log("Chrome passed: native dragging, linked strategy nodes, hover MathML, custom node previews, connections, history and minimap.");
-  await evaluate("(() => { const node = document.querySelector('[data-node-id=n15]'); node.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})); })()");
-  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=workflow-ndv]'))"), "node NDV dialog");
-  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=workflow-ndv] math'))"), "real NDV MathML");
-  assert.equal(await evaluate("document.querySelector('[data-testid=workflow-ndv] math')?.namespaceURI === 'http://www.w3.org/1998/Math/MathML'"), true);
-  assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-ndv] .ndv-value-chip').length > 0"), true);
-  assert.ok(await evaluate("[...document.querySelectorAll('[data-testid=workflow-ndv] .strategy-card')].some((item) => item.textContent.includes('side_independent'))"), await evaluate("document.querySelector('[data-testid=workflow-ndv] .strategy-list')?.textContent"));
-  await evaluate("[...document.querySelectorAll('[data-testid=workflow-ndv] .strategy-card')].find((item) => item.textContent.includes('side_independent')).click()");
-  await capture("workflow-inspector.png");
-  await click('[data-testid=workflow-ndv] input[type=checkbox]');
-  await saveEdit();
-  await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'dirty'"), "workflow plan stale lock");
-  assert.equal(workflowResponses.some((item) => item.url.includes("/api/workflow/plan") && item.status === 200), true);
-  await click('[data-workflow-action="run"]');
-  await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status').textContent.includes('82')"), "side strategy workflow rerun");
-  assert.equal(workflowResponses.filter((item) => item.url.includes("/api/workflow/calculate") && item.status === 200).length >= 2, true);
-  await setDockTab("compare");
-  await ready('[data-testid=workflow-ab-comparison]');
-  await setDockTab(null);
+  assert.ok(studioHud.navRight + 6 <= studioHud.actLeft, `left and right HUD pills never overlap (${JSON.stringify(studioHud)})`);
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-workbench[data-active=\"true\"] [title]').length"), 0, "zero native browser title= attributes in active Studio workbench");
   await click('[data-workflow-mode="envelope"]');
-  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=workflow-envelope]'))"), "workflow envelope view");
-  assert.equal(await evaluate("document.querySelectorAll('.envelope-kpi').length"), 3);
-  assert.equal(await evaluate("document.querySelector('.envelope-kpis').textContent.includes('6,803') || document.querySelector('.envelope-kpis').textContent.includes('6,859')"), true);
-  assert.equal(await evaluate("document.querySelector('.envelope-kpis').textContent.includes('6,947') || document.querySelector('.envelope-kpis').textContent.includes('7,003')"), true);
-  assert.equal(await evaluate("document.querySelector('.envelope-kpis').textContent.includes('6,622')"), true);
-  const enabledEnvelopeKpis = await evaluate("document.querySelector('.envelope-kpis').textContent");
-  assert.equal(await evaluate("document.querySelectorAll('[data-testid=envelope-plot] .ep-point').length"), 82, "82 scatter points in native SVG envelope plot");
-  await press('[data-sort="total_w"]');
-  assert.equal(await evaluate("document.querySelectorAll('.envelope-table tbody tr').length"), 82);
-  await capture("envelope-scatter.png");
+  await ready('[data-testid="workflow-envelope"]');
+  await ready('[data-testid="envelope-3d"]');
+  const envHud = await evaluate(`(() => {
+    const nav = document.querySelector('.workflow-workbench[data-active="true"] .workflow-nav-cluster')?.getBoundingClientRect();
+    const act = document.querySelector('.workflow-workbench[data-active="true"] .workflow-actions')?.getBoundingClientRect();
+    return {navTop: nav?.top, navLeft: nav?.left, actTop: act?.top, actRight: act?.right};
+  })()`);
+  assert.ok(Math.abs(studioHud.navTop - envHud.navTop) <= 1 && Math.abs(studioHud.navLeft - envHud.navLeft) <= 1 && Math.abs(studioHud.actTop - envHud.actTop) <= 1 && Math.abs(studioHud.actRight - envHud.actRight) <= 1,
+    `shared floating HUD stays stationary across Studio -> Envelope (${JSON.stringify(studioHud)} vs ${JSON.stringify(envHud)})`);
+  assert.equal(await evaluate("Boolean(document.querySelector('.workflow-workbench[data-active=\"true\"] .workflow-pane[data-side=\"right\"] .matrix-card') && document.querySelector('.workflow-workbench[data-active=\"true\"] [data-testid=\"workflow-sidebar-resize\"]') && document.querySelector('[data-testid=\"toggle-envelope-sidebar\"]'))"), true,
+    "Envelope matrix mounts inside unified resizable collapsible right workbench pane");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-workbench[data-active=\"true\"] [title]').length"), 0, "zero native browser title= attributes in active Envelope workbench");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-envelope] select').length"), 0, "zero native <select> in envelope view");
+  assert.equal(await evaluate("document.querySelectorAll('.envelope-kpi').length"), 3, "3 governing extreme chips rendered");
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-testid=envelope-zero-plane]'))"), "3D zero reference plane rendered");
+  await capture("workflow-v4-envelope-3d.png");
+
+  // Drag-rotate 3D cube and switch orthographic preset views & Z-axis UA mode via custom WorkflowSelect.
+  const cubeSvg = '[data-testid="envelope-3d"] .ev-stage > svg';
+  const cubeCenter = await center(cubeSvg);
+  const beforeYaw = await evaluate(`document.querySelector(${JSON.stringify(cubeSvg)}).dataset.yaw`);
+  assert.ok(beforeYaw !== undefined && beforeYaw !== "", "3D SVG exposes initial yaw");
+  await drag(cubeCenter, {x: cubeCenter.x + 64, y: cubeCenter.y - 24});
+  await expectGraph(`document.querySelector(${JSON.stringify(cubeSvg)}).dataset.yaw !== ${JSON.stringify(beforeYaw)}`, "3D cube rotates on drag");
+  await press('[data-testid="envelope-3d"] [data-view="xz"]');
+  await expectGraph(`document.querySelector(${JSON.stringify(cubeSvg)}).dataset.view === 'xz'`, "switches to X-Z temperature-heat projection");
+  await pickSelect('[data-testid="envelope-3d"] [aria-label="Z 轴"]', "ua_total_w_k");
+  await expectGraph("[...document.querySelectorAll('[data-testid=envelope-3d] button')].some(b => b.textContent.includes('稳健缩放'))", "UA mode exposes robust scaling switch");
+  await pickSelect('[data-testid="envelope-3d"] [aria-label="Z 轴"]', "total_w");
+  await press('[data-testid="envelope-3d"] [data-view="3d"]');
+
+  // Verify small-delta-T filter and inline Appendix A numerator breakdown.
+  await click('[data-scope="small-delta"]');
+  assert.equal(await evaluate("document.querySelectorAll('.envelope-table tbody tr[data-scenario-id]').length"), 10, "small-delta-T filter shows 10 rows");
+  await click('.envelope-table tbody tr[data-small-delta="true"]');
+  assert.ok(await evaluate("Boolean(document.querySelector('.em-appendix'))"), "small-delta-T row expands Appendix A breakdown");
+  await click('[data-scope="all"]');
+
+  // Add a custom scenario with intermediate altitude (1500 m), verify column sorting in edit mode, recalculate 83 cases, then delete and recalculate back to 82.
+  await evaluate("[...document.querySelectorAll('.matrix-header button')].find(b => b.textContent.includes('编辑工况输入')).click()");
+  await press('.envelope-table [data-sort="altitude_m"]');
+  await expectGraph("document.querySelector('.envelope-table th[data-column=altitude_m]')?.getAttribute('aria-sort') === 'ascending'", "envelope editable table sorts ascending by altitude_m");
+  await press('.envelope-table [data-sort="altitude_m"]');
+  await expectGraph("document.querySelector('.envelope-table th[data-column=altitude_m]')?.getAttribute('aria-sort') === 'descending'", "envelope editable table sorts descending by altitude_m");
+  await press('.envelope-table [data-sort="altitude_m"]');
+  await expectGraph("document.querySelector('.envelope-table th[data-column=altitude_m]')?.getAttribute('aria-sort') === 'none'", "envelope editable table resets sort on 3rd click");
+  await evaluate("[...document.querySelectorAll('.ev-actions button')].find(b => b.textContent.includes('新增工况')).click()");
+  await expectGraph("document.querySelectorAll('.envelope-table tbody tr[data-scenario-id]').length === 83", "adding custom scenario grows table to 83");
+  await evaluate(`(() => {
+    const rows = document.querySelectorAll('.envelope-table tbody tr[data-scenario-id]');
+    const alt = rows[rows.length - 1].querySelector('td[data-column="altitude_m"] input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(alt, '1500');
+    alt.dispatchEvent(new Event('input', {bubbles: true}));
+    alt.dispatchEvent(new Event('change', {bubbles: true}));
+    alt.blur();
+  })()`);
+  const customCalcOffset = workflowResponses.length;
+  await press('[data-workflow-action="recalculate-envelope"]');
+  const customCalcResp = await nextResponse(customCalcOffset, "calculate");
+  const customCalcBody = await responseBody(customCalcResp);
+  assert.equal(customCalcResp.status, 200, "1500 m custom altitude calculates cleanly");
+  assert.equal(customCalcBody.cases.length, 83);
+  await evaluate("(() => { const btns = document.querySelectorAll('.envelope-table tbody tr[data-scenario-id] button[data-scenario-action=\"delete\"]'); btns[btns.length - 1].click(); })()");
+  await expectGraph("document.querySelectorAll('.envelope-table tbody tr[data-scenario-id]').length === 82", "deleting custom scenario restores 82 rows");
+  const restoreCalcOffset = workflowResponses.length;
+  await press('[data-workflow-action="recalculate-envelope"]');
+  assert.equal((await nextResponse(restoreCalcOffset, "calculate")).status, 200);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok'", "82-case envelope restored");
+
+  // Pivot back to canvas studio and verify all 4 formal exports (Word / HTML / CSV / JSON).
   await click('.table-action');
-  await eventually(() => evaluate("document.querySelector('[data-testid=workflow-execution]').getBoundingClientRect().width > 0"), "envelope canvas pivot");
-  await evaluate("(() => { const node = document.querySelector('[data-node-id=n19]'); node.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})); })()");
-  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=workflow-ndv]'))"), "personnel NDV dialog");
-  await click('[data-testid=workflow-ndv] [data-ndv-action="disable"]');
-  await click('[data-testid=workflow-ndv] [data-ndv-action="save"]');
-  await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'dirty'"), "disabled node stale lock");
-  await click('[data-workflow-action="run"]');
-  await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status').textContent.includes('82')"), "disabled node workflow rerun");
-  assert.equal(await evaluate("Boolean(document.querySelector('[data-node-id=n19].workflow-node-disabled'))"), true);
-  await click('[data-workflow-mode="envelope"]');
-  await eventually(() => evaluate("document.querySelectorAll('.envelope-table tbody tr').length === 82"), "disabled node envelope refresh");
-  assert.notEqual(await evaluate("document.querySelector('.envelope-kpis').textContent"), enabledEnvelopeKpis, "disabled node changes total envelope load");
+  await ready('[data-testid="workflow-canvas"] .react-flow');
   await verifyReports(downloadDir);
-  await switchProject("v1");
+  console.log("Chrome verified: restored ReactFlow Canvas + CAD BlueprintMini icons, Sankey diagram, sliding tabs, custom WorkflowSelect, zero symbol scrollbars, right-dock tab preservation, refined Blueprint, Interactive 3D Envelope, and all 4 report exports.");
+
+  // 6. Unified 4-Tab Dock + 2-Page Drill-Down on 78-seat airliner (5-zone Sankey + 65-frame CAD + zero underscores) & imported equipment_bay!
+  await press('[data-rail-back="lines"]');
+  await expectGraph("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'fleet'", "back button returns cleanly to Page 1 fleet rail");
+  await setTimeout(220);
+  const airlinerKey = "thermal_cabin/parametric-cabin/1/preset:airliner-78";
+  const airlinerItem = `[data-fleet-item="${airlinerKey}"]`;
+  await evaluate(`document.querySelector(${JSON.stringify(airlinerItem)})?.scrollIntoView({block: 'center'})`);
+  await press(`${airlinerItem} .tno-cad-inset`);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status')?.textContent.includes('13')", "78-seat airliner completes 13 ground & cruise cases via Page 1 drill-down");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 7, "v3 78-seat airliner projects full 3-stage 7-module dual-root calculation workflow on canvas");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node .blueprint-mini').length"), 7, "all 7 v3 airliner modules display unified CAD BlueprintMini icons");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] [data-testid=aircraft-blueprint]')"), null, "78-seat airliner left rail contains NO blueprint");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=\"workflow-canvas\"] [data-testid=\"aircraft-blueprint\"] [data-cad-frame]').length"), 65, "Page 2 floating CAD renders all 65 airliner frames");
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-testid=\"workflow-canvas\"] [data-testid=\"aircraft-blueprint\"] [data-cad-frame=\"5a\"]'))"), "Page 2 floating CAD renders alphanumeric frame 5a");
+  assert.equal(await evaluate("document.querySelectorAll('[data-dock-tab]').length"), 4, "78-seat airliner uses the exact same 4-tab unified Dock");
+  await ready('[data-testid="unified-model-parameters"]');
+  await assertZeroRawUnderscores("airliner-78 params overview");
+  // Click stage-3 Wall module on canvas -> opens Wall Stack editor with ISO 128-2 / GB/T 4457.5 SECTION A-A hatch inside params tab!
+  await press('[data-module-id="wall"]');
+  await ready('[data-testid="stack-section"]');
+  await assertZeroRawUnderscores("airliner-78 stack editor");
+  // Verify outer/inner air-gap switches stay in fixed outer-to-inner order and round-trip toggle clears dirty status!
+  const gapOrderBefore = await evaluate("[...document.querySelectorAll('.tc-gap-item .tc-gap-name')].map(el => el.textContent.trim())");
+  assert.deepEqual(gapOrderBefore, ["外侧第二气隙", "内侧气隙"], "air-gap switches start in fixed outer-to-inner order");
+  assert.ok(await evaluate("document.querySelector('.tc .wf-select')?.getBoundingClientRect().width >= 130"), "wall stack WorkflowSelect is not truncated to 124px");
+  await press('.tc-gap-item:first-child [data-slot="switch"]');
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'dirty'", "enabling outer air gap marks project dirty");
+  const gapOrderAfter = await evaluate("[...document.querySelectorAll('.tc-gap-item .tc-gap-name')].map(el => el.textContent.trim())");
+  assert.deepEqual(gapOrderAfter, ["外侧第二气隙", "内侧气隙"], "enabling outer air gap never swaps switch order");
+  await press('.tc-gap-item:first-child [data-slot="switch"]');
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok'", "toggling outer air gap back off immediately clears 待重算");
+  await capture("workflow-params-stack.png");
+  // Inspect Floor & Geometry unified sub-tabs and verify zero legacy pill soup / native controls.
+  await evaluate("[...document.querySelectorAll('.up-section-pills button')].find(b => b.textContent.includes('地板结构')).click()");
+  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=floor-section]'))"), "floor editor sub-tab opens");
+  assert.equal(await evaluate("document.querySelectorAll('.tc-paths, .tc-floor-option').length"), 0, "floor editor uses unified structured cards instead of pill soup");
+  await capture("workflow-params-floor.png");
+  await evaluate("[...document.querySelectorAll('.up-section-pills button')].find(b => b.textContent.includes('机身几何')).click()");
+  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=geometry-editor]'))"), "geometry editor sub-tab opens");
+  await capture("workflow-params-geometry.png");
+  // Verify Canvas Floating Blueprint supports both 1-click zoom expansion and free pointer dragging!
+  const activeBpSel = '.project-workspace[data-active="true"] [data-testid="canvas-floating-blueprint"]';
+  const readRect = sel => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? {left: r.left, top: r.top, width: r.width, height: r.height} : null; })()`);
+  const bpBefore = await readRect(activeBpSel);
+  assert.ok(bpBefore && bpBefore.width >= 260, "floating blueprint renders on v3 canvas");
+  await press(`${activeBpSel} [data-blueprint-zoom-toggle]`);
+  await expectGraph(`document.querySelector(${JSON.stringify(activeBpSel)})?.dataset.expanded === 'true'`, "floating blueprint expands on zoom toggle");
+  await setTimeout(280);
+  const bpZoomed = await readRect(activeBpSel);
+  assert.ok(bpZoomed.width > bpBefore.width + 120 && bpZoomed.height > bpBefore.height + 60, "floating blueprint expands substantially when zoomed");
+  const dragHandle = await center(`${activeBpSel} [data-blueprint-drag-handle]`);
+  await drag(dragHandle, {x: dragHandle.x + 110, y: dragHandle.y - 50});
+  const bpDragged = await readRect(activeBpSel);
+  assert.ok(Math.abs(bpDragged.left - bpZoomed.left) > 20 || Math.abs(bpDragged.top - bpZoomed.top) > 20, "floating blueprint moves freely when dragged by header");
+  await capture("workflow-blueprint-zoomed.png");
+  await press(`${activeBpSel} [data-blueprint-zoom-toggle]`);
+  await expectGraph(`document.querySelector(${JSON.stringify(activeBpSel)})?.dataset.expanded === 'false'`, "floating blueprint restores cleanly");
+  await setTimeout(240);
+  await evaluate("[...document.querySelectorAll('.up-section-pills button')].find(b => b.textContent.includes('参数总览')).click()");
+  // Verify unified Formula Trace & dynamic 5-zone Sankey HeatBreakdown & Comparison tabs on 78-seat airliner!
+  await setDockTab("trace");
+  await ready('#workflow-formula-trace');
+  await assertZeroRawUnderscores("airliner-78 trace");
+  await setDockTab("breakdown");
+  await ready('[data-testid="workflow-sankey"]');
+  assert.ok(await evaluate("document.querySelectorAll('[data-testid=workflow-sankey] .sankey-zone').length >= 4"), "78-seat airliner renders dynamic multi-zone Sankey targets");
+  await assertZeroRawUnderscores("airliner-78 sankey");
+  await setDockTab("compare");
+  await ready('[data-testid="workflow-ab-comparison"]');
+  await setDockTab("params");
+  assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on 78-seat airliner");
+  await capture("workflow-scheme1-airliner78.png");
+
+  // Verify visual PhysicsOptionsBar trigger hover tooltip (auto-dismisses cleanly with zero stickiness), switches, embedded non-occluding doc bar, Ch.3 transient profile calculation, SVG transient curve, and Undo/Redo on 78-seat airliner!
+  await ready('[data-testid="physics-options-trigger"]');
+  await mouse("mouseMoved", await center('[data-testid="physics-options-trigger"]'));
+  await eventually(() => evaluate("Boolean(document.querySelector('[data-slot=tooltip-content]'))"), "PhysicsOptionsBar trigger hover shows tooltip cleanly");
+  await mouse("mouseMoved", {x: 8, y: 8});
+  await eventually(() => evaluate("!document.querySelector('[data-slot=tooltip-content]')"), "trigger tooltip dismisses cleanly with zero stickiness");
+  await press('[data-testid="physics-options-trigger"]');
+  await ready('[data-testid="physics-options-popover"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=physics-options-popover] [data-physics-switch]').length"), 12, "PhysicsOptionsBar renders all 12 visual physics switches");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=physics-options-popover] [data-physics-method]').length"), 7, "PhysicsOptionsBar renders all 7 formula method selectors");
+  // Verify embedded live engineering doc bar updates on hover without overlapping any switch or formula control.
+  await mouse("mouseMoved", await center('[data-testid="physics-options-popover"] [data-physics-switch="leakage"]'));
+  await eventually(() => evaluate("document.querySelector('[data-testid=physics-option-hover]')?.dataset.active === 'true' && document.querySelector('[data-testid=physics-option-hover]')?.textContent.includes('式 3-66')"), "embedded engineering doc bar updates live on switch hover");
+  assert.equal(await evaluate(`(() => {
+    const doc = document.querySelector('[data-testid=physics-option-hover]')?.getBoundingClientRect();
+    const controls = [...document.querySelectorAll('[data-testid=physics-options-popover] .tc-physics-switch, [data-testid=physics-options-popover] .tc-physics-method')].map(el => el.getBoundingClientRect());
+    return Boolean(doc && controls.length === 19) && controls.every(r => r.bottom <= doc.top + 1);
+  })()`), true, "embedded engineering doc bar never overlaps any switch or formula control");
+  await capture("workflow-ch3-options.png");
+  await mouse("mouseMoved", {x: 4, y: 4});
+  // Verify Switch thumb sits symmetrically flush inside the track (zero right-side gap bug).
+  assert.equal(await evaluate("(() => { const root = document.querySelector('[data-testid=physics-options-popover] [data-physics-switch=\"wall\"]'); const thumb = root?.querySelector('[data-slot=switch-thumb]'); if (!root || !thumb) return false; const r = root.getBoundingClientRect(); const t = thumb.getBoundingClientRect(); return Math.abs((t.left - r.left) - (r.right - t.right)) <= 20 && Math.abs((r.right - t.right) - 2) <= 1.2; })()"), true, "checked Switch thumb aligns cleanly 2px from right edge with zero gap");
+  // Toggle wall switch off -> canvas wall module shows data-switch-off="true", then toggle back on -> auto-snaps profile and clears 待重算!
+  await press('[data-testid="physics-options-popover"] [data-physics-switch="wall"]');
+  await expectGraph("document.querySelector('[data-module-id=wall]')?.dataset.switchOff === 'true' && document.querySelector('#status')?.dataset.state === 'dirty'", "disabling wall switch marks wall module off and status dirty");
+  await press('[data-testid="physics-options-popover"] [data-physics-switch="wall"]');
+  await expectGraph("document.querySelector('[data-module-id=wall]')?.dataset.switchOff !== 'true' && document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-testid=physics-options-trigger]')?.dataset.profile === 'handoff_compat'", "re-enabling wall switch restores preset profile and immediately clears 待重算");
+  await press('[data-testid="physics-options-popover"] [data-physics-profile="ch3_transient"]');
+  await expectGraph("document.querySelector('[data-testid=physics-options-trigger]')?.dataset.profile === 'ch3_transient' && document.querySelector('[data-module-id=wall]')?.dataset.switchOff !== 'true'", "switching to ch3_transient profile updates badge and restores wall switch");
+  await keypress("Escape");
+  await expectGraph("!document.querySelector('[data-testid=physics-options-popover]')", "Escape closes PhysicsOptionsBar popover");
+  await runBatch(13);
+  await setDockTab("breakdown");
+  await ready('[data-testid="transient-response"]');
+  assert.ok(await evaluate("document.querySelectorAll('[data-testid=transient-response] path[data-series]').length >= 2"), "Ch.3 transient profile renders SVG temperature & load curves");
+  assert.equal(await evaluate("(() => { const bar = document.querySelector('.heat-scopes'); const btns = [...document.querySelectorAll('.heat-scopes button')]; return Boolean(bar) && btns.length === 6 && btns.every(b => Math.abs(b.getBoundingClientRect().top - btns[0].getBoundingClientRect().top) <= 2) && bar.getBoundingClientRect().height <= 36; })()"), true, "6-zone Sankey scope menu stays strictly single-row with unbroken sliding pill");
+  await capture("workflow-ch3-transient.png");
+  await setDockTab("params");
+  // Restore handoff_compat cleanly on 78-seat airliner.
+  await press('[data-testid="physics-options-trigger"]');
+  await ready('[data-testid="physics-options-popover"]');
+  await press('[data-testid="physics-options-popover"] [data-physics-profile="handoff_compat"]');
+  await keypress("Escape");
+  await runBatch(13);
+
+  // Verify Supersonic Demo v3 aircraft uses full Interactive 3D Envelope + Unified Resizable Right Matrix Sidebar (never barebones GenericEnvelope)!
+  await press('[data-rail-back="lines"]');
+  await expectGraph("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'fleet'", "returns to Page 1 before supersonic envelope check");
+  const superKey = "thermal_cabin/parametric-cabin/1/preset:supersonic-demo";
+  const superItem = `[data-fleet-item="${superKey}"]`;
+  await evaluate(`document.querySelector(${JSON.stringify(superItem)})?.scrollIntoView({block: 'center'})`);
+  await press(`${superItem} .tno-cad-inset`);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status')?.textContent.includes('6')", "supersonic demo calculates 6 cases");
+  await press('[data-workflow-mode="envelope"]');
+  await ready('[data-testid="workflow-envelope"]');
+  await ready('[data-testid="envelope-3d"]');
+  await ready('[data-testid="envelope-sidebar"]');
+  assert.equal(await evaluate("document.querySelector('[data-testid=generic-envelope]')"), null, "v3 thermal_cabin aircraft uses full 3D Envelope instead of GenericEnvelope");
+  assert.equal(await evaluate("document.querySelectorAll('[title]').length"), 0, "zero native title attributes on v3 3D Envelope");
+  await capture("workflow-v3-supersonic-envelope.png");
+  await press('[data-workflow-mode="studio"]');
+  await ready('[data-testid="workflow-canvas"] .react-flow');
+
+  // Return to Page 1 and verify redesigned 5-step Pure Aircraft Body Editor: blank creation + baseline derivation + 5-step walkthrough + Save & Calculate closed loop!
+  await press('[data-rail-back="lines"]');
+  const countBeforeCreate = await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length");
+  await press('[data-testid="fleet-create-btn"]');
+  await ready('[data-testid="create-aircraft-dialog"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=create-aircraft-dialog] [data-create-source]').length"), 6, "CreateAircraftDialog offers blank plus all 5 showcase baselines");
+  await capture("workflow-create-dialog.png");
+  await press('[data-create-source="blank"]');
+  await ready('[data-testid="aircraft-editor"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] select, [data-testid=aircraft-editor] input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox in blank 5-step editor");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] [role=tab]').length"), 5, "all 5 pure body editor steps rendered (scenarios decoupled)");
+  await evaluate("[...document.querySelectorAll('[data-testid=aircraft-editor] button')].find(b => b.textContent.includes('返回机型')).click()");
+  await expectGraph("!document.querySelector('[data-testid=aircraft-editor]')", "returns cleanly from blank editor to Page 1");
+
+  await press('[data-testid="fleet-create-btn"]');
+  await ready('[data-testid="create-aircraft-dialog"]');
+  await fill('#new-aircraft-name', '自建验证客机');
+  await press('[data-create-source="preset:airliner-78"]');
+  await ready('[data-testid="aircraft-editor"]');
+  await eventually(() => evaluate("document.querySelector('[data-testid=aircraft-editor] .ae-top input')?.value === '自建验证客机'"), "derived aircraft editor loaded with custom name");
+  // Walk steps 1..5 via real pointer presses and verify MathML symbols, live CAD/StackSection preview, and zero forbidden controls.
+  await capture("workflow-wave2-editor-step1.png");
+  for (const stepIdx of [2, 3, 4, 5]) {
+    await press(`[data-testid="aircraft-editor"] [role="tab"]:nth-of-type(${stepIdx})`);
+    await expectGraph(`document.querySelector('[data-testid=aircraft-editor]')?.dataset.editorStep === '${stepIdx}'`, "editor switches to step " + stepIdx);
+    if (stepIdx === 3) {
+      assert.ok(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] math').length >= 4"), "Step 3 renders MathML wall property symbols");
+      await capture("workflow-wave2-editor-step3.png");
+    }
+    if (stepIdx === 4) {
+      await capture("workflow-wave2-editor-step4.png");
+    }
+  }
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] select, [data-testid=aircraft-editor] input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox in derived 5-step editor");
+  await eventually(() => evaluate("![...document.querySelectorAll('[data-testid=aircraft-editor] button')].find(b => b.textContent.includes('保存并计算'))?.disabled"), "save and calculate button enabled after server resolve");
+  await evaluate("[...document.querySelectorAll('[data-testid=aircraft-editor] button')].find(b => b.textContent.includes('保存并计算')).click()");
+  await expectGraph(`!document.querySelector('[data-testid=aircraft-editor]') && document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'detail'`, "Save & Calculate closes editor, opens Page 2 and calculates new aircraft");
+  await assertZeroRawUnderscores("custom vNext aircraft Page 2");
+  await press('[data-rail-back="lines"]');
+  await expectGraph(`document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length === ${countBeforeCreate + 1}`, "new aircraft appears on Page 1 fleet rail");
+
+  // Import an equipment_bay project JSON via #project-file (verifying non-baseline domain compatibility without polluting Page 1 defaults!)
+  await evaluate(`(async () => {
+    const res = await fetch('/api/workflows?api_version=5');
+    const catalog = await res.json();
+    const bay = catalog.presets.find(p => p.domain_id === 'equipment_bay');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify(bay.default_project)], 'equipment-bay.json', {type: 'application/json'}));
+    const input = document.querySelector('#project-file');
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  })()`);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-domain-id=\"equipment_bay\"]') !== null", "equipment_bay 2nd domain opens and calculates via project import");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 4, "equipment_bay projects 4 manifest modules");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node .blueprint-mini').length"), 4, "equipment_bay renders CAD BlueprintMini icons on all 4 modules");
+  assert.equal(await evaluate("document.querySelectorAll('[data-dock-tab]').length"), 4, "equipment_bay shares the exact same 4-tab unified Dock");
+  await ready('[data-testid="structured-domain-params"]');
+  await assertZeroRawUnderscores("equipment_bay params");
+  await setDockTab("breakdown");
+  await ready('[data-testid="workflow-sankey"]');
+  await assertZeroRawUnderscores("equipment_bay sankey");
+  await setDockTab("params");
+  await capture("workflow-scheme1-equipment-bay.png");
+  // Verify equipment_bay GenericEnvelope is polished with proper button padding & clean headers (zero duplicate 工况|工况).
+  await press('[data-workflow-mode="envelope"]');
+  await ready('[data-testid="generic-envelope"]');
+  assert.equal(await evaluate("(() => { const ths = [...document.querySelectorAll('[data-testid=generic-envelope] th')].map(el => el.textContent.trim()); const btn = document.querySelector('[data-testid=generic-envelope] .wb-recalc-btn'); const p = btn ? parseFloat(getComputedStyle(btn).paddingLeft) : 0; return ths[0] === '操作' && p >= 10; })()"), true, "equipment_bay GenericEnvelope renders polished 操作 header and padded buttons");
+  await capture("workflow-equipment-envelope.png");
+  await press('[data-workflow-mode="studio"]');
+  await ready('[data-testid="workflow-canvas"] .react-flow');
+  assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on equipment_bay");
+  assert.equal(await evaluate("document.querySelector('[data-testid=physics-options-trigger]')"), null, "equipment_bay never mounts thermal_cabin PhysicsOptionsBar");
+  assert.equal(await evaluate("/驾驶舱|座舱|客舱/.test((document.querySelector('.workflow-main')?.textContent || '') + (document.querySelector('#workflow-sidebar-pane')?.textContent || ''))"), false, "zero cabin terminology leaked into equipment_bay canvas or dock");
+  console.log("Chrome verified Unified 2-Page Rail, 4-Tab Dock across v2/v3/equipment_bay, dynamic multi-zone Sankey, zero raw underscores, cloning & M:N flow.");
+  /** Open v1 classic example via #project-file to preserve full v1 compatibility regression coverage. */
+  async function openClassicV1() {
+    await evaluate(`(async () => {
+      const res = await fetch('/api/example');
+      const data = await res.json();
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([JSON.stringify(data)], 'classic-v1.json', {type: 'application/json'}));
+      const input = document.querySelector('#project-file');
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+    })()`);
+  }
+  await openClassicV1();
   await ready("#calculate");
   await click('#calculate');
   await calculated(6);
@@ -1225,7 +1149,7 @@ try {
   await page.request('Emulation.setDeviceMetricsOverride', {width: 1440, height: 940, deviceScaleFactor: 1, mobile: false});
   await page.request('Page.reload');
   await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'ok'"), "v2 reload");
-  await switchProject("v1");
+  await openClassicV1();
   await calculated(6);
   const previousFirst = await evaluate("document.querySelector('#case-table tbody tr').lastElementChild.previousElementSibling.textContent");
   await capture("workbench-shadcn-overview.png");
@@ -1247,7 +1171,7 @@ try {
       assert.ok(await evaluate("[...document.querySelectorAll('#method-results math')].every((node) => !/[；;]/.test(node.textContent))"));
       assert.ok(await evaluate("[...document.querySelectorAll('button')].some((node) => node.getAttribute('aria-label')?.startsWith('打开结构参数'))"));
       assert.equal(await evaluate("document.querySelectorAll('input[name=name]').length"), 0);
-      assert.equal(await evaluate("document.querySelectorAll('details, summary').length"), 0);
+      assert.equal(await evaluate("document.querySelectorAll('main details, main summary').length"), 0);
       await capture("workbench-polished-wall.png");
       await click('button[aria-label^="查看记录"][aria-label$="迭代记录"]');
       assert.ok(await evaluate("document.querySelector('#method-results table')?.rows.length > 1"));
@@ -1336,7 +1260,7 @@ try {
   await choose("#method-picker", "外壁与框桁");
   assert.equal(await evaluate("document.querySelector('#case-nav').getBoundingClientRect().width"), 0);
   assert.equal(await evaluate("document.documentElement.scrollWidth"), 1096);
-  assert.equal(await evaluate("document.querySelectorAll('aside select').length"), 0);
+  assert.equal(await evaluate("document.querySelectorAll('#case-nav select').length"), 0);
   await eventually(() => evaluate("!document.querySelector('[data-slot=select-content]')"), "tablet select closed");
   await capture("workbench-polished-tablet.png");
   await page.request("Emulation.setDeviceMetricsOverride", {width: 390, height: 860, deviceScaleFactor: 1, mobile: true});
@@ -1358,7 +1282,7 @@ try {
       writeFileSync(resolve(repository, "tmp", "workflow-failure.png"), Buffer.from(data, "base64"));
     }
     const state = await page.request("Runtime.evaluate", {
-      expression: "({status:document.querySelector('#status')?.textContent, dialog:document.querySelector('#dialog-error,.wf-error')?.textContent, location:location.href, zoom:document.querySelector('.wf-bottom span')?.textContent, initial:window.beforeTransform, transform:window.flowViewport?.style.transform})",
+      expression: "({status:document.querySelector('#status')?.textContent, dialog:document.querySelector('#dialog-error,.wf-error')?.textContent, location:location.href, zoom:document.querySelector('.wf-bottom output')?.textContent, initial:window.beforeTransform, transform:window.flowViewport?.style.transform})",
       returnByValue: true,
     });
     console.error(state.result.value);

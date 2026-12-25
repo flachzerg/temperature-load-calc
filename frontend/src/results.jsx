@@ -62,7 +62,7 @@ function Trace({result, sections, formulas}) {
       <Label htmlFor="trace-step">定位计算步骤</Label>
       <Choice id="trace-step" value={selectedStep} placeholder="选择公式或热流路径"
         options={groups.flatMap(([section, steps]) => steps.map((step) => [
-          step.id, groups.length > 1 ? SECTION_NAMES[section] + " · " + step.title : step.title,
+          step.id, groups.length > 1 ? SECTION_NAMES[section] + " / " + step.title : step.title,
         ]))}
         onChange={(id) => {
           const section = groups.find(([, steps]) => steps.some((step) => step.id === id))[0];
@@ -117,7 +117,7 @@ export function MethodResults({view, scenario, result, zone, formulas, stale, on
   return <Card id="method-results" tabIndex={-1} className="min-w-0 gap-4">
     <CardHeader>
       <CardTitle>{view === "overview" ? "当前舱段计算过程" : "当前工况计算值"}</CardTitle>
-      <CardDescription data-testid="method-context">{scenario.label} · {zone.name}</CardDescription>
+      <CardDescription data-testid="method-context">{scenario.label} / {zone.name}</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-4">
       {result ? <>
@@ -163,14 +163,14 @@ function ResultTable({cases, scoped, onChoose}) {
           ...[structure, w.solar, w.radiation, w.personnel, w.equipment, w.leakage + w.anti_ice].map((value) => numeric(value / 1000)),
         ];
         return <TableRow key={item.scenario_id + "." + zone.zone_id}>
-          {!scoped && <TableCell className="min-w-40">{item.label}<br /><small className="text-muted-foreground">{item.altitude_m} m · {item.ambient_c} °C</small></TableCell>}
+          {!scoped && <TableCell className="min-w-40">{item.label}<br /><small className="text-muted-foreground">{item.altitude_m} m / {item.ambient_c} °C</small></TableCell>}
           <TableCell className="font-medium">{zone.name}</TableCell>
           {values.map((value, index) => <TableCell className="text-right font-mono" key={index}>{value}</TableCell>)}
           <TableCell className={"text-right font-mono font-bold " + (zone.total_w < 0 ? "text-cyan-800" : "text-orange-800")}>
             {numeric(zone.total_w / 1000)}
           </TableCell>
           <TableCell className="text-right"><Button type="button" variant="outline" size="sm"
-              aria-label={"查看计算过程 · " + item.label + " · " + zone.name}
+              aria-label={"查看计算过程 / " + item.label + " / " + zone.name}
               onClick={() => onChoose(item.scenario_id, zone.zone_id)}>查看 <ArrowRight /></Button></TableCell>
         </TableRow>;
       }))}

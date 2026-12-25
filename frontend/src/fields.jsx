@@ -25,7 +25,7 @@ function Scalar({value, spec, field, required, onChange}) {
             ...(!required ? [["__inherit__", "沿用默认值"]] : []),
             ...spec.enum.map((option) => [option, OPTIONS[option] || option]),
           ]} onChange={(selected) => onChange(selected === "__inherit__" ? undefined : selected)} />
-      : <Input id={id} name={field.at(-1)} title={String(field.at(-1))} type={numeric ? "number" : "text"}
+      : <Input id={id} name={field.at(-1)} type={numeric ? "number" : "text"}
           min={spec.minimum} max={spec.maximum} step={spec.type === "integer" ? "1" : "any"}
           value={value ?? ""} placeholder={spec.default === undefined ? undefined : String(spec.default)}
           onChange={action} />}
@@ -208,8 +208,8 @@ function ObjectFields({editor, field, spec, keys = Object.keys(spec.properties),
         const zones = locate(editor.project, ["aircraft", "zones"]) ?? [];
         const counterpart = locate(editor.project, [...field, key === "from_zone" ? "to_zone" : "from_zone"]);
         const options = zones.filter((zone) => zone.id && zone.id !== counterpart)
-          .map((zone) => [zone.id, zone.name + " · " + zone.id]);
-        if (key === "to_zone") options.push(["ambient", "外界环境 · ambient"]);
+          .map((zone) => [zone.id, zone.name + " / " + zone.id]);
+        if (key === "to_zone") options.push(["ambient", "外界环境 / ambient"]);
         return <div className="grid min-w-0 gap-1.5" key={key}>
           <Label htmlFor={id}>{spec.properties[key].title} *</Label>
           <Choice id={id} value={locate(editor.project, path)} placeholder="选择舱段"
@@ -266,7 +266,7 @@ function EnvironmentInputs({editor, casePath, version, scenario, overriding, zon
       <ObjectFields editor={editor} field={casePath} spec={spec}
         keys={["id", "label", "mode", "altitude_m", "ambient_c", "cabin_c"]} />
       <div className="rounded-md bg-muted/60 px-3 py-2">
-        <p className="mb-2 text-xs font-medium">{zone.name} · 本工况舱温覆盖</p>
+        <p className="mb-2 text-xs font-medium">{zone.name} / 本工况舱温覆盖</p>
         <Overrides editor={editor} path={overriding} keys={["cabin_c"]} />
         <p className="mt-1.5 text-xs text-muted-foreground">留空沿用工况默认舱温。</p>
       </div>
@@ -324,7 +324,7 @@ function EnvironmentInputs({editor, casePath, version, scenario, overriding, zon
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor="irradiance-profile">辐照廓线 *</Label>
           <Choice id="irradiance-profile" value={scenario.solar_profile_id} placeholder="选择廓线"
-            options={profiles.map((item) => [item.id, item.id + " · " + OPTIONS[item.altitude_basis]])}
+            options={profiles.map((item) => [item.id, item.id + " / " + OPTIONS[item.altitude_basis]])}
             disabled={!profiles.length}
             onChange={(choice) => editor.change([...casePath, "solar_profile_id"], choice)} />
           {!profiles.length && <p className="text-xs text-muted-foreground">先在工程与来源中导入辐照廓线。</p>}
@@ -361,7 +361,7 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
       version={locate(editor.project, versionPath)} />;
   }
   if (view === "wall") {
-    return <InputCard title="外壁与框桁输入" description={current.name + " · 同一版本内共享"}>
+    return <InputCard title="外壁与框桁输入" description={current.name + " / 同一版本内共享"}>
       <fieldset className="input-section">
         <legend>舱段几何</legend>
         <ObjectFields editor={editor} field={zonePath} spec={defs.zone}
@@ -379,7 +379,7 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
       <WallStructureSection {...{editor, zone: current, zonePath}} />
     </InputCard>;
   }  if (view === "glazing") {
-    return <InputCard title="透明面输入" description={current.name + " · 材料与几何按版本存储"}>
+    return <InputCard title="透明面输入" description={current.name + " / 材料与几何按版本存储"}>
       <ObjectFields editor={editor} field={zonePath} spec={defs.zone} keys={["glazing"]} />
       <h3 className="font-medium">当前工况的窗投影</h3>
       <p className="text-xs text-muted-foreground">留空沿用默认值。背照时填 0。</p>
@@ -387,7 +387,7 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
         {(current.glazing || []).map((window) => {
           const field = [...overriding, "window_projection_m2", window.name];
           return <Scalar key={window.name} field={field} value={locate(editor.project, field)}
-            spec={{type: "number", title: window.name + " · 每片投影（m²）", minimum: 0,
+            spec={{type: "number", title: window.name + " / 每片投影（m²）", minimum: 0,
               maximum: window.area_m2, default: window.projected_area_m2}}
             onChange={(value) => editor.change(field, value)} />;
         })}
@@ -395,7 +395,7 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
     </InputCard>;
   }
   if (view === "floor") {
-    return <InputCard title="隔舱壁输入" description={current.name + " · 地板传热已按需求 1205 取消"}>
+    return <InputCard title="隔舱壁输入" description={current.name + " / 地板传热已按需求 1205 取消"}>
       <p className="text-xs text-muted-foreground">
         本项目不再计算地板传热与地板梁，仅保留隔舱壁（与蒙皮连接的隔板）传热。
       </p>
@@ -403,7 +403,7 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
     </InputCard>;
   }
   if (view === "radiation") {
-    return <InputCard title="辐射源与接收面" description={current.name + " · 长波辐射参数按版本存储"}>
+    return <InputCard title="辐射源与接收面" description={current.name + " / 长波辐射参数按版本存储"}>
       <ObjectFields editor={editor} field={zonePath} spec={defs.zone} keys={["inner_radiation"]} />
     </InputCard>;
   }
@@ -411,7 +411,7 @@ export function MethodInputs({editor, view, versionIndex, caseIndex, zoneIndex, 
     const baseline = ["crew", "crew_w_each", "attendants", "attendant_w_each", "passengers", "passenger_w_each", "equipment_w"];
     const override = ["crew", "attendants", "passengers", "equipment_w", "leak_kg_s", "leak_c", "anti_ice_w"];
     return <div className="grid gap-4">
-      <InputCard title="当前工况覆盖" description={scenario.label + " · " + current.name + "，空白沿用基准"}>
+      <InputCard title="当前工况覆盖" description={scenario.label + " / " + current.name + "，空白沿用基准"}>
         <Overrides editor={editor} path={overriding} keys={override} />
       </InputCard>
       <InputCard title="舱段基准值" description="同一工况版本内共享">

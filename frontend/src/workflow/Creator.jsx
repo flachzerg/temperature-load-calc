@@ -40,6 +40,5 @@ export function NodeCreatorPanel({draft, catalog, intent, onChoose, onClose}) {
         {intent.edgeId && !query ? "此连线没有符合来源和量纲要求的变换" :
           intent.from || intent.to ? "未找到端口类型和单位匹配的节点" : "未找到匹配的节点"}</p>}
     </div>
-    <footer>单击添加，或拖到画布指定位置</footer>
   </aside>;
 }

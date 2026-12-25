@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import * as editor from "../frontend/src/workflow/graph.js";
+import {branchOptions, insertBranch} from "../frontend/src/workflow/pipelineModel.js";
 const {arrange, calculationInput, catalogFor, connect, createStep, endpoint, portsFor} = editor;
 
 const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
@@ -118,6 +119,53 @@ function checkEditor() {
     const oneLeft = editor.removeSteps(chain.next, [id]);
     assert.ok(oneLeft.edges.some(e => e.from === edge.from && e.to === chain.id + ".input"));
     assert.deepEqual(editor.removeSteps(oneLeft, [chain.id]).edges, graph.edges);
+  }
+  checkSharedBias();
+  // Verify legacy React Flow edges normalize cleanly without dropping extra metadata or colliding IDs.
+  const normalized = editor.normalizeEdges([
+    {source: "n01", sourceHandle: "out", target: "n02", targetHandle: "in", customTag: "keep"},
+    {source: "n01", sourceHandle: "out", target: "n02", targetHandle: "in"},
+  ]);
+  assert.equal(normalized[0].from, "n01.out");
+  assert.equal(normalized[0].to, "n02.in");
+  assert.equal(normalized[0].customTag, "keep");
+  assert.notEqual(normalized[0].id, normalized[1].id);
+}
+
+/** Verify fan-out, chains, metadata, formula bindings and atomic failure with the production catalog. */
+function checkSharedBias() {
+  const original = {...graph, edges: graph.edges.map((edge, i) => ({...edge, style: {order: i}, label: "原始边 " + i}))};
+  const global = draft => branchOptions(draft, specs).find(o => o.scope === "global");
+  const local = draft => branchOptions(draft, specs).find(o => o.scope === "local");
+  const first = insertBranch(original, global(original), {config: {offset_k: 7}});
+  const outlets = first.next.edges.filter(e => e.from === first.id + ".output");
+  assert.equal(outlets.length, 5);
+  assert.ok(local(first.next).reason);
+  assert.ok(global(insertBranch(original, local(original)).next).reason);
+  assert.deepEqual(editor.removeSteps(first.next, [first.id], specs), original);
+  const raw = calculationInput(first.next);
+  assert.deepEqual(editor.removeSteps(raw, [first.id], [...specs.values()]), calculationInput(original));
+  const chain = insertBranch(first.next, global(first.next));
+  assert.deepEqual(editor.removeSteps(chain.next, [chain.id]), first.next);
+  assert.deepEqual(editor.removeSteps(chain.next, [first.id, chain.id]), original);
+  const surviving = editor.removeSteps(chain.next, [first.id]);
+  assert.deepEqual(editor.removeSteps(surviving, [chain.id]), original);
+  const broken = {...first.next, edges: first.next.edges.slice(0, -1)};
+  const missing = {...first.next, edges: first.next.edges.filter(e => e !== outlets[0])};
+  const invalid = {...first.next, edges: first.next.edges.map(e => e === outlets[4] ? {...e, to: "n21.structural_heat"} : e)};
+  const duplicate = {...first.next, edges: [...first.next.edges, {...outlets[1], id: "duplicate"}]};
+  for (const draft of [broken, missing, invalid, duplicate]) {
+    const before = structuredClone(draft);
+    assert.throws(() => editor.removeSteps(draft, [first.id]), /恢复/);
+    assert.deepEqual(draft, before);
+  }
+  const source = put(original, "heat_source", {}, {});
+  const id = source.nodes.at(-1).id;
+  for (const expression of [id, id + "_w", editor.portVariable(id + ".value")]) {
+    const formula = put(source, "formula", {from: id + ".value"}, {expression});
+    const before = structuredClone(formula);
+    assert.throws(() => editor.removeSteps(formula, [id]), /公式/);
+    assert.deepEqual(formula, before);
   }
 }
 

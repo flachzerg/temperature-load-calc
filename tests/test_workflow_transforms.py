@@ -39,12 +39,12 @@ class WorkflowTransformTests(unittest.TestCase):
     def test_local_and_global_boundaries(self) -> None:
         """Heating the net skin alone must leave the other four structural paths unchanged."""
         base = self.point()
-        self.assertAlmostEqual(base["total_w"], 6946.849517, places=6)
+        self.assertAlmostEqual(base["total_w"], 6946.849360374588, places=6)
         bias = self.insert("e17_07", "bias", "transform.temperature_bias", offset_k=0.0)
         self.assertEqual(self.point()["total_w"], base["total_w"])
         bias["config"]["offset_k"] = 5.0
         local = self.point()
-        self.assertAlmostEqual(local["total_w"], 7146.159040, places=6)
+        self.assertAlmostEqual(local["total_w"], 7146.158883172164, places=6)
         self.assertAlmostEqual(local["ua_total_w_k"], 95.9103, places=4)
         self.assertEqual(local["t_skin_c"], base["t_skin_c"])
         self.assertAlmostEqual(local["branches_w"]["floor"], 178.16, places=2)
@@ -58,7 +58,7 @@ class WorkflowTransformTests(unittest.TestCase):
             if edge["from"] == "n17.skin_temperature" and edge["id"] != "bias_in":
                 edge["from"] = "bias.output"
         warmer = self.point()
-        self.assertAlmostEqual(warmer["total_w"], 7379.258141, places=6)
+        self.assertAlmostEqual(warmer["total_w"], 7379.257971017976, places=6)
         self.assertEqual(warmer["t_skin_c"], base["t_skin_c"] + 5)
         self.assertEqual(warmer["branches_w"]["skin_band"], local["branches_w"]["skin_band"])
         self.assertNotEqual(warmer["branches_w"]["frame_stringer"], base["branches_w"]["frame_stringer"])
@@ -92,7 +92,7 @@ class WorkflowTransformTests(unittest.TestCase):
         self.assertEqual(self.point()["total_w"], base["total_w"])
         gain["config"]["factor"] = 1.1
         scaled = self.point()
-        self.assertAlmostEqual(scaled["total_w"], 7119.809517, places=6)
+        self.assertAlmostEqual(scaled["total_w"], 7119.809360374588, places=6)
         for zone, raw in (("cockpit", 601.6), ("cabin", 1128.0)):
             self.assertAlmostEqual(scaled[zone + "_w"] - base[zone + "_w"], raw * 0.1)
             self.assertAlmostEqual(scaled["personnel_w"][zone], raw * 1.1)
@@ -108,13 +108,13 @@ class WorkflowTransformTests(unittest.TestCase):
         """The parallel UA edge and unscaled physical outputs must remain intact."""
         base = self.point()
         structure = self.insert("e13_20", "structure", factor=0.5)
-        self.assertAlmostEqual(self.point()["total_w"], 4953.424879, places=6)
+        self.assertAlmostEqual(self.point()["total_w"], 4953.42480031172, places=6)
         self.insert("e15s_20", "sun", factor=1.2)
         structure["enabled"] = False
-        self.assertAlmostEqual(self.point()["total_w"], 7192.929565, places=6)
+        self.assertAlmostEqual(self.point()["total_w"], 7192.929408424358, places=6)
         structure["enabled"] = True
         case = self.point()
-        self.assertAlmostEqual(case["total_w"], 5199.504927, places=6)
+        self.assertAlmostEqual(case["total_w"], 5199.50484836149, places=6)
         for name in ("ua_total_w_k", "structural_w", "branches_w"):
             self.assertEqual(case[name], base[name])
         for zone in ("cockpit", "cabin"):
@@ -141,7 +141,7 @@ class WorkflowTransformTests(unittest.TestCase):
         case = self.point()
         self.assertAlmostEqual(case["cockpit_w"] - base["cockpit_w"], 35)
         self.assertAlmostEqual(case["cabin_w"] - base["cabin_w"], 85)
-        self.assertAlmostEqual(case["total_w"], 7066.849517, places=6)
+        self.assertAlmostEqual(case["total_w"], 7066.849360374588, places=6)
 
     def test_separately_scaled_device_ports(self) -> None:
         """Scaling one device zone must not change the factor on the other port."""

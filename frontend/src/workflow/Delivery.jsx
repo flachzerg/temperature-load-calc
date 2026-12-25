@@ -1,60 +1,73 @@
-import React, {useEffect, useRef, useState} from "react";
-import {Braces, ChevronDown, Download, FileCode2, FileText, LockKeyhole, Sheet} from "lucide-react";
+import {Button} from "@/components/ui/button";
+import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
+import {ToggleGroup, ToggleGroupItem} from "@/components/ui/toggle-group";
+import React, {useState} from "react";
+import {Braces, ChevronDown, Download, FileCode2, FileText, LockKeyhole, Sheet, X} from "lucide-react";
+import {displayText} from "./Formula";
+import {WorkflowSelect} from "./Select";
+
+import "./delivery.css";
 
 export const formats = [
-  ["docx", "精简报告", FileText, "thermal-load-report.docx"],
-  ["html", "离线计算书", FileCode2, "thermal-load-calculation.html"],
-  ["csv", "工况数据", Sheet, "thermal-load-results.csv"],
-  ["json", "计算结果快照", Braces, "workflow-result.json"],
+  ["docx", "Word 工程报告", FileText, "thermal-load-report.docx", "代表工况演算、包线结果与附录 A"],
+  ["html", "交互式计算书", FileCode2, "thermal-load-calculation.html", "节点公式、代入与迭代明细"],
+  ["csv", "分舱包线数据表", Sheet, "thermal-load-results.csv", "结构、太阳辐射、人员、设备、分舱载荷与 UA"],
+  ["json", "完整计算快照", Braces, "workflow-result.json", "全精度计算结果与生效参数"],
 ];
 
-/** Offer quick exports scoped to the active view, including keyboard dismissal. @param {object} props */
-export function ExportMenu({disabled, single, download}) {
-  const [expanded, setExpanded] = useState(false);
-  const trigger = useRef(null);
-  useEffect(() => setExpanded(false), [disabled, single]);
-  const title = single ? "导出当前工况" : "导出全量包线";
-  return <div className="export-menu" onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
-  }} onKeyDown={event => {
-    if (event.key === "Escape") {
-      setExpanded(false);
-      trigger.current.focus();
-    }
-  }}>
-    <button ref={trigger} type="button" className="button" data-workflow-action="export" disabled={disabled}
-      aria-expanded={expanded} title={title} aria-label={title} onClick={() => setExpanded(!expanded)}>
-      <Download size={14}/><span>导出</span><ChevronDown size={13}/>
-    </button>
-    {expanded && <div className="export-menu-content">
-      <b>{title}</b>
-      {formats.map(([format, label, Icon]) => <button type="button" key={format} disabled={disabled}
-        onClick={() => { setExpanded(false); download(format, single); }}>
-        <Icon size={15}/>{format.toUpperCase()}<small>{label}</small>
-      </button>)}
-    </div>}
-  </div>;
+/** Select report coverage and the worked example independently. @param {object} props */
+export function ExportPopover({run, current, stale, busy, download, exportFormats, generic}) {
+  const [open, setOpen] = useState(false);
+  const [scope, setScope] = useState("envelope");
+  const [choice, setChoice] = useState("");
+
+  const cases = run?.cases || [];
+  const single = scope === "case";
+  const preferred = !generic && cases.find(item => item.scenario_id === "air-ISA-6000");
+  const chosen = cases.find(item => item.scenario_id === choice);
+  const representativeScenarioId = single ? current?.scenario_id :
+    (chosen || preferred || current || cases[0])?.scenario_id;
+  const lock = busy ? "计算中，完成后可导出" : stale ? "结果已过期，请重新计算后导出" :
+    !cases.length || !representativeScenarioId ? "暂无计算结果，请先开始计算" : "";
+  const available = formats.filter(([id]) => !exportFormats || exportFormats.includes(id));
+  const caseLabel = generic ? "代表工况" : "第 4 章典型演算工况";
+  return <div className="report-export"><Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button" className="button" data-workflow-action="export" aria-label="报告导出">
+      <Download size={15}/>报告导出<ChevronDown size={13}/>
+    </Button></PopoverTrigger>
+    <PopoverContent className="report-popover" align="end" aria-label="报告导出" data-testid="export-popover">
+      <header><strong>报告导出</strong><Button variant="ghost" size="sm" type="button" aria-label="关闭报告导出" onClick={() => setOpen(false)}><X size={17}/></Button></header>
+      {lock && <p role="status"><LockKeyhole size={14}/>{lock}</p>}
+      <ToggleGroup type="single" value={scope} onValueChange={next => { if (next) setScope(next); }} className="report-scope" aria-label="导出范围">
+        <ToggleGroupItem value="envelope" data-export-scope="envelope">全量包线 ({cases.length} 工况)</ToggleGroupItem>
+        <ToggleGroupItem value="case" data-export-scope="case">仅当前工况</ToggleGroupItem>
+      </ToggleGroup>
+      <div className="report-case-field">
+        <span className="report-field-label">{caseLabel}</span>
+        <WorkflowSelect aria-label={caseLabel} className="report-case-select"
+          disabled={single || !cases.length} value={representativeScenarioId || ""}
+          options={cases.map(item => ({
+            value: item.scenario_id,
+            label: (displayText(item.label) || item.weather) + (item === preferred && !single ? "（模板默认）" : ""),
+          }))}
+          onChange={setChoice}/>
+      </div>
+      <div className="report-options">
+        {available.map(([format, title, Icon, , detail]) => <Button variant="ghost" size="sm" key={format} type="button" className="report-option"
+          data-report-format={format} disabled={Boolean(lock)} onClick={() => {
+            download(format, {scope, representativeScenarioId});
+            setOpen(false);
+          }}>
+          <Icon size={21}/><span><b>{generic ? format.toUpperCase() : title + " (." + format + ")"}</b>{!generic && <small>{detail}</small>}</span><Download size={15}/>
+        </Button>)}
+      </div>
+    </PopoverContent>
+  </Popover></div>;
 }
 
-/** Choose an explicit scope for all four report formats and lock outdated results. @param {object} props */
-export function Delivery({run, current, stale, busy, download}) {
-  const [single, setSingle] = useState(false);
-  const locked = !run || stale || busy;
-  return <section className="wf-delivery" data-testid="workflow-conveyor" aria-label="导出中心">
-    <header>
-      <div className="delivery-scope" role="group" aria-label="导出范围">
-        <button type="button" data-export-scope="case" aria-pressed={single} onClick={() => setSingle(true)}>当前工况</button>
-        <button type="button" data-export-scope="envelope" aria-pressed={!single} onClick={() => setSingle(false)}>全量包线</button>
-      </div>
-      {locked ? <span className="delivery-lock"><LockKeyhole size={14}/>{busy ? "计算中" : stale ? "配置已变更，重算后解锁导出" : "暂无计算结果"}</span>
-        : <b>{single ? current.label || current.scenario_id : run.cases.length + " 个工况"}</b>}
-      <small>如需继续编辑，请使用顶栏的“保存工程 JSON”。</small>
-    </header>
-    <div className="delivery-formats">
-      {formats.map(([format, title, Icon]) => <button key={format} type="button" className="wf-report"
-        data-report-format={format} disabled={locked} onClick={() => download(format, single)}>
-        <Icon size={21}/><span><b>{format.toUpperCase()}</b>{title}</span><Download size={14}/>
-      </button>)}
-    </div>
-  </section>;
+/** Retain the original delivery entry point for embedders. @param {object} props */
+export function Delivery(props) {
+  return <ExportPopover {...props}/>;
 }
+
+export {ExportPopover as ExportMenu};

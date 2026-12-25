@@ -1,0 +1,111 @@
+/* Compact deep-navy aerospace CAD blueprint host wrapper (no expanded modal, no scale displacement) */
+
+.cad-blueprint {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100% - 24px));
+  height: 156px;
+  border: 1px solid rgba(110, 167, 186, 0.28);
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: #0d2230;
+  color: #e6f4f8;
+  user-select: none;
+}
+
+.left-rail-blueprint .cad-blueprint,
+.tno-cad-inset .cad-blueprint {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  height: 100%;
+}
+
+.cad-blueprint.is-collapsed {
+  height: 32px;
+}
+
+.cad-bp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid rgba(110, 167, 186, 0.22);
+  background: #091823;
+  font-size: 11px;
+}
+
+.cad-blueprint.is-collapsed .cad-bp-bar {
+  border-bottom: 0;
+}
+
+.cad-bp-readout {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+  color: #e6f4f8;
+}
+
+.cad-bp-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.cad-bp-icon-btn {
+  width: 22px;
+  height: 22px;
+  color: #9fd4e0;
+  border-radius: 4px;
+}
+
+.cad-bp-icon-btn:hover {
+  background: rgba(45, 212, 191, 0.16);
+  color: #ffffff;
+}
+
+.cad-bp-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 124px;
+  padding: 2px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.cad-blueprint.is-embedded {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.cad-blueprint.is-embedded .cad-bp-viewport {
+  height: 100%;
+  max-height: none;
+  padding: 4px 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cad-blueprint,
+  .cad-bp-viewport {
+    transition: none;
+    animation: none;
+  }
+}

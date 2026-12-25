@@ -14,8 +14,16 @@ import {Choice} from "./controls";
 import {MethodInputs} from "./fields";
 import {MethodResults, Overview} from "./results";
 import {WorkflowWorkbench} from "./workflow";
+import {WorkflowSelect} from "./workflow/Select";
 import {METHODS, STORAGE_KEY, materialize, numeric, request, saveFile, update, versionProject} from "./model";
+import {TooltipProvider} from "@/components/ui/tooltip";
+import {AppTooltip} from "./workbench/ui/AppTooltip";
+import {getDomainUI, registerDomainUI} from "./workbench/domainUI";
+import {registerThermalCabinUI} from "./domains/thermal_cabin/index.js";
 import "./styles.css";
+import "./workbench/workbench.css";
+
+registerThermalCabinUI(registerDomainUI);
 
 const METHOD_ICONS = {
   overview: LayoutGrid, environment: Thermometer, wall: Layers3, glazing: PanelTop,
@@ -128,7 +136,9 @@ function Sidebar({
     <div className="grid gap-2">
       <div className="flex items-center justify-between">
         <Label htmlFor="version" className="text-xs text-muted-foreground">工况版本</Label>
-        <Button id="new-version" variant="ghost" size="icon-xs" title="另存版本" aria-label="另存版本" onClick={() => onDialog("copy")}><Plus /></Button>
+        <AppTooltip label="另存版本" side="right">
+          <Button id="new-version" variant="ghost" size="icon-xs" aria-label="另存版本" onClick={() => onDialog("copy")}><Plus /></Button>
+        </AppTooltip>
       </div>
       <Choice id="version" value={version.id} onChange={onVersion}
           options={project.scenario_sets.map((item) => [item.id, item.name])} />
@@ -147,7 +157,9 @@ function Sidebar({
       <div className="grid min-w-0 gap-1.5">
         <div className="flex min-h-6 items-center justify-between gap-1">
           <Label htmlFor="case-picker" className="text-xs">本批工况</Label>
-          <Button variant="ghost" size="icon-xs" title="复制工况" aria-label="复制当前工况" onClick={onCopy}><Plus /></Button>
+          <AppTooltip label="复制当前工况" side="top">
+            <Button variant="ghost" size="icon-xs" aria-label="复制当前工况" onClick={onCopy}><Plus /></Button>
+          </AppTooltip>
         </div>
         <Choice id="case-picker" value={String(caseIndex)} onChange={(index) => onCase(Number(index))}
             options={version.scenarios.map((item, index) => [String(index), item.label || item.id])} />
@@ -161,7 +173,9 @@ function Sidebar({
     <div className="hidden gap-1.5 border-t pt-3 xl:grid">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">本批工况</span>
-        <Button id="add-case" variant="ghost" size="icon-xs" title="复制工况" aria-label="复制当前工况" onClick={onCopy}><Plus /></Button>
+        <AppTooltip label="复制当前工况" side="right">
+          <Button id="add-case" variant="ghost" size="icon-xs" aria-label="复制当前工况" onClick={onCopy}><Plus /></Button>
+        </AppTooltip>
       </div>
       <div id="case-nav" aria-label="本批工况" className="batch-menu flex max-h-[18rem] flex-col gap-1 overflow-x-hidden overflow-y-auto">
         {version.scenarios.map((item, index) => {
@@ -277,7 +291,7 @@ function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
       if (generation.current !== edits || requestIndex.current !== call) return;
       setBatch(result);
       setSnapshot(submitted);
-      status("计算完成  |  " + result.cases.length + " 个工况", "ok");
+      status("计算完成 " + result.cases.length + " 个工况", "ok");
     } catch (cause) {
       if (requestIndex.current === call && generation.current === edits) status(cause.message, "error", true);
     } finally {
@@ -320,7 +334,7 @@ function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
     generation.current += 1;
     setProject((prior) => update(prior, field, value));
     setSnapshot(null);
-    status("参数已修改  |  重新计算以更新结果", "dirty");
+    status("参数已修改，重新计算以更新结果", "dirty");
   }
 
   /** Switch version and immediately calculate its independent input snapshot. */
@@ -431,12 +445,12 @@ function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
       });
       change(["scenario_sets", versionIndex, "solar_profiles"], imported.project.scenario_sets[0].solar_profiles);
       setDialog("");
-      status("已导入辐照廓线  |  可在工况中引用", "dirty");
+      status("已导入辐照廓线，可在工况中引用", "dirty");
       return;
     }
     const name = String(fields.get("name")).trim();
     const next = structuredClone(saved.current);
-    if (next.scenario_sets.some((item) => item.id === id)) throw new Error("版本 ID 已存在  |  " + id);
+    if (next.scenario_sets.some((item) => item.id === id)) throw new Error("版本 ID 已存在：" + id);
     if (dialog === "import") {
       const base = {...next, scenario_sets: [structuredClone(version)]};
       const imported = await request("/api/import", {
@@ -484,7 +498,7 @@ function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
       {projectTools}
       <strong className="classic-badge">v1 经典兼容模式</strong>
       <div className="workflow-actions">
-        <Button id="save-project" variant="outline" size="sm" aria-label="保存工程 JSON" title="保存工程 JSON"
+        <Button id="save-project" variant="outline" size="sm" aria-label="保存工程 JSON"
           disabled={!project} onClick={saveProject}><Save /><span>保存工程 JSON</span></Button>
         <Button id="calculate" size="sm" aria-label="计算本批工况" disabled={!version || busy}
           onClick={() => run(project, version.id)}><span>计算本批工况</span><ArrowUpRight /></Button>
@@ -499,7 +513,7 @@ function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
       <main className="min-w-0 px-3 pb-10 pt-5 sm:px-5 lg:px-7">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
           <div>
-            <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground"><BookOpen size={13} /> {version.aircraft.name} / {method.label}</div>
+            <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground"><BookOpen size={13} /> <span>{version.aircraft.name}</span><span>{method.label}</span></div>
             <h1 className="text-2xl font-semibold tracking-tight sm:text-[2rem]">{method.title}</h1>
           </div>
           <p className="text-xs text-muted-foreground">{method.summary}</p>
@@ -546,25 +560,188 @@ function projectName(project, fileName) {
   return String(name).replace(/\s*\u00b7\s*/g, " ");
 }
 
-/** Keep the two editors independent and route validated JSON to the matching schema. @returns {React.JSX.Element} */
+/** Discover each workflow revision without merging incompatible node catalogs. @param {AbortSignal} signal */
+async function discover(signal) {
+  let catalog;
+  try {
+    catalog = await request("/api/workflows?api_version=5", undefined, false, signal);
+  } catch (error) {
+    if (![400, 404, 422].includes(error.status)) throw error;
+    catalog = await request("/api/workflows", undefined, false, signal);
+  }
+  if (![4, 5].includes(catalog.api_version) || !catalog.presets?.length) throw new Error("缺少可用的工作流目录");
+  return catalog.presets.map(preset => catalog.api_version === 4
+    ? {...preset, domain_id: "thermal_cabin", node_catalog: catalog.node_catalog, parameter_catalog: catalog.parameter_catalog}
+    : preset);
+}
+
+/** Choose blank creation or baseline derivation before entering the full-viewport aircraft editor.
+ * @param {{open: boolean, baselines: object[], busy: boolean, error: string, onClose: () => void, onPick: (source: string, name: string) => void}} props */
+function CreateAircraftDialog({open, baselines, busy, error, onClose, onPick}) {
+  const [name, setName] = useState("");
+  /** Extract compact, human-readable model facts for the creation cards. @param {object} item @returns {string[]} */
+  function aircraftBaselineFacts(item) {
+    const breakdown = getDomainUI(item?.domain_id || "thermal_cabin")?.catalogBreakdown?.(item);
+    const byLabel = new Map((breakdown?.rows ?? []).map(row => [row.label, row.value]));
+    const project = item?.default_project || {};
+    const model = project.model || project.aircraft || {};
+    const rawFrames = Array.isArray(model.frames)
+      ? model.frames.length
+      : Array.isArray(model.frame_stations)
+        ? model.frame_stations.length
+        : model.frame_range?.first != null && model.frame_range?.last != null
+          ? model.frame_range.last - model.frame_range.first + 1
+          : 0;
+    const rawZones = Array.isArray(model.zones) ? model.zones.length : 0;
+    const rawSegments = Array.isArray(model.segments) ? model.segments.length : 0;
+    const rawScenarios = Array.isArray(project.scenario_sets)
+      ? project.scenario_sets.reduce((total, set) => total + (Array.isArray(set.scenarios) ? set.scenarios.length : 0), 0)
+      : 0;
+    const framesFact = byLabel.get("隔框") || (rawFrames > 0 ? `${rawFrames} 框` : "参数化机体");
+    const zonesRaw = byLabel.get("温区");
+    const zonesFact = zonesRaw
+      ? zonesRaw.replace(/\s*个$/, " 温区")
+      : rawZones > 0
+        ? `${rawZones} 温区`
+        : "基础温区";
+    const lengthFact = byLabel.get("舱长") || "";
+    const segRaw = byLabel.get("舱段");
+    const segFact = segRaw
+      ? segRaw.replace(/\s*段$/, " 舱段")
+      : rawSegments > 0
+        ? `${rawSegments} 舱段`
+        : "";
+    const casesRaw = byLabel.get("默认工况");
+    const casesFact = casesRaw
+      ? casesRaw.replace(/\s*个$/, " 工况")
+      : rawScenarios > 0
+        ? `${rawScenarios} 工况`
+        : "可编辑工况";
+    return [...new Set([framesFact, zonesFact, lengthFact || segFact, casesFact].filter(Boolean))];
+  }
+  useEffect(() => { if (open) setName(""); }, [open]);
+  return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}>
+    <DialogContent className="create-aircraft-dialog" data-testid="create-aircraft-dialog">
+      <DialogHeader className="create-aircraft-header">
+        <div className="create-aircraft-title-row">
+          <span className="create-aircraft-icon"><Plane size={18}/></span>
+          <div>
+            <DialogTitle>新建机型</DialogTitle>
+            <DialogDescription>从空白骨架开始，或沿用基准机的参数与工况</DialogDescription>
+          </div>
+        </div>
+      </DialogHeader>
+      <div className="create-aircraft-body">
+        <Label className="create-aircraft-name" htmlFor="new-aircraft-name">
+          <span>机型名称</span>
+          <Input id="new-aircraft-name" value={name} disabled={busy} autoComplete="off"
+            placeholder="留空使用默认名称" onChange={event => setName(event.target.value)}/>
+        </Label>
+        <div className="create-aircraft-options">
+          <Button type="button" variant="outline" className="create-aircraft-card create-aircraft-blank"
+            data-create-source="blank" disabled={busy} onClick={() => onPick("blank", name.trim())}>
+            <span className="create-aircraft-card-icon"><Plus size={16}/></span>
+            <span className="create-aircraft-card-copy"><strong>空白机型</strong><small>从基础骨架开始，逐项录入尺寸与结构</small></span>
+            <ArrowUpRight size={15} className="create-aircraft-card-arrow" aria-hidden="true"/>
+          </Button>
+          <div className="create-aircraft-baselines">
+            <div className="create-aircraft-section-title">
+              <span><Layers3 size={14} aria-hidden="true"/>基于基准机派生</span>
+              <small className="create-aircraft-count">{baselines.length} 个可用基线</small>
+            </div>
+            <div className="create-aircraft-baseline-list">
+              {baselines.map(item => <Button key={item.key || item.id} type="button" variant="outline"
+                className="create-aircraft-card" data-create-source={item.id} disabled={busy}
+                onClick={() => onPick(item.id, name.trim())}>
+                <span className="create-aircraft-card-icon"><Plane size={15} aria-hidden="true"/></span>
+                <span className="create-aircraft-card-copy">
+                  <strong>{item.title}</strong>
+                  <span className="create-aircraft-facts">
+                    {aircraftBaselineFacts(item).map(fact => <small key={fact}>{fact}</small>)}
+                  </span>
+                </span>
+                <ArrowUpRight size={15} className="create-aircraft-card-arrow" aria-hidden="true"/>
+              </Button>)}
+            </div>
+          </div>
+        </div>
+        {error && <p role="alert" className="create-aircraft-error">{error}</p>}
+      </div>
+      <DialogFooter className="create-aircraft-footer">
+        <Button type="button" variant="outline" size="default" disabled={busy} onClick={onClose}>取消</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
+
+/** Preserve the classic editor and resolve versioned projects through their own manifest. @returns {React.JSX.Element} */
 function App() {
   const [selected, setSelected] = useState("v2");
   const [sessions, setSessions] = useState({v2: {id: "v2"}});
+  const [workflowSessions] = useState(() => new Map());
+  const [sessionSummaries, setSessionSummaries] = useState({});
+  const [railPage, setRailPage] = useState("lines");
   const [files, setFiles] = useState({});
   const [openError, setOpenError] = useState("");
   const [opening, setOpening] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [editorSession, setEditorSession] = useState(null);
   const fileControl = useRef(null);
-  const classic = selected.endsWith("v1");
+  const classic = ["v1", "file-v1", "saved-v1"].includes(selected);
+  const [presets, setPresets] = useState([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    discover(controller.signal).then(list => {
+      if (controller.signal.aborted) return;
+      const primary = list.find(p => p.schema_version === 2) || list.find(p => p.schema_version === 3);
+      if (!primary) throw new Error("缺少可编辑工程");
+      const entries = list.filter(p => p.schema_version !== 1).map(p => ({...p,
+        key: p === primary ? "v2" : [p.domain_id, p.workflow_id, p.version, p.id].join("/")}));
+      setPresets(entries);
+    }).catch(error => { if (!controller.signal.aborted) setOpenError(error.message); });
+    return () => controller.abort();
+  }, []);
+  const session = sessions.v2;
+  const sessionKey = session.key || session.id;
+  const preset = session.preset || presets.find(item => item.key === session.id);
+
+  /** Record live per-project calculation summaries for the L2 Fleet Rail badges and hover cards. @param {string} key @param {object} summary */
+  function updateSessionSummary(key, summary) {
+    setSessionSummaries(old => {
+      const prev = old[key];
+      if (prev?.badgeText === summary.badgeText && prev?.stale === summary.stale && prev?.current === summary.current
+        && prev?.expectedCount === summary.expectedCount
+        && prev?.envelopeRange?.count === summary.envelopeRange?.count
+        && prev?.envelopeRange?.cold?.total_w === summary.envelopeRange?.cold?.total_w
+        && prev?.envelopeRange?.hot?.total_w === summary.envelopeRange?.hot?.total_w) return old;
+      return {...old, [key]: summary};
+    });
+  }
+
+  /** Clone the active project (including any unsaved edits) into an independent editable L2 scheme. */
+  function cloneActiveProject() {
+    if (!preset) return;
+    const cached = workflowSessions.get(sessionKey);
+    const source = structuredClone(cached?.history?.present?.project ?? session.project ?? preset.default_project);
+    const cloneKey = "clone-" + crypto.randomUUID();
+    const baseTitle = (files[selected]?.label || preset.title || "方案").replace(/\s*\|\s*v\d+$/, "").replace(/\s*（方案\s*\d+）$/, "");
+    const variantNum = Object.keys(files).filter(k => k.startsWith("clone-")).length + 2;
+    const label = `${baseTitle}（方案 ${variantNum}）`;
+    const entry = {project: source, preset, label, key: cloneKey};
+    setFiles(old => ({...old, [cloneKey]: entry}));
+    activate(cloneKey, entry);
+  }
 
   /** Offer the last saved snapshot separately from the unmodified classic example. @param {string|null} text @param {boolean} update */
   function offerSaved(text, update = false) {
     if (text) setFiles(old => !update && old["saved-v1"] ? old
-      : {...old, "saved-v1": {text, label: "上次保存的工程 | v1 经典"}});
+      : {...old, "saved-v1": {text, label: "上次保存的工程 v1 经典"}});
   }
 
   /** Switch between live editors without resetting the other schema's selection or history. @param {string} id @param {object} [file] */
   function activate(id, file) {
-    const version = id.endsWith("v1") ? "v1" : "v2";
+    const version = ["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2";
     setOpenError("");
     setSelected(id);
     setSessions(old => ({...old, [version]: {id, ...file}}));
@@ -577,49 +754,243 @@ function App() {
     try {
       const {project} = await request("/api/open", {text: savedId ? file.text : await file.text()});
       const version = project.schema_version;
-      if (![1, 2].includes(version)) throw new Error("不支持的工程版本");
-      const id = savedId || "file-v" + version;
-      const label = projectName(project, file.name) + (version === 1 ? " | v1 经典" : " | v2");
-      const entry = {project, label, key: crypto.randomUUID()};
+      if (![1, 2, 3].includes(version)) throw new Error("不支持的工程版本");
+      const key = crypto.randomUUID();
+      const id = savedId || (version === 1 ? "file-v1" : "file-v" + version + "/" + key);
+      const label = projectName(project, file.name);
+      let preset;
+      if (version !== 1) {
+        const matches = presets.filter(item => item.workflow.id === project.workflow.id && item.workflow.version === project.workflow.version
+          && (version === 2 ? item.schema_version === 2 : item.domain_id === project.domain_id));
+        preset = matches.find(item => item.default_project.model?.id === project.model?.id) || matches[0];
+        if (!preset && version === 3) {
+          const manifest = await request("/api/workflow/catalog", {project});
+          preset = {...manifest, default_project: project, domain_id: project.domain_id};
+        }
+        if (!preset) throw new Error("未注册的工作流 " + project.workflow.id);
+      }
+      const entry = {project, preset, label, key};
       setFiles(old => ({...old, [id]: entry}));
       activate(id, entry);
     } catch (cause) {
-      setOpenError("打开工程失败 / " + cause.message);
+      setOpenError("打开工程失败：" + cause.message);
     } finally {
       setOpening(false);
     }
   }
 
+  const catalogPresets = presets.some(item => item.catalog_role)
+    ? presets.filter(item => item.catalog_role === "aircraft_baseline")
+    : presets;
+  const workflowFiles = Object.fromEntries(Object.entries(files).filter(([id]) => !["file-v1", "saved-v1"].includes(id)));
+  const projectOptions = [
+    ...presets.map(item => ({value: item.key, label: item.title})),
+    {value: "v1", label: "Challenger 3500 演示机 v1 经典"},
+    ...Object.entries(files).map(([id, file]) => ({value: id, label: file.label})),
+  ];
+  useEffect(() => {
+    const title = projectOptions.find(item => item.value === selected)?.label;
+    if (title) document.title = title + " — 计算工作台";
+  }, [selected, presets, files]);
+  /** Collect compatible public scenario libraries grouped by domain so models can cross-apply envelopes safely. */
+  const sharedScenarioLibraries = React.useMemo(() => {
+    const byDomain = new Map();
+    const seen = new Set();
+    for (const item of catalogPresets) {
+      const domainId = item.domain_id || "thermal_cabin";
+      const sets = item.default_project?.scenario_sets ?? [];
+      for (const set of sets) {
+        const key = `${domainId}::${set.id}`;
+        if (seen.has(key) || !set.scenarios?.length) continue;
+        seen.add(key);
+        if (!byDomain.has(domainId)) byDomain.set(domainId, []);
+        byDomain.get(domainId).push({
+          ...set,
+          sourceTitle: item.title,
+          domainId,
+        });
+      }
+    }
+    return byDomain;
+  }, [catalogPresets]);
+
+  /** Resolve a matching workflow manifest for a v3/vNext project without hardcoding preset IDs. @param {object} project */
+  async function resolveManifest(project) {
+    const matches = presets.filter(item => item.workflow?.id === project.workflow?.id
+      && item.workflow?.version === project.workflow?.version
+      && (project.schema_version === 2 ? item.schema_version === 2 : item.domain_id === project.domain_id));
+    let matched = matches.find(item => item.default_project?.model?.id === project.model?.id) || matches[0];
+    if (!matched && project.schema_version === 3) {
+      const manifest = await request("/api/workflow/catalog", {project});
+      matched = {...manifest, default_project: project, domain_id: project.domain_id};
+    }
+    if (!matched) throw new Error("未注册的工作流 " + (project.workflow?.id || ""));
+    return matched;
+  }
+
+  /** Start a blank or baseline-derived aircraft editing session via /api/aircraft/*. @param {string} source @param {string} customName */
+  async function startCreateAircraft(source, customName) {
+    setOpening(true);
+    setCreateError("");
+    try {
+      const baseline = catalogPresets.find(item => item.id === source);
+      const data = source === "blank"
+        ? await request("/api/aircraft/blank", customName ? {name: customName} : {})
+        : await request("/api/aircraft/derive", {baseline_id: source, ...(customName ? {name: customName} : {})});
+      setCreateDialogOpen(false);
+      setEditorSession({
+        project: data.project,
+        materials: data.materials ?? data.project?.model?.materials ?? [],
+        sourceLabel: source === "blank" ? "空白新建" : "派生自 " + (baseline?.title || source),
+        editKey: null,
+      });
+    } catch (cause) {
+      setCreateError(cause.message);
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  /** Open an existing user aircraft or derive an editable copy of a baseline in the 6-step editor. @param {string} key */
+  async function editAircraftByKey(key) {
+    const targetKey = key || selected;
+    const fileEntry = files[targetKey];
+    const baselineEntry = presets.find(item => item.key === targetKey);
+    if (!fileEntry && !baselineEntry) return;
+    setOpening(true);
+    setOpenError("");
+    try {
+      if (fileEntry) {
+        const live = workflowSessions.get(fileEntry.key)?.history?.present?.project ?? fileEntry.project;
+        if (live?.model?.model_version === "vnext-1") {
+          setEditorSession({
+            project: structuredClone(live),
+            materials: live.model.materials ?? [],
+            sourceLabel: fileEntry.isDraft ? "草稿" : "编辑机型",
+            editKey: targetKey,
+          });
+          return;
+        }
+        const data = await request("/api/aircraft/derive", {source_project: live, name: fileEntry.label});
+        setEditorSession({
+          project: data.project,
+          materials: data.materials ?? data.project?.model?.materials ?? [],
+          sourceLabel: "编辑机型",
+          editKey: targetKey,
+        });
+        return;
+      }
+      const data = await request("/api/aircraft/derive", {
+        baseline_id: baselineEntry.id,
+        name: baselineEntry.title + " 改型",
+      });
+      setEditorSession({
+        project: data.project,
+        materials: data.materials ?? data.project?.model?.materials ?? [],
+        sourceLabel: "派生自 " + baselineEntry.title,
+        editKey: null,
+      });
+    } catch (cause) {
+      setOpenError("打开机型编辑器失败：" + cause.message);
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  /** Persist a draft, finalized aircraft, or finalized aircraft with immediate Page 2 calculation. @param {object} out @param {{draft?: boolean, calculate?: boolean}} mode */
+  async function commitAircraftEditor(out, {draft = false, calculate = false} = {}) {
+    const matchedPreset = await resolveManifest(out);
+    const entryId = editorSession?.editKey || ("custom-" + crypto.randomUUID());
+    const freshKey = crypto.randomUUID();
+    const label = String(out.model?.name || "新建机型").trim() || "新建机型";
+    const entry = {project: out, preset: matchedPreset, label, key: freshKey, isDraft: draft};
+    setFiles(old => ({...old, [entryId]: entry}));
+    setEditorSession(null);
+    if (draft) {
+      setRailPage("lines");
+      return;
+    }
+    activate(entryId, entry);
+    setRailPage(calculate ? "cases" : "lines");
+  }
+
+  /** Switch to any catalog preset, classic workspace, or opened file without losing unsaved drafts. @param {string} id */
+  function selectProjectById(id) {
+    if (files[id]?.isDraft) {
+      editAircraftByKey(id);
+      return;
+    }
+    const targetSession = sessions[["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2"];
+    if (targetSession?.id === id) activate(id, targetSession);
+    else if (files[id]?.text) openProject(files[id], id);
+    else activate(id, files[id]);
+  }
+  const fleetCatalog = {
+    presets: catalogPresets,
+    files: workflowFiles,
+    selectedId: selected,
+    disabled: opening,
+    sessionSummaries,
+    onSelect: selectProjectById,
+    onEnterCases: id => {
+      if (files[id]?.isDraft) {
+        editAircraftByKey(id);
+        return;
+      }
+      if (id && id !== selected) selectProjectById(id);
+      setRailPage("cases");
+    },
+    onCreateAircraft: () => { setCreateError(""); setCreateDialogOpen(true); },
+    onEditAircraft: editAircraftByKey,
+    onClone: cloneActiveProject,
+    onOpenFile: () => fileControl.current?.click(),
+    getSilhouette: item => getDomainUI(item?.domain_id)?.catalogSilhouette?.(item) ?? null,
+    getBreakdown: (item, summary) => getDomainUI(item?.domain_id)?.catalogBreakdown?.(item, summary) ?? null,
+  };
+  const AircraftEditor = editorSession ? getDomainUI(editorSession.project?.domain_id || "thermal_cabin")?.aircraftEditor : null;
   const projectTools = <div className="project-tools">
-    <Plane className="project-plane" size={30} aria-hidden="true"/>
-    <select data-testid="project-switcher" aria-label="切换工程" value={selected} disabled={opening}
-      onChange={event => {
-        const id = event.target.value;
-        const session = sessions[id.endsWith("v1") ? "v1" : "v2"];
-        if (session?.id === id) activate(id, session);
-        else if (files[id]?.text) openProject(files[id], id);
-        else activate(id, files[id]);
-      }}>
-      <option value="v2">2026-12-20 座舱结构交接包 | v2</option>
-      <option value="v1">Challenger 3500 演示机 | v1 经典</option>
-      {Object.entries(files).map(([id, file]) => <option key={id} value={id}>{file.label}</option>)}
-    </select>
-    <button type="button" id="open-project" className="button" aria-label="打开工程" title="打开工程" disabled={opening}
-      onClick={() => fileControl.current.click()}><FolderOpen size={15}/><span>打开工程</span></button>
+    <LayoutGrid className="project-plane" size={26} aria-hidden="true"/>
+    <WorkflowSelect data-testid="project-switcher" aria-label="切换工程" className="project-switcher-select"
+      value={selected} disabled={opening} options={projectOptions}
+      onChange={selectProjectById}/>
+    <AppTooltip label="打开本地工程 JSON" side="bottom">
+      <Button variant="ghost" size="sm" type="button" id="open-project" className="button" aria-label="打开工程" disabled={opening}
+        onClick={() => fileControl.current.click()}><FolderOpen size={14}/><span>打开</span></Button>
+    </AppTooltip>
   </div>;
 
   return <>
-    <input type="file" id="project-file" ref={fileControl} accept=".json,application/json" hidden onChange={event => {
+    <Input type="file" id="project-file" ref={fileControl} accept=".json,application/json" hidden onChange={event => {
       const file = event.target.files[0];
       event.target.value = "";
       if (file) openProject(file);
     }}/>
-    <WorkflowWorkbench key={sessions.v2.key || "v2"} active={!classic} initialProject={sessions.v2.project} projectTools={projectTools}/>
-    {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic}
+    {AircraftEditor && <AircraftEditor
+      project={editorSession.project}
+      materials={editorSession.materials}
+      sourceLabel={editorSession.sourceLabel}
+      busy={opening}
+      defaultScenarioSet={sharedScenarioLibraries.get(editorSession.project?.domain_id || "thermal_cabin")?.[0] ?? null}
+      onResolve={proj => request("/api/aircraft/resolve", {project: proj})}
+      onSaveDraft={proj => commitAircraftEditor(proj, {draft: true})}
+      onSave={proj => commitAircraftEditor(proj, {draft: false, calculate: false})}
+      onSaveAndCalculate={proj => commitAircraftEditor(proj, {draft: false, calculate: true})}
+      onClose={() => setEditorSession(null)}
+    />}
+    {preset && <WorkflowWorkbench key={sessionKey} sessionKey={sessionKey} sessions={workflowSessions}
+      railTab={railPage} onRailTabChange={setRailPage}
+      sharedScenarioLibraries={sharedScenarioLibraries}
+      onSummaryChange={updateSessionSummary}
+      active={!classic && !AircraftEditor} initialProject={session.project} preset={preset} fleetCatalog={fleetCatalog}/>}
+    {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic && !AircraftEditor}
       initialProject={sessions.v1.project} projectTools={projectTools} onStored={offerSaved}/>}
+    {!AircraftEditor && <CreateAircraftDialog open={createDialogOpen} baselines={catalogPresets} busy={opening} error={createError}
+      onClose={() => setCreateDialogOpen(false)} onPick={startCreateAircraft}/>}
     {openError && <div className="project-message is-error" role="alert">{openError}
-      <button type="button" onClick={() => setOpenError("")}>关闭</button></div>}
+      <Button variant="ghost" size="sm" type="button" onClick={() => setOpenError("")}>关闭</Button></div>}
   </>;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  <TooltipProvider delayDuration={320} skipDelayDuration={200} disableHoverableContent><App /></TooltipProvider>
+);

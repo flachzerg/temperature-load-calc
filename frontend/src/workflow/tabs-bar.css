@@ -1,0 +1,68 @@
+.wf-sliding-tabs {
+  position: relative;
+  isolation: isolate;
+}
+.wf-sliding-tabs > :not(.wf-sliding-indicator) {
+  position: relative;
+  z-index: 1;
+  /* Component and page hover rules must never paint over the shared slider. */
+  background-color: transparent !important;
+}
+.wf-sliding-tabs.is-underline > :not(.wf-sliding-indicator) {
+  border-radius: 0 !important;
+}
+.wf-sliding-tabs:is(.is-underline, .is-pill) > :enabled:hover:not(
+  [aria-selected="true"], [aria-pressed="true"], [data-state="active"], [aria-disabled="true"]
+) {
+  background-color: color-mix(in srgb, var(--ds-brand, #155b60) 4%, transparent) !important;
+}
+.wf-sliding-indicator {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+  left: 0;
+  will-change: transform, width;
+}
+.wf-sliding-tabs.is-animated .wf-sliding-indicator {
+  transition: transform 220ms var(--ds-ease), width 220ms var(--ds-ease), opacity 140ms ease;
+}
+
+.wf-sliding-tabs.is-underline .wf-sliding-indicator {
+  z-index: 2;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 2px 2px 0 0;
+  background: var(--ds-brand, #155b60);
+}
+
+.wf-sliding-tabs.is-pill .wf-sliding-indicator {
+  top: 2px;
+  bottom: 2px;
+  border-radius: var(--ds-radius-5);
+  background: var(--ds-surface);
+  box-shadow: 0 1px 3px #155b6026, 0 0 0 1px #155b6012;
+}
+
+.wf-sliding-tabs.is-solid-pill .wf-sliding-indicator {
+  top: 2px;
+  bottom: 2px;
+  border-radius: var(--ds-radius-5);
+  background: var(--ds-brand, #155b60);
+  box-shadow: 0 1px 4px #155b6030;
+}
+
+.dock-content:not([hidden]) {
+  animation: wfTabPanelEnter 170ms var(--ds-ease);
+}
+@keyframes wfTabPanelEnter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-sliding-tabs.is-animated .wf-sliding-indicator,
+  .dock-content:not([hidden]) {
+    transition: none;
+    animation: none;
+  }
+}

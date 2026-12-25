@@ -1,31 +1,22 @@
 """Render steady thermal-load results as Word and CSV exports in memory."""
 
-from copy import deepcopy
 import csv
-from io import BytesIO, StringIO
+from io import StringIO
 from math import fsum
 from pathlib import Path
 import re
 from typing import Iterable, Sequence
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from .formula import OMML, append_office_math, split_equation_lines
+from .docx_builder import (
+    INVALID_XML, R, W, TableCell, add_equations, add_table, build_docx_package,
+    chapter as _chapter, field as _field, paragraph as _paragraph, run as _run,
+    section_break as _section_break, section_properties as _section_properties, word as _word,
+)
+from .formula import append_office_math, split_equation_lines
 from .thermal import SolverSettings
 
-
-WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
-CONTENT = "http://schemas.openxmlformats.org/package/2006/content-types"
-XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-W = f"{{{WORD}}}"
-M = f"{{{OMML}}}"
-R = f"{{{REL}}}"
-ET.register_namespace("w", WORD)
-ET.register_namespace("m", OMML)
-ET.register_namespace("r", REL)
 
 TEMPLATE = Path(__file__).with_name("templates")
 STRUCTURE = ("wall", "glazing", "partition")
@@ -41,7 +32,6 @@ SECTION_NAMES = {
     "environment": "外界与蒙皮", "wall": "外壁与框桁", "glazing": "透明面", "partition": "隔舱壁",
     "solar": "太阳短波", "radiation": "舱内长波", "internal": "人员与设备等舱内载荷", "total": "热量汇总",
 }
-INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def generate_csv(results: list[dict]) -> str:
@@ -64,83 +54,9 @@ def generate_csv(results: list[dict]) -> str:
     return output.getvalue()
 
 
-def _word(parent: ET.Element, local_name: str, **attributes: str) -> ET.Element:
-    """Append an element and its attributes in the WordprocessingML namespace."""
-    return ET.SubElement(parent, W + local_name, {W + name: value for name, value in attributes.items()})
-
-
-def _text(parent: ET.Element, name: str, value: str) -> None:
-    """Insert XML text with significant spaces and escape XML 1.0 controls visibly."""
-    ET.SubElement(parent, name, {XML_SPACE: "preserve"}).text = INVALID_XML.sub(
-        lambda match: f"\\u{ord(match[0]):04x}", value,
-    )
-
-
-def _run(parent: ET.Element, value: str, *, bold: bool = False) -> None:
-    """Add a formatted text run, encoding line breaks as Word run elements."""
-    run = _word(parent, "r")
-    if bold:
-        _word(_word(run, "rPr"), "b")
-    for index, line in enumerate(value.split("\n")):
-        if index:
-            _word(run, "br")
-        _text(run, W + "t", line)
-
-
-def _paragraph(
-    parent: ET.Element, value: str = "", style: str = "ReportBody", *,
-    bold: bool = False, page_break: bool = False,
-) -> ET.Element:
-    """Create a styled paragraph with optional text and a page break before it."""
-    paragraph = _word(parent, "p")
-    properties = _word(paragraph, "pPr")
-    _word(properties, "pStyle", val=style)
-    if page_break:
-        _word(properties, "pageBreakBefore")
-    if value:
-        _run(paragraph, value, bold=bold)
-    return paragraph
-
-
-def _numbered_math_cell(parent: ET.Element, number: str) -> ET.Element:
-    """Create the historical clear two-column row with a right-aligned equation number."""
-    table = _word(parent, "tbl")
-    properties = _word(table, "tblPr")
-    widths = (7183, 1888)
-    _word(properties, "tblW", w=str(sum(widths)), type="dxa")
-    _word(properties, "tblLayout", type="fixed")
-    grid = _word(table, "tblGrid")
-    for width in widths:
-        _word(grid, "gridCol", w=str(width))
-    row = _word(table, "tr")
-    _word(_word(row, "trPr"), "cantSplit")
-    cells = []
-    for width in widths:
-        cell = _word(row, "tc")
-        properties = _word(cell, "tcPr")
-        _word(properties, "tcW", w=str(width), type="dxa")
-        _word(properties, "vAlign", val="center")
-        cells.append(cell)
-    label = number if number.startswith("(") and number.endswith(")") else f"({number})"
-    paragraph = _paragraph(cells[1], label, "ReportTrace")
-    _word(paragraph.find(W + "pPr"), "jc", val="right")
-    return cells[0]
-
-
 def _equations(parent: ET.Element, expression: str, number: str = "") -> None:
-    """Set each relation on a separate native display-math line with shared alignment."""
-    lines = split_equation_lines(expression)
-    if not lines:
-        return
-    holder = _numbered_math_cell(parent, number) if number else parent
-    for line in lines:
-        paragraph = _paragraph(holder, style="ReportMath")
-        if not number:
-            _word(paragraph.find(W + "pPr"), "ind", left="420")
-        display = ET.SubElement(paragraph, M + "oMathPara")
-        properties = ET.SubElement(display, M + "oMathParaPr")
-        ET.SubElement(properties, M + "jc", {M + "val": "center" if number else "left"})
-        append_office_math(display, INVALID_XML.sub("�", line))
+    """Use the original report's 9071-twip numbered equation layout."""
+    add_equations(parent, expression, number, col_widths=(7183, 1888))
 
 
 def _add_derivation(parent: ET.Element, block: dict, *, trace: bool = False) -> None:
@@ -178,74 +94,11 @@ def _kw(watts: float) -> str:
 
 def _table(
     parent: ET.Element, table_style: ET.Element, widths: Sequence[int],
-    headers: Sequence[Sequence[tuple[str, int]]], rows: Iterable[Sequence[str]],
+    headers: Sequence[Sequence[str | TableCell]], rows: Iterable[Sequence[str]],
 ) -> None:
-    """Render a fixed-width grid with section-aware widths and repeating grouped headers."""
-    table = _word(parent, "tbl")
-    properties = deepcopy(table_style)
-    properties.find(W + "tblW").set(W + "w", str(sum(widths)))
-    table.append(properties)
-    grid = _word(table, "tblGrid")
-    for width in widths:
-        _word(grid, "gridCol", w=str(width))
-    for header in headers:
-        _table_row(table, widths, header, is_header=True)
-    for row in rows:
-        _table_row(table, widths, [(value, 1) for value in row], is_header=False)
-
-
-def _table_row(
-    table: ET.Element, widths: Sequence[int], cells: Sequence[tuple[str, int]], *, is_header: bool,
-) -> None:
-    """Append cells whose widths match the columns spanned by each cell."""
-    row = _word(table, "tr")
-    properties = _word(row, "trPr")
-    _word(properties, "cantSplit")
-    if is_header:
-        _word(properties, "tblHeader")
-    column = 0
-    for value, span in cells:
-        cell = _word(row, "tc")
-        cell_properties = _word(cell, "tcPr")
-        _word(cell_properties, "tcW", w=str(sum(widths[column:column + span])), type="dxa")
-        if span > 1:
-            _word(cell_properties, "gridSpan", val=str(span))
-        margins = _word(cell_properties, "tcMar")
-        for side, amount in (("top", "28"), ("left", "48"), ("bottom", "28"), ("right", "48")):
-            _word(margins, side, w=amount, type="dxa")
-        _word(cell_properties, "vAlign", val="center")
-        _paragraph(cell, value, "ReportCell", bold=is_header)
-        column += span
-
-
-def _section_properties(layout: ET.Element, profile: str) -> ET.Element:
-    """Load a historical page profile and attach the current report header and footer."""
-    section = deepcopy(layout.find(f"./pages/page[@id='{profile}']/{W}sectPr"))
-    footer_id = "rIdIndexFooter" if profile == "index" else "rIdFooter"
-    section.insert(0, ET.Element(W + "headerReference", {W + "type": "default", R + "id": "rIdHeader"}))
-    section.insert(1, ET.Element(W + "footerReference", {W + "type": "default", R + "id": footer_id}))
-    return section
-
-
-def _section_break(body: ET.Element, layout: ET.Element, profile: str) -> None:
-    """Close the current Word section so the following content starts on the next page."""
-    paragraph = _paragraph(body, style="ReportTrace")
-    paragraph.find(W + "pPr").append(_section_properties(layout, profile))
-
-
-def _field(parent: ET.Element, instruction: str) -> None:
-    """Add a refreshable Word field without embedding a historical value."""
-    field = _word(parent, "fldSimple", instr=f" {instruction} ", dirty="true")
-    _run(field, "–")
-
-
-def _chapter(body: ET.Element, entries: dict[str, str], anchor: str, *, page_break: bool = False) -> None:
-    """Write a top-level heading with a bookmark for the generated contents."""
-    paragraph = _paragraph(body, style="ReportChapter", page_break=page_break)
-    identifier = str(list(entries).index(anchor) + 1)
-    _word(paragraph, "bookmarkStart", id=identifier, name=anchor)
-    _run(paragraph, entries[anchor])
-    _word(paragraph, "bookmarkEnd", id=identifier)
+    """Replace the historical placeholder width with the current v1 table's grid width."""
+    table_style.find(W + "tblW").set(W + "w", str(sum(widths)))
+    add_table(parent, table_style, widths, headers, rows, cell_style="ReportCell")
 
 
 def _contents(body: ET.Element, name: str, entries: dict[str, str]) -> None:
@@ -281,8 +134,8 @@ def _add_results(body: ET.Element, layout: ET.Element, cases: list[dict]) -> Non
     groups = template.findall("group")
     columns = template.findall("group/column")
     widths = [int(column.attrib["width"]) for column in columns]
-    group_headers = [(group.attrib["title"], len(group)) for group in groups]
-    named_headers = [(column.text, 1) for column in columns]
+    group_headers = [TableCell(group.attrib["title"], len(group)) for group in groups]
+    named_headers = [column.text for column in columns]
     _paragraph(body, "5.1 稳态计算结果", "ReportSection")
     for index, (mode, title) in enumerate(MODE_NAMES.items(), 1):
         matching = [case for case in cases if case["mode"] == mode]
@@ -295,7 +148,7 @@ def _add_results(body: ET.Element, layout: ET.Element, cases: list[dict]) -> Non
 
     _paragraph(body, "5.2 整机工况汇总", "ReportSection")
     _paragraph(body, "表 3　整机有符号净热载荷及制冷、加热需求", "ReportCaption")
-    headers = [(label, 1) for label in ("工况", "地面高度 m", "飞行高度 m", "外温 °C", "净热载荷 kW", "制冷 kW", "加热 kW")]
+    headers = ("工况", "地面高度 m", "飞行高度 m", "外温 °C", "净热载荷 kW", "制冷 kW", "加热 kW")
     _table(body, table_style, [2903, 1900, 1900, 1600, 1900, 1900, 1900], [headers], (
         (case["label"], str(case["altitude_m"]) if case["mode"] == "ground" else "–",
          str(case["altitude_m"]) if case["mode"] == "flight" else "–", str(case["ambient_c"]),
@@ -384,7 +237,7 @@ def _add_result_review(body: ET.Element, layout: ET.Element, project: dict, case
     _paragraph(body, "5.3 热平衡校核", "ReportSection")
     _paragraph(body, "节点取各迭代的末次记录，按工况和类别列出绝对值最大的有符号残差。蒙皮和接收面热流按各支路重组，气隙列出热流连续性残差及换热系数更新差。")
     _paragraph(body, "表 4　热流平衡、气隙收敛与隔舱壁抵消", "ReportCaption")
-    headers = [(label, 1) for label in ("工况", "校核项", "舱段、步骤或隔舱壁", "有符号残差", "绝对容差", "判定")]
+    headers = ("工况", "校核项", "舱段、步骤或隔舱壁", "有符号残差", "绝对容差", "判定")
     _table(body, layout.find(f"./resultTable/{W}tblPr"), [1900, 2600, 5003, 1500, 1600, 1400], [headers], rows)
     _paragraph(body, "本批工况未关联外部数值基准。教材例题和历史结果可通过 verify-reference 独立核对。")
 
@@ -515,27 +368,8 @@ def _add_summary(body: ET.Element, cases: list[dict]) -> None:
             _paragraph(body, f"本批工况整机{label}需求均为 0 kW。")
 
 
-def _part(root: ET.Element) -> bytes:
-    """Serialize an OOXML package part in UTF-8."""
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
-
-
-def _relationships(parts: Sequence[tuple[str, str, str]], external_urls: dict[str, str] | None = None) -> bytes:
-    """Build Open Packaging Convention relationships for the given source part."""
-    root = ET.Element("Relationships", {"xmlns": PACKAGE_REL})
-    for relation_id, type_name, target in parts:
-        ET.SubElement(root, "Relationship", {"Id": relation_id, "Type": f"{REL}/{type_name}", "Target": target})
-    for url, relation_id in (external_urls or {}).items():
-        ET.SubElement(root, "Relationship", {
-            "Id": relation_id, "Type": f"{REL}/hyperlink", "Target": url, "TargetMode": "External",
-        })
-    return _part(root)
-
-
-def _package(document: ET.Element, external_urls: dict[str, str]) -> bytes:
-    """Create a Word package with only generated content and extracted formatting."""
-    settings = ET.Element(W + "settings")
-    _word(settings, "updateFields", val="true")
+def _package(body: ET.Element, external_urls: dict[str, str]) -> bytes:
+    """Supply the original report's headers, footers, styles and source links."""
     header = ET.Element(W + "hdr")
     _paragraph(header, "稳态热载荷计算", "ReportHeader")
     index_footer = ET.Element(W + "ftr")
@@ -547,33 +381,10 @@ def _package(document: ET.Element, external_urls: dict[str, str]) -> bytes:
     _field(footer_line, "PAGE")
     _run(footer_line, " 页")
 
-    word_parts = {
-        "document.xml": (_part(document), "document.main"), "styles.xml": ((TEMPLATE / "styles.xml").read_bytes(), "styles"),
-        "settings.xml": (_part(settings), "settings"), "header.xml": (_part(header), "header"),
-        "index-footer.xml": (_part(index_footer), "footer"), "footer.xml": (_part(footer), "footer"),
-    }
-    content_types = ET.Element("Types", {"xmlns": CONTENT})
-    ET.SubElement(content_types, "Default", {"Extension": "rels", "ContentType": "application/vnd.openxmlformats-package.relationships+xml"})
-    ET.SubElement(content_types, "Default", {"Extension": "xml", "ContentType": "application/xml"})
-    for name, (_, kind) in word_parts.items():
-        ET.SubElement(content_types, "Override", {
-            "PartName": f"/word/{name}", "ContentType": f"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml",
-        })
-    parts = {
-        "[Content_Types].xml": _part(content_types),
-        "_rels/.rels": _relationships([("rIdDocument", "officeDocument", "word/document.xml")]),
-        "word/_rels/document.xml.rels": _relationships([
-            ("rIdStyles", "styles", "styles.xml"), ("rIdSettings", "settings", "settings.xml"),
-            ("rIdHeader", "header", "header.xml"), ("rIdIndexFooter", "footer", "index-footer.xml"),
-            ("rIdFooter", "footer", "footer.xml"),
-        ], external_urls),
-        **{f"word/{name}": data for name, (data, _) in word_parts.items()},
-    }
-    output = BytesIO()
-    with ZipFile(output, "w") as package:
-        for name, data in parts.items():
-            package.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
-    return output.getvalue()
+    return build_docx_package(
+        body, styles_xml=(TEMPLATE / "styles.xml").read_bytes(), header_xml=header,
+        index_footer_xml=index_footer, footer_xml=footer, external_urls=external_urls, legacy_part_names=True,
+    )
 
 
 def generate_report(project: dict, results: list[dict]) -> bytes:
@@ -582,8 +393,7 @@ def generate_report(project: dict, results: list[dict]) -> bytes:
     entries = {chapter.attrib["id"]: f"{index} {chapter.text}"
                for index, chapter in enumerate(layout.findall("./outline/chapter"), 1)}
     entries.update({appendix.attrib["id"]: appendix.text for appendix in layout.findall("./outline/appendix")})
-    document = ET.Element(W + "document")
-    body = _word(document, "body")
+    body = ET.Element(W + "body")
     external_urls: dict[str, str] = {}
     _contents(body, project["aircraft"]["name"], entries)
     _section_break(body, layout, "index")
@@ -600,18 +410,17 @@ def generate_report(project: dict, results: list[dict]) -> bytes:
     _chapter(body, entries, "inputs", page_break=True)
     _add_inputs(body, project, external_urls)
     body.append(_section_properties(layout, "appendices"))
-    return _package(document, external_urls)
+    return _package(body, external_urls)
 
 
 def generate_formula_document(content: dict) -> bytes:
     """Return a standalone Word document from validated agent-authored derivations."""
     layout = ET.parse(TEMPLATE / "layout.xml").getroot()
-    document = ET.Element(W + "document")
-    body = _word(document, "body")
+    body = ET.Element(W + "body")
     _paragraph(body, content["title"], "ReportTitle", bold=True)
     if "introduction" in content:
         _paragraph(body, content["introduction"])
     for index, derivation in enumerate(content["derivations"], 1):
         _add_derivation(body, {"number": str(index), **derivation})
     body.append(_section_properties(layout, "body"))
-    return _package(document, {})
+    return _package(body, {})

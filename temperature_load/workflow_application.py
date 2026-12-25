@@ -4,23 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from math import isfinite
-from typing import Any, Mapping
+from typing import Any, Mapping, TypedDict
 
 from .application import calculate_batch
 from .custom_nodes import CUSTOM, NodeInputError
 from .workflow_traces import context_values, decorate_case
 from .handoff import (
-    BUILTIN_STRATEGIES, INS_LAMBDA, HandoffScenario, PRESSURE_TABLE, SEGMENTS,
+    BUILTIN_STRATEGIES, HandoffScenario,
     calculate_handoff_case, invoke_plugin_strategy,
 )
-from .project_io import InputError, validate_project, select_version, index_by_id
+from .project_io import InputError, validate_project, select_version
 from .workflow import PortSpec, WorkflowError, _resolve_port, builtin_node_registry, builtin_strategy_registry, validate_workflow
 from .workflow import WorkflowDefinition, WorkflowExecutor
-from .workflow_io import effective_workflow
+from .workflow_io import cabin_options, effective_workflow
+from .workbench.runtime import trace_result as workflow_trace
 from .workflow_circuit import case_artifact_splits, case_artifacts, circuit
 from .workflow_privacy import redact
+from .workflow_parameters import resolve_effective_parameters
 
 
 HANDOFF_WORKFLOW_ID = "handoff-cabin-20261220"
@@ -92,40 +94,6 @@ def _project_hash(project: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _scenario_from_dict(value: Mapping[str, Any]) -> HandoffScenario:
-    """Convert a v2 scenario row into the typed handoff scenario."""
-    for key in ("id", "label", "mode"):
-        if not isinstance(value.get(key), str) or not value[key].strip():
-            raise NodeInputError("n16", f"无效的工况字段 {key}")
-    for key in ("ambient_c", "cabin_c", "altitude_m"):
-        if type(value.get(key)) not in (float, int) or not isfinite(value[key]):
-            raise NodeInputError("n16", f"{key} 必须为有限数值", value["id"])
-    if value["mode"] not in {"ground", "flight"} or value["altitude_m"] not in PRESSURE_TABLE:
-        raise NodeInputError("n16", "请使用地面或飞行模式及压力表支持的高度", value["id"])
-    mach = value.get("mach")
-    if (mach is not None or value["mode"] == "flight") and (
-            type(mach) not in (int, float) or not isfinite(mach) or mach < 0):
-        raise NodeInputError("n16", "请提供有效的飞行马赫数", value["id"])
-    weather = value.get("weather", value["label"])
-    if not isinstance(weather, str) or not isinstance(value.get("cold", False), bool):
-        raise NodeInputError("n16", "天气须为文本，冷天标记须为布尔值", value["id"])
-    return HandoffScenario(
-        id=value["id"], label=value["label"].replace("\u00b7", "|"), weather=weather,
-        mode=value["mode"], altitude_m=int(value["altitude_m"]), ambient_c=float(value["ambient_c"]),
-        mach=mach, cabin_c=float(value["cabin_c"]), cold=value.get("cold", weather.startswith("冷天")),
-    )
-
-
-def _selected_handoff_scenarios(project: Mapping[str, Any], scenario_set_id: str | None) -> list[HandoffScenario]:
-    """Resolve the explicit handoff envelope rows from a project snapshot."""
-    selected = select_version(dict(project), scenario_set_id)
-    rows = selected.get("scenarios")
-    if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
-        raise InputError("工况集必须包含工况对象")
-    index_by_id(rows, "scenarios")
-    return [_scenario_from_dict(item) for item in rows]
-
-
 def _workflow_controls(
     workflow: Mapping[str, Any], project: Mapping[str, Any], plan: dict,
     strategy_registry: Any | None = None,
@@ -165,28 +133,11 @@ def _workflow_controls(
         """Find active physical instances by declared type rather than preset ID."""
         return kind in ids and states[ids[kind]]["status"] == "active"
 
-    boundary_config = nodes[ids["environment.skin_solar"]].get("config", {})
-    solver = workflow.get("solver", {})
-    limit = solver.get("max_iterations", 60)
-    tolerance = solver.get("gap_delta_r_tolerance", 1e-7)
-    if type(limit) is not int or not 1 <= limit <= 1000:
-        raise NodeInputError("solver", "max_iterations 必须为 1 至 1000 的整数")
-    if type(tolerance) not in (float, int) or not isfinite(tolerance) or tolerance <= 0:
-        raise NodeInputError("solver", "gap_delta_r_tolerance 必须为有限正数")
-    raw_segments = project["aircraft"].get("segments")
-    if not isinstance(raw_segments, list) or not raw_segments:
-        raise InputError("aircraft.segments: expected a nonempty array")
-    available = index_by_id(raw_segments, "aircraft.segments")
-    missing_segments = [s.id for s in SEGMENTS if s.id not in available]
-    if missing_segments:
-        raise InputError(f"aircraft.segments: missing required segments {missing_segments!r}")
-    segments = tuple(replace(s, area_m2=float(available[s.id]["opaque_skin_area_m2"])) for s in SEGMENTS)
-    if any(not isfinite(s.area_m2) or s.area_m2 <= 0 for s in segments):
-        raise NodeInputError("n02", "不透明蒙皮面积必须为有限正数")
-    for seg_id, seg in available.items():
-        if "has_airtight_floor" in seg and type(seg["has_airtight_floor"]) is not bool:
-            raise InputError(f"aircraft.segments.{seg_id}.has_airtight_floor: expected boolean; received {seg['has_airtight_floor']!r}")
-    has_airtight_floor = available["C"].get("has_airtight_floor", True)
+    params = resolve_effective_parameters(project, {**workflow, "strategies": strategies})
+    limit = params.solver.max_iterations
+    tolerance = params.solver.gap_delta_r_tolerance
+    segments = params.segments
+    has_airtight_floor = segments[2].has_floor
     floor_nodes = ("branch.floor_gate", "floor.boundary", "floor.fin_geometry", "floor.solve")
     floor_default_w: float | None = None
     floor_cascade_off = not has_airtight_floor or not all(active(n) for n in floor_nodes[:-1])
@@ -228,16 +179,8 @@ def _workflow_controls(
         states[nid] = {"status": "defaulted", "reason": "采用默认输出"}
     if "floor.solve" in physical_defaults:
         floor_default_w = physical_defaults["floor.solve"]["floor_heat"]
-    glazing = nodes.get(ids.get("glazing.solve"), {}).get("config", {})
-    insulation = project["aircraft"].get("insulation")
-    if not isinstance(insulation, Mapping):
-        raise InputError("aircraft.insulation: expected an object")
-    nominal = insulation.get("nominal_thickness_m")
-    if type(nominal) not in (int, float) or not isfinite(nominal) or nominal <= 0:
-        raise InputError("aircraft.insulation.nominal_thickness_m: expected a finite positive number")
-    conductivity = insulation.get("conductivity_w_m_k", INS_LAMBDA)
-    if type(conductivity) not in (int, float) or not isfinite(conductivity) or conductivity <= 0:
-        raise InputError("aircraft.insulation.conductivity_w_m_k: expected a finite positive number")
+    nominal = params.wall.nominal_thickness_m
+    conductivity = params.wall.conductivity_w_m_k
     insulation_m = nominal
     insulation_used = active("structure.skin_band") or active("structure.fin_region") or active("floor.solve")
     if insulation_used and "insulation.effective" in plugin_strategies:
@@ -251,13 +194,13 @@ def _workflow_controls(
             else raw_ins
         )
     controls = {
-        "segments": segments, "strategies": strategies, "plugin_strategies": plugin_strategies,
+        "parameters": params, "segments": segments, "strategies": strategies, "plugin_strategies": plugin_strategies,
         "has_airtight_floor": has_airtight_floor,
         "floor_default_w": floor_default_w,
         "physical_defaults": physical_defaults,
         "environment_enabled": active("environment.skin_solar"),
         "solar_strategy": strategies["solar.effective_area"],
-        "azimuth_deg": float(glazing.get("azimuth_deg", 0)), "elevation_deg": float(glazing.get("elevation_deg", 0)),
+        "azimuth_deg": params.azimuth_deg, "elevation_deg": params.elevation_deg,
         "skin_enabled": active("structure.skin_band"), "fin_enabled": active("structure.fin_region"),
         "floor_enabled": active("floor.solve") or floor_default_w is not None,
         "glazing_enabled": active("glazing.solve"),
@@ -266,11 +209,11 @@ def _workflow_controls(
         "partition_strategy": strategies["partition.transfer"], "max_iterations": limit,
         "gap_delta_r_tolerance": tolerance, **circuit(nodes, plan, states, project["aircraft"]),
         "gap_strategy": strategies.get("gap.transfer", "natural_radiation_v1"),
-        "fixed_gap_h_w_m2_k": float(workflow.get("solver", {}).get("fixed_gap_h_w_m2_k", 5.0)),
+        "fixed_gap_h_w_m2_k": params.solver.fixed_gap_h_w_m2_k,
         "skin_boundary": strategies.get("skin.boundary", "flight_recovery_table_v1"),
         "skin_offset_k": plan["transform_plan"]["global_skin_offset_k"],
         "balance_id": ids["loads.total_balance"],
-        "prescribed_skin_c": boundary_config.get("skin_c"),
+        "prescribed_skin_c": params.prescribed_skin_c,
         "insulation_strategy": strategies.get("insulation.effective", "compressed_effective_thickness"),
         "insulation_thickness_m": insulation_m, "nominal_insulation_m": nominal,
         "insulation_conductivity": conductivity, "kernels": kernels,
@@ -320,15 +263,16 @@ def _sum_zones(totals: dict[str, Any], balance_id: str, scenario_id: str) -> Non
 def _apply_balance_scales(case: dict[str, Any], options: dict[str, Any]) -> None:
     """Collect signed zone contributions without altering producer artifacts or structural UA."""
     physical = case["physical_outputs"]
-    physical["structural"] = case["structural_w"]
-    physical["structural_by_zone"] = case["structural_cockpit_w"], case["structural_cabin_w"]
     scales = options["transform_plan"]["total_term_scales"]
 
     def contribution(name: str) -> tuple[float, float]:
         """Apply only the gain on a connected total-balance edge."""
         if name not in options["total_terms"]:
             return 0.0, 0.0
-        left, right = physical[name + "_by_zone"]
+        if name == "structural":
+            left, right = case["structural_cockpit_w"], case["structural_cabin_w"]
+        else:
+            left, right = physical[name + "_by_zone"]
         factor = scales.get(name, 1.0)
         return left * factor, right * factor
 
@@ -374,6 +318,7 @@ class HandoffRun:
         """Build a shared, validated plan and an input-specific provenance record."""
         self.project = project
         self.definition = WorkflowDefinition.from_dict(workflow)
+        self.physics_options = cabin_options(dict(workflow), handoff=True)
         self.registry = node_registry or builtin_node_registry()
         self.strategies = strategy_registry or builtin_strategy_registry()
         self.plan = validate_workflow(self.definition, self.registry, project=project)
@@ -393,8 +338,22 @@ class HandoffRun:
     def run(self, scenario: HandoffScenario, *, audit: bool = True, override: dict | None = None) -> dict:
         """Apply enabled custom outputs once, independently of visual fan-out or multiple consumers."""
         options = self.options if override is None else override
+        custom = self.physics_options["profile"] != "handoff_compat"
+        sources = []
+        if custom:
+            from .domains.thermal_cabin.compatibility import finish_handoff, handoff_controls, handoff_sources
+
+            data = {key: value for key, value in asdict(scenario).items() if value is not None}
+            options = handoff_controls(options, self.physics_options, data, self.project["aircraft"])
         case = calculate_handoff_case(scenario, options["solar_strategy"], _case_controls(scenario, options))
+        if custom:
+            sources = handoff_sources(case, data, self.project["aircraft"], self.physics_options, options)
         _apply_balance_scales(case, options)
+        if sources:
+            base = {key: case[key] for key in ("cockpit_w", "cabin_w", "total_w")}
+            for key in ("cockpit_w", "cabin_w"):
+                case[key] += sum(source[key] for source in sources)
+            _sum_zones(case, options["balance_id"], scenario.id)
         context = {**context_values(case), "terminal": options["terminal"]}
         execution = self.executor.execute(
             self.definition, prepared=self.plan, case=context,
@@ -416,20 +375,66 @@ class HandoffRun:
             case.update(execution["totals"], workflow_node_states=states,
                         execution_order=execution["execution_order"], stages=execution["stages"])
             return case
-        return decorate_case(case, options, states, self.nodes, self.plan, execution,
-                             self.registry, self.strategies, self.provenance)
+        # The original decorator independently checks only its own 22-node source ledger.
+        # Keep the actual balance artifact (including hardware) for downstream formulas.
+        ledger = execution
+        if sources:
+            for extension in execution["extensions"].values():
+                for key in ("cockpit_w", "cabin_w"):
+                    base[key] += extension["applied"][key]
+            _sum_zones(base, options["balance_id"], scenario.id)
+            ledger = {**execution, "totals": base}
+        result = decorate_case(case, options, states, self.nodes, self.plan, ledger,
+                               self.registry, self.strategies, self.provenance)
+        if custom:
+            return finish_handoff(result, self.physics_options, options, data, sources, execution["totals"])
+        return result
 
-    def compare(self, scenario: HandoffScenario, request: Mapping[str, str] | None, active: dict) -> dict:
-        """Re-run both strategies on the selected case with the same extensions and zone allocations."""
+    def validate_comparison(
+        self, request: Mapping[str, str] | None, *, comparison_enabled: bool | None = None,
+    ) -> dict[str, str] | None:
+        """Validate explicit A/B comparison selectors and companion parameters without running the solver."""
+        if comparison_enabled is not None and type(comparison_enabled) is not bool:
+            raise InputError("comparison_enabled 必须为布尔值")
+        if comparison_enabled is False:
+            return None
         if request is None:
-            request = {"interface_id": "solar.effective_area", "strategy_a": "max_projection_scan_1deg",
-                       "strategy_b": "side_independent"}
+            if comparison_enabled is True:
+                raise InputError("启用策略对比时必须提供 compare_strategies")
+            return {"interface_id": "solar.effective_area", "strategy_a": "max_projection_scan_1deg",
+                    "strategy_b": "side_independent"}
         if not isinstance(request, Mapping):
             raise InputError("策略对比参数必须为对象")
-        interface = request["interface_id"]
+        interface = request.get("interface_id")
+        strategy_a = request.get("strategy_a")
+        strategy_b = request.get("strategy_b")
+        if not all(isinstance(item, str) and item.strip() for item in (interface, strategy_a, strategy_b)):
+            raise InputError("策略对比必须提供 interface_id、strategy_a 与 strategy_b")
+        if interface not in self.options["strategies"]:
+            raise InputError(f"未知的对比策略接口 {interface!r}")
+        for strategy in (strategy_a, strategy_b):
+            try:
+                self.strategies.get(interface, strategy)
+            except WorkflowError as error:
+                raise InputError(str(error)) from error
+            if strategy != self.options["strategies"][interface]:
+                graph = {**self.definition.raw, "strategies": {**self.options["strategies"], interface: strategy}}
+                cabin_options(graph, handoff=True)
+                _workflow_controls(graph, self.project, self.plan, self.strategies)
+        return {"interface_id": interface, "strategy_a": strategy_a, "strategy_b": strategy_b}
+
+    def compare(
+        self, scenario: HandoffScenario, request: Mapping[str, str] | None, active: dict, *,
+        comparison_enabled: bool | None = None,
+    ) -> dict | None:
+        """Re-run both strategies on the selected case with the same extensions and zone allocations."""
+        validated = self.validate_comparison(request, comparison_enabled=comparison_enabled)
+        if validated is None:
+            return None
+        interface = validated["interface_id"]
         result = {"interface_id": interface}
         for name in ("strategy_a", "strategy_b"):
-            strategy = request[name]
+            strategy = validated[name]
             spec = self.strategies.get(interface, strategy)[0]
             if strategy == self.options["strategies"][interface]:
                 case = active
@@ -474,11 +479,63 @@ def _select(scenarios: list[HandoffScenario], scenario_id: str | None, single: b
     return scenarios
 
 
+class ReportSnapshot(TypedDict):
+    """Run-level ledger keyed by scenario, with one independently selectable worked example."""
+
+    physical_outputs: dict[str, dict]
+    applied_contributions: dict[str, dict]
+    excluded: dict[str, list]
+    final_totals: dict[str, dict]
+    effective_parameters_snapshot: dict[str, Any]
+    representative_scenario_id: str
+    representative_details: dict[str, Any]
+
+
+def _snapshot(cases: list[dict], parameters: dict, representative: str) -> ReportSnapshot:
+    """Reference the original ledgers without rerunning physics or copying iteration histories."""
+    chosen = next((row for row in cases if row["scenario_id"] == representative), None)
+    if chosen is None:
+        raise InputError(f"representative_scenario_id 未找到代表工况 {representative!r}")
+    return ReportSnapshot(
+        physical_outputs={row["scenario_id"]: row["physical_outputs"] for row in cases},
+        applied_contributions={row["scenario_id"]: row["applied_contributions"] for row in cases},
+        excluded={row["scenario_id"]: row["excluded"] for row in cases},
+        final_totals={row["scenario_id"]: row["final_totals"] for row in cases},
+        effective_parameters_snapshot=parameters, representative_scenario_id=representative,
+        representative_details=chosen["detail_breakdown"],
+    )
+
+
+def _representative(cases: list[dict], fallback: str) -> str:
+    """Use the reference ISA case when available, otherwise the actual selected point."""
+    return "air-ISA-6000" if any(row["scenario_id"] == "air-ISA-6000" for row in cases) else fallback
+
+
+def snapshot_parameters(run: HandoffRun) -> dict[str, Any]:
+    """Collect the visible effective inputs of a compiled historical run."""
+    parameters = asdict(replace(run.options["parameters"], scenario_sets=()))
+    parameters.pop("scenario_sets")
+    hidden_types = {run.nodes[key]["type"] for key in run.plan["privacy"].private}
+    if "environment.skin_solar" in hidden_types:
+        parameters.pop("prescribed_skin_c")
+    if "glazing.solve" in hidden_types:
+        parameters.pop("azimuth_deg")
+        parameters.pop("elevation_deg")
+    if "n22" in run.plan["privacy"].private or "n22" not in run.options["devices"]:
+        parameters.pop("equipment")
+    parameters["strategies"] = run.options["strategies"]
+    parameters["devices"] = {key: powers for key, powers in run.options["devices"].items()
+                             if key not in run.plan["privacy"].private}
+    return parameters
+
+
 def calculate_workflow(
     project: Mapping[str, Any], workflow: Mapping[str, Any] | None = None,
     scenario_set_id: str | None = None, scenario_id: str | None = None,
     compare_strategies: Mapping[str, str] | None = None, *, single_case_only: bool | None = None,
+    comparison_enabled: bool | None = None,
     node_registry: Any | None = None, strategy_registry: Any | None = None,
+    _compiled: HandoffRun | None = None,
 ) -> dict[str, Any]:
     """Run a full HTTP batch or the existing explicit Python/CLI single-point selection."""
     graph = workflow if workflow is not None else project.get("workflow")
@@ -507,19 +564,23 @@ def calculate_workflow(
                 "ab_comparison": None, "legacy_view": legacy})
     if project.get("schema_version") != 2 or not isinstance(graph, dict) or graph.get("id") != HANDOFF_WORKFLOW_ID:
         raise InputError("请选择 v2 座舱工作流及工程")
-    run = HandoffRun(project, graph, node_registry=node_registry, strategy_registry=strategy_registry)
+    run = _compiled or HandoffRun(project, graph, node_registry=node_registry, strategy_registry=strategy_registry)
     selected = select_version(dict(project), scenario_set_id)
-    scenarios = _select(_selected_handoff_scenarios(project, selected["id"]), scenario_id, single)
+    scenarios = _select(list(dict(run.options["parameters"].scenario_sets)[selected["id"]]), scenario_id, single)
     results = [run.run(scenario) for scenario in scenarios]
     summary = _summary(results)
     active_id = _focus(results, scenario_id)["scenario_id"]
     index = next(i for i, item in enumerate(scenarios) if item.id == active_id)
-    comparison = run.compare(scenarios[index], compare_strategies, results[index])
+    comparison = run.compare(scenarios[index], compare_strategies, results[index], comparison_enabled=comparison_enabled)
     legacy_rows = [{key: value for key, value in case.items() if key in (
         "scenario_id", "label", "mode", "altitude_m", "ambient_c", "total_w", "cockpit_w", "cabin_w")}
                    for case in results]
     safe_graph = run.plan["privacy"].graph({**graph, "edges": run.plan["edges"]})
+    parameters = snapshot_parameters(run)
+    representative = _representative(results, active_id)
     return redact({"schema_version": 2, "workflow_id": graph["id"], "workflow_version": graph["version"],
+            "report_snapshot": _snapshot(results, parameters, representative),
+            "representative_scenario_id": representative, "scope": "case" if single else "envelope",
             "workflow": safe_graph, "project_hash": run.provenance["content_hash"],
             "scenario_set_id": selected["id"], "strategy_versions": run.options["strategies"],
             "active_case_id": active_id, "provenance": run.provenance, "envelope_summary": summary,
@@ -537,43 +598,58 @@ def select_result_case(result: Mapping[str, Any], scenario_id: str) -> dict:
     if "legacy_view" in result:
         view = result["legacy_view"]
         subset["legacy_view"] = {**view, "cases": [c for c in view["cases"] if c["scenario_id"] == scenario_id]}
+    if "report_snapshot" in result:
+        subset.update(scope="case", representative_scenario_id=scenario_id,
+                      report_snapshot=_snapshot(cases, result["report_snapshot"]["effective_parameters_snapshot"], scenario_id))
     return subset
 
 
-def workflow_trace(result: Mapping[str, Any], node_id: str, scenario_id: str | None = None) -> dict[str, Any]:
-    """Locate built-ins by type or instance ID and custom records by unique instance ID."""
-    cases = [row for row in result["cases"] if scenario_id is None or row["scenario_id"] == scenario_id]
-    if not cases:
-        raise InputError(f"scenario_id: unknown scenario {scenario_id!r}")
-    selected = []
-    for case in cases:
-        records = case.get("node_traces", {})
-        trace = records.get(node_id)
-        if trace is None:
-            matches = [item for item in records.values() if item["node_type"] == node_id]
-            if len(matches) > 1:
-                raise NodeInputError(node_id, "存在多个同类型实例，请指定实例 ID")
-            trace = matches[0] if matches else None
-        if trace is None:
-            raise NodeInputError(node_id, "找不到对应的计算记录")
-        selected.append({"scenario_id": case["scenario_id"], "trace": trace, "node_traces": records})
-    return {"node_id": node_id, "instance_id": selected[0]["trace"]["node_id"], "cases": selected}
+def select_export_scope(result: Mapping[str, Any], scope: str | None = None, scenario_id: str | None = None,
+                        representative_scenario_id: str | None = None) -> dict:
+    """Separate the exported case set from the worked example, preserving legacy single-case requests."""
+    if scope is None:
+        scope = "case" if scenario_id is not None else result.get("scope", "envelope")
+    if scope not in ("case", "envelope"):
+        raise InputError("scope 必须为 envelope 或 case")
+    if scope == "case":
+        selected = scenario_id or representative_scenario_id or result["active_case_id"]
+        if representative_scenario_id is not None and representative_scenario_id != selected:
+            raise InputError("单工况导出的代表工况必须与所选工况一致")
+        return select_result_case(result, selected)
+    cases = result["cases"]
+    representative = representative_scenario_id or _representative(cases, result["active_case_id"])
+    if not any(row["scenario_id"] == representative for row in cases):
+        raise InputError(f"representative_scenario_id 未找到代表工况 {representative!r}")
+    exported = {**result, "scope": scope, "representative_scenario_id": representative}
+    if "report_snapshot" in result:
+        exported["report_snapshot"] = _snapshot(cases, result["report_snapshot"]["effective_parameters_snapshot"], representative)
+    return exported
 
 
 def workflow_plan(
     project: Mapping[str, Any], workflow: Mapping[str, Any], scenario_set_id: str | None = None,
     scenario_id: str | None = None, single_case_only: bool = False, *,
+    compare_strategies: Mapping[str, str] | None = None, comparison_enabled: bool | None = None,
     node_registry: Any | None = None, strategy_registry: Any | None = None,
+    validation_mode: str | None = None, _compiled: HandoffRun | None = None,
 ) -> dict:
     """Validate every active expression against its real inputs before returning plan stages."""
+    if validation_mode not in (None, "static", "observed"):
+        raise InputError("validation_mode must be static or observed")
     if not isinstance(project.get("aircraft"), dict) or not isinstance(project.get("provenance", {}), dict):
         raise InputError("飞机参数与来源信息必须为对象")
+    if comparison_enabled is not None and type(comparison_enabled) is not bool:
+        raise InputError("comparison_enabled 必须为布尔值")
     if workflow.get("id") == HANDOFF_WORKFLOW_ID:
-        run = HandoffRun(project, workflow, node_registry=node_registry, strategy_registry=strategy_registry)
+        run = _compiled or HandoffRun(project, workflow, node_registry=node_registry, strategy_registry=strategy_registry)
+        if comparison_enabled is True or (comparison_enabled is None and compare_strategies is not None):
+            run.validate_comparison(compare_strategies, comparison_enabled=comparison_enabled)
         report, registry = run.plan, run.registry
-        scenarios = _select(_selected_handoff_scenarios(project, scenario_set_id), scenario_id, single_case_only)
+        set_id = select_version(dict(project), scenario_set_id)["id"]
+        scenarios = _select(list(dict(run.options["parameters"].scenario_sets)[set_id]), scenario_id, single_case_only)
         states = run.states
-        if any(registry.executor(node["type"]) for node in run.nodes.values()):
+        if validation_mode == "observed" or (validation_mode is None and any(
+                registry.executor(node["type"]) for node in run.nodes.values())):
             observations = []
             for scenario in scenarios:
                 row = run.run(scenario, audit=False)

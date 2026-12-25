@@ -1,11 +1,13 @@
 """Serve the offline browser workspace and its same-origin calculation API."""
 
+import errno
 import json
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Timer
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from webbrowser import open_new_tab
 
 from .application import attach_scenarios, attach_solar_profile, calculate_batch, export_file
@@ -13,11 +15,11 @@ from .formula import mathml, split_equation_lines
 from .custom_nodes import NodeInputError
 from .project_io import DEMO_PATH, PROJECT_SCHEMA, InputError, load_project, parse_json, validate_project
 from .workflow import builtin_node_registry, builtin_strategy_registry, load_plugin_module
-from .workflow_application import calculate_workflow, select_result_case, workflow_plan, workflow_trace
-from .workflow_io import PROJECT_V2_SCHEMA, effective_workflow, workflow_catalog
-from .workflow_report import generate_workflow_csv, generate_workflow_docx, generate_workflow_html, generate_workflow_json
-from .workflow_runtime import WorkflowRunStore, compact_workflow_result
+from .workflow_io import PROJECT_V2_SCHEMA, PROJECT_V3_SCHEMA, workflow_catalog
 from .workflow_privacy import mask_error_payload, redact
+from .workbench.application import WorkflowApplication
+from .workbench.registry import builtin_workflow_registry
+from .workbench.runtime import RunCache
 
 WEB_ROOT = Path(__file__).with_name("web") / "dist"
 STATIC_FILES = {
@@ -25,14 +27,6 @@ STATIC_FILES = {
     "/assets/workbench.css": ("assets/workbench.css", "text/css; charset=utf-8"),
     "/assets/workbench.js": ("assets/workbench.js", "text/javascript; charset=utf-8"),
 }
-RUN_STORE = WorkflowRunStore(max_runs=16)
-PREVIEW_CACHE = WorkflowRunStore(max_runs=16, prefix="preview-")
-
-
-def cached_result(run_id: str) -> dict:
-    """Read a preview or a retained batch without changing the other cache's recency."""
-    store = PREVIEW_CACHE if run_id.startswith("preview-") else RUN_STORE
-    return store.get(run_id).result
 
 
 def browser_formulas(result: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
@@ -102,14 +96,27 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if getattr(self.server, "_plugin_registry_key", None) != cache_key:
             nodes = builtin_node_registry()
             strategies = builtin_strategy_registry()
+            registry = builtin_workflow_registry(nodes, strategies)
             for record in plugins:
                 target = record.get("module") or record.get("path")
                 if target:
-                    load_plugin_module(str(target), nodes, strategies)
+                    load_plugin_module(str(target), nodes, strategies, registry)
+            self.server._plugin_workflow_registry = registry
             self.server._plugin_registry_key = cache_key
             self.server._plugin_node_registry = nodes
             self.server._plugin_strategy_registry = strategies
         return self.server._plugin_node_registry, self.server._plugin_strategy_registry
+
+    def application(self) -> WorkflowApplication:
+        """Use a listener-local cache and the registries supplied by the current plugin set."""
+        nodes, strategies = self.registries()
+        registry = getattr(self.server, "workflow_registry", None)
+        if registry is None and nodes is not None and nodes is getattr(self.server, "_plugin_node_registry", None):
+            registry = self.server._plugin_workflow_registry
+        if registry is None:
+            registry = builtin_workflow_registry(nodes, strategies)
+        cache = vars(self.server).setdefault("_workflow_cache", RunCache())
+        return WorkflowApplication(registry, cache)
 
     def do_GET(self) -> None:
         """Serve the workbench, schema and example."""
@@ -121,11 +128,20 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.respond_json(200, PROJECT_SCHEMA)
         elif path == "/api/schema/v2":
             self.respond_json(200, PROJECT_V2_SCHEMA)
+        elif path == "/api/schema/v3":
+            self.respond_json(200, PROJECT_V3_SCHEMA)
         elif path == "/api/workflows":
+            if parse_qs(urlsplit(self.path).query).get("api_version") == ["5"]:
+                catalog = self.application().registry.catalog()
+                catalog["plugins"] = redact(getattr(self.server, "workflow_plugins", []))
+                self.respond_json(200, catalog)
+                return
             nodes, strategies = self.registries()
             catalog = workflow_catalog(nodes, strategies)
             catalog["plugins"] = getattr(self.server, "workflow_plugins", [])
-            self.respond_json(200, redact(catalog))
+            # Catalog paths are schema addresses generated from the public preset.
+            parameters = catalog.pop("parameter_catalog")
+            self.respond_json(200, {**redact(catalog), "api_version": 4, "parameter_catalog": parameters})
         elif path == "/api/example":
             self.respond(200, "application/json; charset=utf-8", DEMO_PATH.read_bytes())
         elif path in STATIC_FILES:
@@ -154,101 +170,64 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path not in {"/api/open", "/api/validate", "/api/calculate", "/api/import", "/api/import-solar", "/api/export",
+                        "/api/aircraft/blank", "/api/aircraft/derive", "/api/aircraft/resolve",
+                        "/api/workflow/catalog", "/api/workflow/resolve",
+                        "/api/workflow/parameters/export", "/api/workflow/parameters/import",
                         "/api/workflow/validate", "/api/workflow/plan", "/api/workflow/calculate", "/api/workflow/trace", "/api/workflow/export"}:
             self.respond_json(404, {"error": "Unknown route."})
             return
         data: dict[str, Any] = {}
         try:
             data = self.request_json()
+            if path.startswith("/api/aircraft/"):
+                from .domains.thermal_cabin.vnext import (
+                    blank_aircraft_project, derive_from_baseline, resolve_aircraft_project, standard_materials,
+                )
+
+                if path == "/api/aircraft/resolve":
+                    project = data.get("project")
+                    if not isinstance(project, dict):
+                        raise InputError("请提供飞机工程")
+                    self.respond_json(200, resolve_aircraft_project(project))
+                    return
+                project = (blank_aircraft_project(data.get("name")) if path == "/api/aircraft/blank"
+                           else derive_from_baseline(data.get("baseline_id"), data.get("name"), data.get("source_project")))
+                self.respond_json(200, {"project": project, "materials": standard_materials()})
+                return
             if path == "/api/open":
                 if not isinstance(data.get("text"), str):
                     raise InputError("Project import expects a JSON text field named text")
                 nodes, _ = self.registries()
-                self.respond_json(200, {"project": load_project(data["text"], node_registry=nodes)})
+                self.respond_json(200, {"project": load_project(data["text"], node_registry=nodes,
+                                                             workflow_registry=self.application().registry)})
                 return
             project = data.get("project")
-            if path in {"/api/workflow/validate", "/api/workflow/plan", "/api/workflow/calculate"}:
-                if not isinstance(project, dict):
-                    raise InputError("工作流请求需要 project 工程对象")
-                nodes, strategies = self.registries()
-                workflow = data.get("workflow")
-                if workflow is None:
-                    workflow = effective_workflow(project, node_registry=nodes)
-                if not isinstance(workflow, dict):
-                    raise InputError("workflow 必须为对象")
-                single = data.get("single_case_only", False)
-                if type(single) is not bool:
-                    raise InputError("single_case_only 必须为布尔值")
-                scope = data.get("scenario_set_id"), data.get("scenario_id")
-                if path == "/api/workflow/calculate":
-                    result = calculate_workflow(
-                        project, workflow, *scope, data.get("compare_strategies"),
-                        single_case_only=single, node_registry=nodes, strategy_registry=strategies,
-                    )
-                    store = PREVIEW_CACHE if single else RUN_STORE
-                    run_id = store.put(project, workflow, result, transfer=True)
-                    self.respond_json(200, compact_workflow_result(result, run_id))
+            if path.startswith("/api/workflow/"):
+                app = self.application()
+                action = path.removeprefix("/api/workflow/")
+                if action.startswith("parameters/"):
+                    response = app.parameters(data, importing=action == "parameters/import")
+                elif action in ("validate", "plan"):
+                    response = app.plan(data, validate_only=action == "validate")
+                elif action == "calculate":
+                    response = app.calculate(data, retain=True)
                 else:
-                    report = workflow_plan(
-                        project, workflow, *scope, single_case_only=single,
-                        node_registry=nodes, strategy_registry=strategies,
-                    )
-                    if path == "/api/workflow/validate":
-                        report.pop("plan")
-                    self.respond_json(200, redact(report))
-                return
-            if path == "/api/workflow/trace":
-                if data.get("run_id") is not None:
-                    result = cached_result(str(data["run_id"]))
-                elif isinstance(data.get("result"), dict):
-                    result = redact(data["result"])
-                elif isinstance(data.get("project"), dict):
-                    project_for_trace = data["project"]
-                    nodes, strategies = self.registries()
-                    workflow_for_trace = data.get("workflow") or effective_workflow(project_for_trace, node_registry=nodes)
-                    result = calculate_workflow(
-                        project_for_trace, workflow_for_trace, data.get("scenario_set_id"), data.get("scenario_id"),
-                        node_registry=nodes, strategy_registry=strategies,
-                    )
+                    response = {"trace": app.trace, "export": app.export, "catalog": app.catalog,
+                                "resolve": app.resolve}[action](data)
+                if isinstance(response, tuple):
+                    name, media, content = response
+                    self.respond(200, media, content, download=name)
                 else:
-                    raise InputError("workflow trace expects run_id or project")
-                node_id = data.get("node_id")
-                if not isinstance(node_id, str):
-                    raise InputError("workflow trace expects node_id")
-                self.respond_json(200, workflow_trace(result, node_id, data.get("scenario_id")))
-                return
-            if path == "/api/workflow/export":
-                if data.get("run_id") is not None:
-                    result = cached_result(str(data["run_id"]))
-                elif isinstance(data.get("result"), dict):
-                    result = redact(data["result"])
-                elif isinstance(data.get("project"), dict):
-                    project_for_export = data["project"]
-                    nodes, strategies = self.registries()
-                    workflow_for_export = data.get("workflow") or effective_workflow(project_for_export, node_registry=nodes)
-                    result = calculate_workflow(
-                        project_for_export, workflow_for_export, data.get("scenario_set_id"), data.get("scenario_id"),
-                        node_registry=nodes, strategy_registry=strategies,
-                    )
-                else:
-                    raise InputError("workflow export expects run_id or project")
-                kind = data.get("format", data.get("kind", ""))
-                if data.get("scenario_id") is not None:
-                    result = select_result_case(result, str(data["scenario_id"]))
-                names = {
-                    "docx": ("thermal-load-report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", generate_workflow_docx),
-                    "html": ("thermal-load-calculation.html", "text/html; charset=utf-8", generate_workflow_html),
-                    "csv": ("thermal-load-results.csv", "text/csv; charset=utf-8", generate_workflow_csv),
-                    "json": ("workflow-result.json", "application/json; charset=utf-8", generate_workflow_json),
-                }
-                if kind not in names:
-                    raise InputError(f"Unknown workflow export format {kind!r}")
-                name, media, renderer = names[kind]
-                content = renderer(result)
-                self.respond(200, media, content, download=name)
+                    if action in ("validate", "plan", "resolve") and isinstance(project, dict) and (
+                            project.get("domain_id") == "thermal_cabin" and project.get("model", {}).get("model_version") == "vnext-1"):
+                        for section in (response, response.get("plan", {})):
+                            for diagnostic in section.get("diagnostics", []):
+                                if "field_path" in diagnostic:
+                                    diagnostic["path"] = diagnostic.pop("field_path")
+                    self.respond_json(200, response)
                 return
             if path == "/api/validate":
-                validate_project(project)
+                validate_project(project, node_registry=self.registries()[0], workflow_registry=self.application().registry)
                 self.respond_json(200, {"valid": True})
                 return
             if path == "/api/import":
@@ -291,27 +270,28 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.respond_json(422, mask_error_payload(response, wf_ctx))
 
 
-def _bind_server(port: int) -> ThreadingHTTPServer:
-    """Bind the loopback HTTP server, falling back cleanly when a port is reserved or busy."""
-    candidates = [port] if port == 0 else [port, 18765, 28765, 0]
-    last_error: OSError | None = None
-    for candidate in candidates:
+class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
+    """Reserve one loopback address exclusively, including on Windows."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        """Set Windows exclusivity before binding and explain explicit port conflicts."""
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        port = self.server_address[1]
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", candidate), WorkbenchHandler)
+            super().server_bind()
         except OSError as error:
-            last_error = error
-            continue
-        if port != 0 and candidate != port:
-            print(f"Port {port} unavailable ({error_text(last_error)}); switched to port {server.server_port}.", flush=True)
-        return server
-    raise last_error or OSError(f"Unable to bind loopback port {port}")
+            code = getattr(error, "winerror", None) or error.errno
+            if not port or code not in (errno.EADDRINUSE, 10048, 10013):
+                raise
+            raise OSError(error.errno, f"端口 {port} 已被占用或保留，无法启动工作台。{error}") from error
 
 
-def error_text(error: OSError | None) -> str:
-    """Format an OS bind error concisely for console diagnostics."""
-    if error is None:
-        return "in use"
-    return getattr(error, "strerror", None) or str(error)
+def _bind_server(port: int) -> ExclusiveThreadingHTTPServer:
+    """Bind exactly the requested port, leaving allocation to the OS only for zero."""
+    return ExclusiveThreadingHTTPServer(("127.0.0.1", port), WorkbenchHandler)
 
 
 def serve(port: int, browser: bool = True, plugin_modules: list[str] | None = None) -> None:
@@ -321,7 +301,8 @@ def serve(port: int, browser: bool = True, plugin_modules: list[str] | None = No
     with _bind_server(port) as server:
         nodes = builtin_node_registry()
         strategies = builtin_strategy_registry()
-        server.workflow_plugins = [load_plugin_module(module, nodes, strategies) for module in (plugin_modules or [])]
+        server.workflow_registry = builtin_workflow_registry(nodes, strategies)
+        server.workflow_plugins = [load_plugin_module(module, nodes, strategies, server.workflow_registry) for module in (plugin_modules or [])]
         server.node_registry = nodes
         server.strategy_registry = strategies
         url = f"http://127.0.0.1:{server.server_port}/"
