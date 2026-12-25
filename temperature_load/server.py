@@ -170,6 +170,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path not in {"/api/open", "/api/validate", "/api/calculate", "/api/import", "/api/import-solar", "/api/export",
+                        "/api/aircraft/blank", "/api/aircraft/derive", "/api/aircraft/resolve",
                         "/api/workflow/catalog", "/api/workflow/resolve",
                         "/api/workflow/parameters/export", "/api/workflow/parameters/import",
                         "/api/workflow/validate", "/api/workflow/plan", "/api/workflow/calculate", "/api/workflow/trace", "/api/workflow/export"}:
@@ -178,6 +179,21 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         data: dict[str, Any] = {}
         try:
             data = self.request_json()
+            if path.startswith("/api/aircraft/"):
+                from .domains.thermal_cabin.vnext import (
+                    blank_aircraft_project, derive_from_baseline, resolve_aircraft_project, standard_materials,
+                )
+
+                if path == "/api/aircraft/resolve":
+                    project = data.get("project")
+                    if not isinstance(project, dict):
+                        raise InputError("请提供飞机工程")
+                    self.respond_json(200, resolve_aircraft_project(project))
+                    return
+                project = (blank_aircraft_project(data.get("name")) if path == "/api/aircraft/blank"
+                           else derive_from_baseline(data.get("baseline_id"), data.get("name"), data.get("source_project")))
+                self.respond_json(200, {"project": project, "materials": standard_materials()})
+                return
             if path == "/api/open":
                 if not isinstance(data.get("text"), str):
                     raise InputError("Project import expects a JSON text field named text")
@@ -202,6 +218,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     name, media, content = response
                     self.respond(200, media, content, download=name)
                 else:
+                    if action in ("validate", "plan", "resolve") and isinstance(project, dict) and (
+                            project.get("domain_id") == "thermal_cabin" and project.get("model", {}).get("model_version") == "vnext-1"):
+                        for section in (response, response.get("plan", {})):
+                            for diagnostic in section.get("diagnostics", []):
+                                if "field_path" in diagnostic:
+                                    diagnostic["path"] = diagnostic.pop("field_path")
                     self.respond_json(200, response)
                 return
             if path == "/api/validate":

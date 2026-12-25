@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import isfinite, sqrt, tanh
 from typing import Any
 
-from ...handoff import air_h, radiative_h
+from ...handoff import _floor_result, air_h, radiative_h
+from ...project_io import InputError
+from ...workflow_parameters import DEFAULTS
+from ...workbench.contracts import Row
 from .entities import FloorEntity
 
 
@@ -26,10 +29,24 @@ class FloorResult:
     diagnostics: tuple[str, ...] = ()
     converged: bool = True
     balance_residual_w: float = 0.0
+    panel_w: float | None = None
+    beam_w: float = 0.0
+    cavity_temp_c: float | None = None
+
+    @property
+    def total_w(self) -> float:
+        """Return the signed sum of both floor channels."""
+        return self.heat_w
+
+    @property
+    def effective_u_w_m2_k(self) -> float:
+        """Expose the resulting whole-floor coefficient separately from beam perimeter."""
+        return self.u_w_m2_k
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the floor result."""
-        return asdict(self)
+        return {**asdict(self), "panel_w": self.heat_w - self.beam_w if self.panel_w is None else self.panel_w,
+                "total_w": self.total_w, "effective_u_w_m2_k": self.effective_u_w_m2_k}
 
     def __getitem__(self, key: str) -> Any:
         """Provide mapping-style access for UI and report adapters."""
@@ -81,6 +98,7 @@ def _solve_textbook_beam_fin(
     t_a_k = lower_bay_c + 273.15
 
     def evaluate(t_as: float) -> tuple[float, float, float, float, float, float, float]:
+        """Evaluate the cavity residual and the three fin-area heat fractions."""
         t_as_k = max(1.0, t_as + 273.15)
         h_as = _cavity_conductance(cavity_thickness_m, t_as, cabin_c, emissivity)
         k_c_as = 1.0 / (1.0 / max(h_cabin, 1e-12) + carpet_r + 1.0 / h_as)
@@ -159,6 +177,68 @@ def _solve_textbook_beam_fin(
     return phi_b1, phi_b2, converged, final_res, tuple(iterations), tuple(diagnostics)
 
 
+def _aircraft_floor(floor: FloorEntity, spec: Row, skin_c: float, cabin_c: float, lower_c: float,
+                    h: float, outside_h: float, cavity: float, emissivity: float) -> FloorResult:
+    """Solve the selected segment floor with its actual lower-side boundary and layer resistances."""
+    from .vnext.schema import BEAM_FIELDS, finite
+
+    area = floor.area_m2
+    delta = lower_c - cabin_c
+    if floor.model == "specified_u":
+        coefficient = spec.get("specified_u_w_m2_k")
+        if not finite(coefficient) or coefficient <= 0:
+            raise InputError(f"{floor.id}.specified_u_w_m2_k 必须为正数")
+        return FloorResult(floor.id, floor.model, True, "solved", area * coefficient * delta,
+                           coefficient, area, (), diagnostics=("specified_u",))
+    if floor.model == "handoff_wingbox":
+        wing = spec["wingbox"]
+        deck, ceiling, insulation = spec["deck"], spec["ceiling"], spec["insulation"]
+        params = replace(DEFAULTS, floor=replace(DEFAULTS.floor,
+            **{k: wing[k] for k in ("length_m", "beam_count", "beam_height_m", "beam_thickness_m",
+                                     "beam_spacing_m", "cavity_count", "outside_h_w_m2_k")},
+            width_m=area / wing["length_m"], plate_thickness_m=deck["thickness_m"], plate_lambda=deck["conductivity_w_m_k"]),
+            wall=replace(DEFAULTS.wall, skin_thickness_m=ceiling["thickness_m"], skin_lambda=ceiling["conductivity_w_m_k"]),
+            convection=replace(DEFAULTS.convection, inside_convection_w_m2_k=h,
+                               wingbox_effective_emissivity=wing["effective_emissivity"]))
+        result = _floor_result(lower_c, cabin_c, insulation["thickness_m"], conductivity=insulation["conductivity_w_m_k"],
+                               params=params)
+        panel, beam = result["bay_heat_w"], result["fin_heat_w"]
+        iterations = tuple(result["iterations"])
+        converged = iterations[-1]["accepted"]
+        cavity_c = result["panel_c"]
+        residual = abs((lower_c - cavity_c) * area / result["r_ext"] - panel - beam)
+        used = ("beam_count", "beam_thickness_m", "beam_height_m")
+        diagnostics = ("handoff_wingbox",)
+    else:
+        beam_data = spec.get("beam", {})
+        for key in ("count", *BEAM_FIELDS):
+            value = beam_data.get(key)
+            if not finite(value) or value <= 0 or (key == "count" and type(value) is not int):
+                raise InputError(f"{floor.id}.beam.{key} 必须为正数")
+
+        def resistance(key: str) -> float:
+            """Use only layers switched on in this floor section."""
+            layer = spec[key]
+            return layer["thickness_m"] / layer["conductivity_w_m_k"] if layer["enabled"] else 0.
+
+        count = beam_data["count"]
+        # Solve one of N identical bays. Its share of panel area and fin are both counted once.
+        panel, beam, converged, residual, iterations, diagnostics = _solve_textbook_beam_fin(
+            skin_c, cabin_c, lower_c, h_cabin=h, h_lower=outside_h, cavity_thickness_m=cavity,
+            emissivity=emissivity, u_m=beam_data["perimeter_m"], length_m=beam_data["fin_length_m"],
+            conductivity_w_m_k=beam_data["conductivity_w_m_k"], a1_m2=beam_data["top_area_m2"],
+            a2_m2=beam_data["bottom_area_m2"], a3_m2=beam_data["side_area_m2"], a4_m2=beam_data["conduction_area_m2"],
+            panel_area_m2=area / count, carpet_r=resistance("deck") + resistance("felt"),
+            insulation_r=resistance("ceiling") + resistance("insulation"), tolerance_w=1e-7 / count, tolerance_c=1e-11)
+        panel, beam, residual = panel * count, beam * count, residual * count
+        cavity_c = iterations[-1]["t_as_c"] if iterations else None
+        used = BEAM_FIELDS
+    total = panel + beam
+    return FloorResult(floor.id, floor.model, True, "solved" if converged else "unconverged", total,
+                       total / (area * delta) if delta else 0., area, used, iterations, diagnostics,
+                       converged, residual, panel, beam, cavity_c)
+
+
 def solve_floor(
     floor: FloorEntity,
     ambient_temperature_c: float,
@@ -169,6 +249,7 @@ def solve_floor(
     cavity_thickness_m: float = 0.15,
     lower_bay_temperature_c: float | None = None,
     emissivity: float = 0.5,
+    aircraft_floor: Row | None = None,
 ) -> FloorResult:
     """Solve a gated floor using one of the supported model identifiers."""
     if not floor.floor_active:
@@ -181,6 +262,10 @@ def solve_floor(
     if area <= 0.0:
         return FloorResult(floor.id, floor.model, True, "skipped", 0.0, 0.0, 0.0, (), diagnostics=("zero_floor_area",))
     delta = ambient_temperature_c - cabin_temperature_c
+    if floor.model in {"specified_u", "layered_beam", "handoff_wingbox"}:
+        lower_c = ambient_temperature_c if lower_bay_temperature_c is None else lower_bay_temperature_c
+        return _aircraft_floor(floor, aircraft_floor or {}, ambient_temperature_c, cabin_temperature_c, lower_c,
+                               inside_h_w_m2_k, outside_h_w_m2_k, cavity_thickness_m, emissivity)
     if floor.model == "specified_u_v1":
         specified_u = floor.beam_u if floor.beam_u is not None else floor.u
         if specified_u is None or not isfinite(specified_u) or specified_u < 0:
@@ -245,6 +330,7 @@ def solve_floor(
         return FloorResult(
             floor.id, floor.model, True, status, q if converged and isfinite(q) else 0.0, u_eff, area,
             used, iterations=iterations, diagnostics=diagnostics, converged=converged, balance_residual_w=residual_w,
+            panel_w=phi_b1, beam_w=phi_b2, cavity_temp_c=iterations[-1]["t_as_c"] if iterations else None,
         )
     if floor.model == "layered_floor_v1" and beam_u is not None:
         if not isfinite(beam_u) or beam_u < 0:
@@ -266,7 +352,8 @@ def solve_floor(
     q = panel_area * delta / max(base_r, 1e-12) + beam_area * delta / max(beam_r, 1e-12)
     u = 0.0 if area <= 0 else q / (area * delta) if delta else 0.0
     return FloorResult(floor.id, floor.model, True, "solved", q, u, area,
-                       tuple(dict.fromkeys(active_fields)), diagnostics=("parallel_beam_and_panel_paths",))
+                       tuple(dict.fromkeys(active_fields)), diagnostics=("parallel_beam_and_panel_paths",),
+                       beam_w=beam_area * delta / max(beam_r, 1e-12))
 
 
 def solve_floors(

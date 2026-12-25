@@ -12,6 +12,9 @@ from ...workbench.runtime import run_cases, selected_cases
 from ...workflow import NodeSpec, PortSpec, StrategyRegistry, StrategySlot, WorkflowDefinition, edge_endpoints
 
 INTERFACE = "wall.transfer"
+SCENARIO_COMPATIBILITY = {"domain_id": "equipment_bay", "required_fields": ["ambient_c", "target_c"],
+                          "accepts_domains": ["equipment_bay"]}
+PORT_LABELS = {"delta_t_k": "内外温差", "wall_w": "壁面换热", "equipment_w": "设备散热", "total_w": "净热负荷"}
 LAYERED = "layered_resistance"
 SPECIFIED = "specified_u"
 AREA = FieldSchema("area_m2", "换热面积", FieldBinding("model", "area_m2"), "m²", min=1e-12)
@@ -27,6 +30,16 @@ def number(row: Row, key: str, low: float = 1e-12, high: float = float("inf")) -
     if type(value) not in (float, int) or not isfinite(value) or not low <= value <= high:
         raise InputError(f"{row.get('id', 'model')}.{key} must be finite in [{low}, {high}], got {value!r}")
     return float(value)
+
+
+def _temperatures(scenario: Row) -> tuple[float, float]:
+    """Require physical enclosure temperatures for both stored and ad hoc cases."""
+    if scenario.get("domain_id", "equipment_bay") != "equipment_bay":
+        raise InputError("工况与设备舱换热域不兼容，请使用设备舱工况")
+    for key, label in (("ambient_c", "环境温度"), ("target_c", "目标温度")):
+        if scenario.get(key) is None:
+            raise InputError(f"设备舱工况 {scenario.get('id', '')!r} 缺少{label}（{key}）")
+    return number(scenario, "ambient_c", -273.15), number(scenario, "target_c", -273.15)
 
 
 def entities(model: Row, key: str) -> list[Row]:
@@ -74,7 +87,11 @@ def node_catalog(registry: StrategyRegistry) -> list[Row]:
              NodeSpec("bay.wall", "壁面换热", "wall", "wall", (delta,), (wall,), (slot,)),
              NodeSpec("bay.power", "设备功率", "power", "equipment", outputs=(power,)),
              NodeSpec("bay.balance", "热平衡", "loads", "total", (wall, power), (total,)))
-    return [spec.to_dict() for spec in specs]
+    catalog = [spec.to_dict() for spec in specs]
+    for spec in catalog:
+        for port in [*spec["inputs"], *spec["outputs"]]:
+            port["label"] = PORT_LABELS[port["name"]]
+    return catalog
 
 
 def summarize(cases: list[Row]) -> Row:
@@ -127,10 +144,16 @@ class EquipmentBayRun:
         self._private_devices = {d["id"] for d in devices if _is_private_item(d)}
         self.powers = {d["id"]: number(d, "power_w", 0) * number(d, "duty_factor", 0, 1) for d in devices}
         self.power = fsum(self.powers.values())
+        if self._power_private or self._private_devices:
+            self.device_loads = [("equipment", "设备散热合计", self.power)]
+        else:
+            self.device_loads = [(f"device:{d['id']}", d.get("name") or f"设备 {i}", self.powers[d["id"]])
+                                 for i, d in enumerate(devices, 1)]
         for group in project["scenario_sets"]:
+            if group.get("domain_id", "equipment_bay") != "equipment_bay":
+                raise InputError("工况组与设备舱换热域不兼容")
             for row in group["scenarios"]:
-                for key in ("ambient_c", "target_c"):
-                    number(row, key, -273.15)
+                _temperatures(row)
 
     def coefficient(self, strategy: str) -> float:
         """Resolve and validate only the inputs required by the selected method."""
@@ -170,51 +193,69 @@ class EquipmentBayRun:
 
     def execute_case(self, scenario: Row) -> Row:
         """Evaluate signed flux and emit a typed MathML trace for every node."""
-        delta = scenario["ambient_c"] - scenario["target_c"]
+        ambient, target = _temperatures(scenario)
+        delta = ambient - target
         wall = self.area * self.u * delta
         total = fsum((wall, self.power))
         if not isfinite(total):
-            raise InputError(f"Nonfinite heat balance in {scenario['id']!r}")
+            raise InputError(f"设备舱工况 {scenario['id']!r} 的热平衡结果不是有限数")
         traces = {}
-        def trace(kind: str, formula: str, inputs: list[Row], value: float) -> None:
-            """Link public substitutions and output units to a graph instance."""
+
+        def item(name: str, label: str, symbol: str, value: float, unit: str = "W") -> Row:
+            """Link an engineering symbol and display label to a numeric input."""
+            return {"name": name, "label": label, "symbol": symbol, "value": value, "unit": unit}
+
+        def trace(kind: str, formula: str, inputs: list[Row], symbol: str, value: float) -> Row:
+            """Publish the typed port with the same substitutions used for the calculation."""
             node_id = self.nodes[kind]["id"]
             spec = self.specs[kind]
-            port = spec["outputs"][0]
-            traces[node_id] = {"node_id": node_id, "node_type": kind, "title": spec["title"], "status": "passed",
-                               "formula_text": formula, "formula_mathml": mathml(formula), "substitutions": inputs,
-                               "inputs": inputs, "outputs": [{**port, "value": value}], "iterations": []}
+            output = {**spec["outputs"][0], "symbol": symbol, "value": value}
+            traces[node_id] = {
+                "node_id": node_id, "node_type": kind, "title": spec["title"], "status": "passed",
+                "formula_text": formula, "formula_mathml": mathml(formula),
+                "inputs": inputs, "inputs_grouped": [{"group": spec["title"], "items": inputs}],
+                "symbols": [{"symbol": term["symbol"], "description": term["label"], "unit": term["unit"]}
+                            for term in [*inputs, output]],
+                "substitutions": [{key: term[key] for key in ("symbol", "label", "value", "unit")} for term in inputs],
+                "outputs": [output], "iterations": [],
+            }
+            return output
 
-        trace("bay.scenario", "ΔT = T_o - T_i", [
-            {"name": "T_o", "value": scenario["ambient_c"], "unit": "°C"},
-            {"name": "T_i", "value": scenario["target_c"], "unit": "°C"},
-        ], delta)
-        if self._power_private:
-            power_inputs: list[Row] = [{"name": "P_devices", "visibility": "redacted"}]
-        else:
-            power_inputs = [
-                {"name": key, "value": value, "unit": "W"}
-                for key, value in self.powers.items()
-                if key not in self._private_devices
-            ]
-            if self._private_devices:
-                power_inputs.append({"name": "redacted_devices", "visibility": "redacted"})
-        trace("bay.power", "P = Σ P_j d_j", power_inputs, self.power)
-        wall_inputs: list[Row] = [
-            {"name": "U", "visibility": "redacted"} if self._wall_private else {"name": "U", "value": self.u, "unit": "W/(m² K)"},
-            {"name": "A", "value": self.area, "unit": "m²"},
-            {"name": "ΔT", "value": delta, "unit": "K"},
-        ]
-        trace("bay.wall", "Q = U A ΔT", wall_inputs, wall)
-        trace("bay.balance", "Q_t = Q + P", [
-            {"name": "Q", "value": wall, "unit": "W"},
-            {"name": "P", "value": self.power, "unit": "W"},
-        ], total)
+        difference = trace("bay.scenario", r"\Delta T = T_{\mathrm{amb}} - T_{\mathrm{set}}", [
+            item("ambient_c", "环境温度", r"T_{\mathrm{amb}}", ambient, "°C"),
+            item("target_c", "目标温度", r"T_{\mathrm{set}}", target, "°C"),
+        ], r"\Delta T", delta)
+        power_inputs = [item(key, label, f"P_{{{i}}}", value)
+                        for i, (key, label, value) in enumerate(self.device_loads, 1)]
+        power = trace("bay.power", r"Q_{\mathrm{dev}} = \sum_j P_j",
+                      power_inputs or [item("count", "设备数量", "N", 0, "")], r"Q_{\mathrm{dev}}", self.power)
+        wall_inputs = [item("area_m2", "换热面积", "A", self.area, "m²"), difference]
+        if not self._wall_private:
+            wall_inputs.insert(0, item("u_w_m2_k", "传热系数", "U", self.u, "W/(m² K)"))
+        transfer = trace("bay.wall", r"Q_{\mathrm{wall}} = U A \Delta T", wall_inputs, r"Q_{\mathrm{wall}}", wall)
+        trace("bay.balance", r"Q_{\mathrm{total}} = Q_{\mathrm{wall}} + Q_{\mathrm{dev}}",
+              [transfer, power], r"Q_{\mathrm{total}}", total)
+
+        def source(key: str, kind: str, label: str, value: float) -> Row:
+            """Bind each heat source to its real graph instance and the controlled volume."""
+            return {"id": key, "node_id": self.nodes[kind]["id"], "port": self.specs[kind]["outputs"][0]["name"],
+                    "label": label, "category": "wall" if kind == "bay.wall" else "equipment",
+                    "by_zone": {"enclosure": value}, "total_w": value, "status": "passed"}
+
+        zone = {"id": "enclosure", "key": "enclosure", "label": "设备舱", "order": 0, "total_w": total}
+        sources = [source("wall", "bay.wall", "壁面换热", wall)]
+        sources.extend(source(key, "bay.power", label, value) for key, label, value in self.device_loads)
+        incoming = fsum(row["total_w"] for row in sources)
+        residual = incoming - total
+        sankey = {"schema_version": 1, "zones": [zone], "targets": [dict(zone)], "sources": sources,
+                  "transfers": [], "excluded": [],
+                  "balance": {"input_w": incoming, "output_w": total, "residual_w": residual,
+                              "tolerance_w": 1e-4, "passed": abs(residual) <= 1e-4}}
         return {"scenario_id": scenario["id"], "label": scenario.get("label", scenario["id"]),
-                "ambient_c": scenario["ambient_c"], "target_c": scenario["target_c"], "delta_t_k": delta,
+                "ambient_c": ambient, "target_c": target, "delta_t_k": delta,
                 **({} if self._wall_private else {"u_w_m2_k": self.u}),
                 "wall_w": wall, "equipment_w": self.power, "total_w": total,
-                "status": "passed", "node_traces": traces}
+                "status": "passed", "node_traces": traces, "sankey": sankey}
 
     def compare_case(self, scenario: Row, request: Row | None, active: Row) -> Row | None:
         """Hold device duty and both temperatures fixed while replacing the wall."""

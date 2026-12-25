@@ -56,6 +56,14 @@ class WorkflowRunStore:
             return self._runs[run_id]
 
 
+def compact_case(case: Mapping[str, Any], omit: set[str]) -> dict[str, Any]:
+    """Omit bulky histories from list rows without modifying the retained case."""
+    row = {key: value for key, value in case.items() if key not in omit}
+    if "transient_series" in row:
+        row["transient_series"] = {k: v for k, v in row["transient_series"].items() if k != "points"}
+    return row
+
+
 def compact_workflow_result(result: Mapping[str, Any], run_id: str) -> dict[str, Any]:
     """Project a read-only view for immediate serialization, copying no iteration histories."""
     detail = None
@@ -63,7 +71,7 @@ def compact_workflow_result(result: Mapping[str, Any], run_id: str) -> dict[str,
     omit = {"node_traces", "segments", "workflow_node_states", "workflow_strategies", "zones",
             "detail_breakdown", "physical_outputs", "excluded", "final_totals"}
     for case in result["cases"]:
-        summary = {key: value for key, value in case.items() if key not in omit}
+        summary = compact_case(case, omit)
         overlay = case.get("graph_overlay", {})
         summary["graph_overlay"] = {k: v for k, v in overlay.items() if k != "sankey"}
         summary["sankey"] = case.get("sankey", {})
@@ -71,6 +79,8 @@ def compact_workflow_result(result: Mapping[str, Any], run_id: str) -> dict[str,
         if case["scenario_id"] == result["active_case_id"]:
             detail = {**summary, "node_traces": case.get("node_traces", {}),
                       "segments": [{k: v for k, v in row.items() if k != "traces"} for row in case.get("segments", [])]}
+            if "transient_series" in case:
+                detail["transient_series"] = case["transient_series"]
             if "zones" in case:
                 detail["zones"] = case["zones"]
     fields = ("schema_version", "workflow_id", "workflow_version", "project_hash", "scenario_set_id",

@@ -4,7 +4,8 @@ from ...project_io import InputError
 from ...workbench.contracts import Download, FieldBinding, Row
 from ...workbench.exports import MEDIA
 from ...workflow import NodeRegistry, StrategyRegistry
-from ...workflow_io import workflow_catalog
+from ...workflow_application import HANDOFF_WORKFLOW_ID
+from ...workflow_io import catalog_text, workflow_catalog
 from ...workflow_parameters import (
     export_parameters_csv, export_parameters_json, import_parameters_csv, import_parameters_json,
 )
@@ -36,8 +37,14 @@ def historical_catalog(workflow_id: str, nodes: NodeRegistry | None, strategies:
     """Retain the existing editor preset while publishing structured v5 metadata."""
     catalog = workflow_catalog(nodes, strategies)
     preset = next(item for item in catalog["presets"] if item["id"] == workflow_id)
+    preset["catalog_role"] = "aircraft_baseline" if workflow_id == HANDOFF_WORKFLOW_ID else "legacy"
+    # Enriched nodes share the catalog slots. Keep the v4 registry's original reference strings intact.
+    for node in catalog["node_catalog"]:
+        for slot in node["strategy_slots"]:
+            for strategy in slot["strategies"]:
+                strategy["source"] = catalog_text(strategy["source"])
     metadata = {"presets": [preset], "node_catalog": catalog["node_catalog"], "entity_schemas": [],
-                "view_projection": view_projection()}
+                "view_projection": view_projection(include_dependencies=preset["schema_version"] == 2)}
     if preset["schema_version"] == 2:
         metadata["physics_profile"] = HANDOFF
         metadata["parameter_catalog"] = structured_parameters(catalog["parameter_catalog"])

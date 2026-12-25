@@ -6,13 +6,19 @@ import csv
 import io
 import json
 import zipfile
-from dataclasses import asdict, dataclass
-from math import isfinite
+from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
+from math import fsum, isfinite
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from ...handoff import fin_efficiency
+from ...handoff import air_h, fin_efficiency, flight_skin, ground_skin, radiative_h, solar_flux, solar_vector
+from ...workflow_parameters import ConvectionEmissivityParams
+from ...project_io import InputError
+from ...workbench.contracts import Row
+from . import ch3_physics as physics, ch3_transient as transient
 from .entities import ParametricCabinModel
+from .physics_options import normalize_physics_options
 from .floor import solve_floor
 from .gap_solver import solve_gap_stack
 from .geometry import (
@@ -21,6 +27,9 @@ from .geometry import (
 )
 from .layers import LayerStack
 from .partitions import solve_partitions
+from .vnext import CompiledAircraft
+from .vnext.resolver import _section
+from .vnext.schema import Checks, finite
 
 
 def _value(scenario: Any, name: str, default: Any) -> Any:
@@ -30,9 +39,15 @@ def _value(scenario: Any, name: str, default: Any) -> Any:
     return getattr(scenario, name, default)
 
 
-def _outer_boundary_temperature_c(scenario: Any, ambient_c: float) -> tuple[float, str]:
+def _outer_boundary_temperature_c(scenario: Any) -> tuple[float, str]:
     """Resolve outer wall boundary temperature, accounting for aerodynamic recovery."""
+    if _value(scenario, "domain_id", "thermal_cabin") != "thermal_cabin" or _value(scenario, "target_c", None) is not None:
+        raise InputError("工况与座舱热载荷域不兼容，请使用座舱工况")
     explicit_skin = _value(scenario, "skin_c", _value(scenario, "skin_temperature_c", None))
+    ambient_c = _value(scenario, "ambient_temperature_c", _value(scenario, "ambient_c", None))
+    boundary = explicit_skin if explicit_skin is not None else ambient_c
+    if type(boundary) not in (float, int) or not isfinite(boundary) or boundary < -273.15:
+        raise InputError(f"座舱工况需要有效的环境温度（ambient_c）或蒙皮外温（skin_c），收到 {boundary!r}")
     if explicit_skin is not None:
         return float(explicit_skin), "explicit_skin_c"
     mach = float(_value(scenario, "mach", 0.0) or 0.0)
@@ -40,7 +55,771 @@ def _outer_boundary_temperature_c(scenario: Any, ambient_c: float) -> tuple[floa
         recovery = float(_value(scenario, "recovery_factor", 0.89) or 0.89)
         t_rec_k = (ambient_c + 273.15) * (1.0 + recovery * 0.2 * mach * mach)
         return t_rec_k - 273.15, "adiabatic_recovery"
-    return ambient_c, "ambient_c"
+    return float(ambient_c), "ambient_c"
+
+
+CH3_CHANNELS = {
+    "internal_radiation": ("internal_radiations_by_id", "舱内长波辐射", r"Q_R = \sum_i h_{r,i} A_i F_i (T_{1,i}-T_{2,i})"),
+    "anti_icing": ("anti_icing_by_id", "防冰向舱放热", r"Q_D = \sum_i f_i (Q_{j,i}+P_i)"),
+    "leakage": ("leakage_by_id", "空气泄漏", r"Q_L = \sum_i s_i q_{m,i} c_p (T_c-T_{L,i})"),
+    "bulkhead_edge": ("bulkhead_edge_by_id", "隔板边缘肋片", r"Q_b = \sum_i h_i A_i \eta_i (T_s-T_i)"),
+}
+
+
+def interior_h(scenario: Row, defaults: Row, cabin: float, direct: float, method: str) -> float:
+    """Resolve a film coefficient, converting supply mass flow to velocity only for the flow method."""
+    if method == "direct":
+        return direct
+    speed = defaults.get("cabin_velocity_m_s", .3)
+    pressure = scenario.get("cabin_pressure_pa", 101325.)
+    reference = defaults.get("reference_density_kg_m3", 1.225)
+    flow = scenario.get("supply_flow_kg_h")
+    density = physics.air_properties(cabin, pressure).rho_kg_m3
+    if method == "cabin_flow_3_73" and flow is not None:
+        speed = flow / (3600. * density * defaults.get("flow_area_m2", 1.))
+    result = physics.solve_interior_h(speed, cabin, pressure, mode=method, mass_flow_kg_h=flow,
+                                      reference_density_kg_m3=density if method == "velocity_linear_3_75" else reference)
+    return result.h_c_w_m2_k
+
+
+def skin_boundary(scenario: Row, methods: Row, surface: Row, cabin: float, irradiance: float, u: float) -> Row:
+    """Solve the selected recovery or radiating surface boundary and retain its diagnostics."""
+    ambient = scenario.get("ambient_temperature_c")
+    if ambient is None:
+        ambient = scenario.get("ambient_c")
+    if ambient is None:
+        ambient = scenario.get("skin_c", scenario.get("skin_temperature_c"))
+    if not finite(ambient):
+        raise InputError("蒙皮边界需要有效的环境温度或蒙皮温度")
+    mach, altitude = scenario.get("mach") or 0., scenario.get("altitude_m") or 0.
+    recovery = (ambient + 273.15) * (1. + .2 * scenario.get("recovery_factor", .89) * mach**2) - 273.15
+    method = methods["skin_boundary"]
+    if method == "adiabatic_recovery":
+        return dict(skin_temperature_c=recovery, recovery_c=recovery)
+    x = surface.get("characteristic_length_x_m", surface.get("x_m", 1.))
+    wind = scenario.get("ground_wind_speed_m_s") or 0.
+    sky = scenario.get("sky_effective_temp_k")
+    ground = scenario.get("ground_temp_k")
+    if ground is not None:
+        sky = ((ground**4 + (sky if sky is not None else 228.)**4) / 2.)**.25
+    emissivity = surface.get("emissivity_ir", .8)
+    absorbed = surface.get("solar_absorptivity", .2) * surface.get("projected_area_ratio", 1.) * irradiance
+    coupled = method == "coupled_balance_3_67"
+    mode = scenario.get("mode", "flight" if mach else "ground")
+    solution = physics.solve_skin_balance(ambient, cabin, recovery, mach, altitude, x, u,
+        outer_emissivity=emissivity, solar_absorptivity=1., solar_w_m2=absorbed, sky_effective_temp_k=sky,
+        mode=mode, wind_speed_m_s=wind, include_wall_term=coupled)
+    if not solution.converged:
+        raise InputError(f"{scenario['id']} 蒙皮平衡未收敛，残差 {solution.residual_w_m2} W/m²")
+    result = solution.to_dict()
+    regime = methods["exterior_h"]
+    temperature = solution.skin_temperature_c
+    if regime == "none":
+        regime = "turbulent_plate_3_76p"
+    # The kernel's internal film is turbulent. Rebalance with the requested laminar film.
+    if regime.startswith("laminar") and (mach or wind > .05):
+        low, high = min(ambient, cabin, recovery, -100.), max(recovery, cabin) + 200.
+        sky_k = sky if sky is not None else (0. if mode == "flight" and altitude > 0 else 228.)
+        for step in range(80):
+            temperature = (low + high) / 2.
+            ext = physics.solve_exterior_h(ambient, temperature, recovery, mach, altitude, x,
+                                           regime=regime, wind_speed_m_s=wind)
+            conv = ext.h_o_w_m2_k * (recovery - temperature)
+            rad = emissivity * physics.SIGMA_W_M2_K4 * (sky_k**4 - (temperature + 273.15)**4)
+            wall = u * (temperature - cabin) if coupled else 0.
+            residual = conv + rad + absorbed - wall
+            if abs(residual) < 1e-4 and high - low < 1e-6:
+                break
+            if residual > 0:
+                low = temperature
+            else:
+                high = temperature
+        else:
+            raise InputError(f"{scenario['id']} 层流蒙皮热平衡未收敛")
+        result.update(skin_temperature_c=temperature, convection_w_m2=conv, radiation_w_m2=rad,
+                      wall_w_m2=wall, heat_flux_w_m2=conv + rad, residual_w_m2=residual, iterations=step + 1)
+    exterior = physics.solve_exterior_h(ambient, temperature, recovery, mach, altitude, x,
+                                        regime=regime, wind_speed_m_s=wind)
+    return dict(**result, exterior_h=exterior.to_dict(), recovery_c=recovery, absorbed_solar_w_m2=absorbed)
+
+
+def cavity_transfer(d: float, hot: float, cold: float, epsilon: float, fixed_h: float = 0.,
+                    *, layer: Mapping[str, Any] | None = None) -> tuple[float, float, float, float]:
+    """Adapt the textbook cavity kernel to either historical gap callback signature."""
+    spec = layer or {}
+    result = physics.solve_still_air_gap(d, hot, cold, emissivity_eff=epsilon,
+        cavity_height_m=spec.get("cavity_height_m", .5), orientation=spec.get("orientation", "vertical"),
+        tilt_deg=spec.get("tilt_deg", 90.))
+    return result.h_conv_w_m2_k, result.grashof, result.nusselt, result.h_rad_w_m2_k
+
+
+def ventilated_path(vent: Mapping[str, Any], scenario: Row, outer: float, cabin: float, d: float) -> Row:
+    """Resolve the signed cavity flux using the installed duct and the current operating point."""
+    return physics.solve_ventilated_gap(vent.get("thickness_m", d), outer, cabin,
+        scenario.get("vent_gap_flow_kg_s", vent.get("mass_flow_kg_s", 0.)),
+        inlet_temperature_c=scenario.get("vent_gap_inlet_temp_c", vent.get("inlet_temperature_c")),
+        direction=vent.get("flow_direction", vent.get("direction", "exhaust")),
+        cavity_height_m=vent.get("cavity_height_m", .5), channel_width_m=vent.get("channel_width_m"),
+        flow_length_m=vent.get("flow_length_m", 1.), emissivity_eff=vent.get("emissivity_eff", .84)).to_dict()
+
+
+def internal_load(item: Row, scenario: Row, switches: Row, temperature: float) -> Row:
+    """Route sensible personnel and net equipment heat while retaining moisture and exhaust details."""
+    unit = item.get("sensible_w_per_person", item.get("per_person_w"))
+    if unit == 0. and "activity_level" in item and "sensible_w_per_person" not in item:
+        unit = None
+    if unit is not None:
+        unit += item.get("temperature_slope_w_k", 0.) * (24. - temperature)
+    count = item.get("people_count", 0.) if switches["personnel"] else 0.
+    people = physics.solve_personnel_ch3(count, sensible_w_per_person=unit,
+        latent_w_per_person=item.get("latent_w_per_person"), moisture_g_h_per_person=item.get("moisture_g_h_per_person"),
+        activity_level=item.get("activity_level", "resting"), occupancy_fraction=scenario.get("occupancy_fraction", 1.))
+    sensible = people.sensible_w * (item.get("cold_factor", 1.) if scenario.get("cold") else 1.)
+    equipment = physics.solve_equipment_ch3(item.get("rated_power_w", item.get("equipment_w", 0.)),
+        efficiency=item.get("efficiency", 0.), duty_cycle=item.get("duty_cycle", 1.),
+        cooling_routing=item.get("cooling_routing", "to_cabin"),
+        avionics_fraction=scenario.get("avionics_load_fraction", 1.) if switches["equipment"] else 0.)
+    return {**people.to_dict(), **equipment.to_dict(), "people_w": sensible, "sensible_w": sensible,
+            "equipment_w": equipment.to_cabin_w, "heat_w": sensible + equipment.to_cabin_w}
+
+
+def auxiliary_loads(inputs: Row, scenario: Row, temperatures: dict[str, float], outer: float,
+                    switches: Row, physical: Row) -> None:
+    """Populate independent per-entity channels, preserving each kernel's signed inward load."""
+    segments = physical.get("segments", {})
+    for channel, collection in (("internal_radiation", "internal_radiations"), ("anti_icing", "deicing_systems"),
+                                ("leakage", "leakage_paths")):
+        if not switches[channel]:
+            continue
+        rows = physical[CH3_CHANNELS[channel][0]] = {}
+        for index, spec in enumerate(inputs.get(collection, ())):
+            uid = spec.get("id", f"{channel}:{index}")
+            zone = spec.get("zone_id") or next(iter(temperatures))
+            if zone not in temperatures or uid in rows:
+                raise InputError(f"{collection}[{index}] 温区无效或标识重复 {zone!r} {uid!r}")
+            cabin = temperatures[zone]
+            if channel == "internal_radiation":
+                source = segments.get(spec.get("source_segment_id"), {})
+                target = segments.get(spec.get("target_segment_id"), {})
+                hot = spec.get("t_source_c", spec.get("source_temp_c", spec.get("source_temperature_c",
+                               source.get("inner_wall_temp_c", outer))))
+                cold = spec.get("t_target_c", spec.get("target_temp_c", spec.get("target_temperature_c",
+                                target.get("inner_wall_temp_c", cabin))))
+                result = physics.solve_internal_radiation(hot, cold, spec.get("area_m2", 0.),
+                    emissivity_eff=spec.get("emissivity_eff", .5), view_factor=spec.get("view_factor", 1.))
+                detail = dict(**result.to_dict(), t_source_c=hot, t_target_c=cold, area_m2=spec.get("area_m2", 0.))
+            elif channel == "anti_icing":
+                kind = spec.get("type", spec.get("kind", "hot_air_jet"))
+                if kind not in ("electric_film", "electric_wire", "hot_air_jet"):
+                    raise InputError(f"{collection}[{index}].type 无效 {kind!r}")
+                active = scenario.get("deicing_active", True)
+                jet = kind == "hot_air_jet"
+                power = scenario.get("electric_heat_power_w", spec.get("electric_heat_power_w", spec.get("power_w", 0.)))
+                flow = scenario.get("jet_mass_flow_kg_s", spec.get("jet_mass_flow_kg_s", 0.))
+                result = physics.solve_anti_icing(
+                    surface_area_m2=spec.get("heat_area_m2", spec.get("surface_area_m2", spec.get("area_m2", 0.))),
+                    jet_mass_flow_kg_s=flow if active and jet else 0.,
+                    jet_inlet_temp_c=scenario.get("jet_inlet_temp_c", spec.get("jet_inlet_temp_c", 80.)),
+                    surface_temp_c=spec.get("surface_temp_c", outer), cabin_temp_c=cabin,
+                    slot_width_m=spec.get("slot_width_b_m", spec.get("slot_width_m", .01)),
+                    jet_length_m=spec.get("jet_length_x_m", spec.get("jet_length_m", 1.)),
+                    electric_heat_power_w=power if active and not jet else 0., inward_fraction=spec.get("inward_fraction", .5))
+                detail = dict(**result.to_dict(), type=kind, heat_w=result.inward_heat_w,
+                              inward_fraction=spec.get("inward_fraction", .5))
+            else:
+                boundary = scenario.get("leak_boundary_temp_c", spec.get("boundary_c", scenario.get("ambient_c", outer)))
+                result = physics.solve_air_leakage(
+                    scenario.get("leak_mass_flow_kg_s", spec.get("mass_flow_kg_s", 0.)), cabin, boundary,
+                    direction=spec.get("direction", "outflow"), cp=spec.get("cp", 1005.),
+                    cabin_volume_m3=spec.get("cabin_volume_m3", inputs.get("cabin_volume_m3")))
+                detail = dict(**result.to_dict(), cabin_c=cabin, boundary_c=boundary, cp=spec.get("cp", 1005.),
+                              direction_sign=1. if result.direction == "outflow" else -1.)
+            rows[uid] = dict(id=uid, zone_id=zone, **detail)
+
+
+def _additional_sources(model: ParametricCabinModel, scenario: Row, temperatures: dict[str, float],
+                        physical: Row, switches: Row) -> Iterable[tuple[str, Row]]:
+    """Collect independent edge and hardware contributions exactly once per receiving zone."""
+    radiation = list(model.internal_radiations)
+    for segment in model.segments:
+        radiation.extend({"zone_id": segment.zone_id, **row} for row in segment.internal_radiations)
+    hardware = dict(internal_radiations=radiation, deicing_systems=model.deicing_systems,
+                    leakage_paths=model.leakage_paths, cabin_volume_m3=model.metadata.get("cabin_volume_m3"))
+    if isinstance(model, CompiledAircraft):
+        hardware["cabin_volume_m3"] = model.aircraft.get("cabin_volume_m3")
+    auxiliary_loads(hardware, scenario, temperatures, physical["outer_temperature_c"], switches, physical)
+    for uid, partition in physical["partitions_by_id"].items():
+        for zone, heat in partition.get("edge_contributions", {}).items():
+            key = f"{uid}:{zone}"
+            physical.setdefault("bulkhead_edge_by_id", {})[key] = dict(id=key, zone_id=zone, heat_w=heat,
+                eta_b=partition["edge_fin"]["eta_b"], skin_c=partition["ambient_temperature_c"],
+                cabin_c=temperatures[zone])
+    for key, (table, _, _) in CH3_CHANNELS.items():
+        for row in physical.get(table, {}).values():
+            yield key, row
+
+
+def transient_series(options: Row, scenario: Row, outer: float, cabin: float, h: float, area: float,
+                     total: float, wall_w: float, defaults: Row, materials: Iterable[Row] = ()) -> Row:
+    """Map a representative wall and cabin energy balance to a chart-ready SI time history."""
+    solver = options["methods"]["transient_solver"]
+    config = options["transient_config"]
+    duration, dt = config["duration_s"], config["dt_s"]
+    excitation = scenario.get("transient_excitation")
+    excitation = excitation if isinstance(excitation, Mapping) else {}
+    initial = scenario.get("ambient_c", outer) if config["initial_temp_mode"] == "ambient" else cabin
+    if config["initial_temp_mode"] == "steady_start":
+        initial = excitation.get("initial_cabin_temperature_c", cabin)
+    capacity = excitation.get("cabin_heat_capacity_j_k", defaults.get("cabin_heat_capacity_j_k",
+                              max(area, 1.) * 10000.))
+    if not finite(capacity) or capacity <= 0.:
+        raise InputError("cabin_heat_capacity_j_k 必须是有限正数")
+    area = area if options["switches"]["wall"] else 0.
+    cooling = scenario.get("cooling_capacity_w", 0.)
+    # A steady start superposes the incremental solution on the existing wall heat flux.
+    # The cabin and ambient modes start with all wall nodes at the chosen air temperature.
+    steady = config["initial_temp_mode"] == "steady_start" and area > 0.
+    initial_wall_w = wall_w if steady else 0.
+    inner_start = initial + initial_wall_w / (h * area) if area else initial
+    outer_start = outer if steady else initial
+    internal = total - wall_w + initial_wall_w - cooling
+    material = next((m for m in materials if m.get("id") == "insulation" or m.get("kind") == "insulation"), {})
+    layer = dict(thickness_m=defaults.get("insulation_thickness_m", .0508),
+                 conductivity_w_m_k=defaults.get("insulation_conductivity_w_m_k", material.get("conductivity_w_m_k", .038)),
+                 density_kg_m3=material.get("density_kg_m3") or 30., specific_heat_j_kg_k=material.get("specific_heat_j_kg_k") or 840.)
+    profile = []
+    raw_profile = scenario.get("profile_points") or excitation.get("profile_points") or []
+    if not isinstance(raw_profile, (list, tuple)) or not all(isinstance(point, Mapping) for point in raw_profile):
+        raise InputError("profile_points 必须是工况点数组")
+    for point in raw_profile:
+        time = point.get("time_s")
+        if not finite(time) or time < 0 or (profile and time <= profile[-1]["time_s"]):
+            raise InputError("profile_points.time_s 必须非负且严格递增")
+        temp = point.get("outer_temp_c", point.get("skin_c", point.get("ambient_temp_c", point.get("ambient_c", outer))))
+        power = point.get("internal_heat_w", total - wall_w) + initial_wall_w - point.get("cooling_capacity_w", cooling)
+        if not finite(temp) or not finite(power):
+            raise InputError("profile_points 温度与热流须为有限数值")
+        profile.append(dict(time_s=time, ambient_temp_c=temp, internal_heat_w=power))
+    if not profile:
+        profile.append(dict(time_s=0., ambient_temp_c=outer, internal_heat_w=internal))
+    if profile[0]["time_s"] > 0:
+        profile.insert(0, dict(profile[0], time_s=0.))
+    if profile[-1]["time_s"] < duration:
+        profile.append(dict(profile[-1], time_s=duration))
+
+    def interpolate(time: float, key: str) -> float:
+        """Interpolate boundary values on the solver's exact grid, including a short final step."""
+        for left, right in zip(profile, profile[1:]):
+            if time <= right["time_s"]:
+                fraction = (time - left["time_s"]) / (right["time_s"] - left["time_s"])
+                return left[key] + fraction * (right[key] - left[key])
+        return profile[-1][key]
+
+    if profile[-1]["time_s"] > duration:
+        end = dict(time_s=duration, ambient_temp_c=interpolate(duration, "ambient_temp_c"),
+                   internal_heat_w=interpolate(duration, "internal_heat_w"))
+        profile = [point for point in profile if point["time_s"] < duration] + [end]
+    points = []
+    if not area:
+        # Without a wall, only the time integral of the net cabin heat remains.
+        times = [i * dt for i in range(int(duration // dt) + 1)]
+        if times[-1] < duration:
+            times.append(duration)
+        air = [initial]
+        for start, end in zip(times, times[1:]):
+            power = (interpolate(start, "internal_heat_w") + interpolate(end, "internal_heat_w")) / 2.
+            air.append(air[-1] + (end - start) * power / capacity)
+        inner = air
+    elif solver == "implicit_fdm_profile":
+        # Use temperature increments so a uniform initial state gives exactly zero driving force.
+        relative = [dict(row, ambient_temp_c=row["ambient_temp_c"] - outer_start) for row in profile]
+        result = transient.solve_transient_implicit_fdm(excitation.get("layers", [layer]), relative, capacity,
+            spatial_nodes=config["spatial_nodes"], dt_s=dt, initial_cabin_temperature_c=0.,
+            inside_h_w_m2_k=h, area_m2=area)
+        times = result.time_s
+        inner = [inner_start + wall[-1] for wall in result.wall_temperature_c]
+        air = [initial + value for value in result.cabin_temperature_c]
+    else:
+        delta = excitation.get("delta_temperature_k", outer - outer_start)
+        if solver == "insulated_series_bi_gt_01":
+            result = transient.solve_transient_insulated_series(delta, duration, dt_s=dt, **layer,
+                h_w_m2_k=h, cooling_capacity_w=cooling, equipment_heat_capacity_j_k=defaults.get("equipment_heat_capacity_j_k", 0.))
+        else:
+            tau = defaults.get("skin_thickness_m", .0015) * 2700. * 900. / h
+            result = transient.solve_transient_lumped(delta, duration, excitation.get("time_constant_s", tau), dt_s=dt)
+        times = result.time_s
+        inner = [inner_start + value for value in result.temperature_rise_series_k]
+        air = [initial]
+        for index in range(1, len(times)):
+            step = times[index] - times[index-1]
+            power = interpolate(times[index], "internal_heat_w") - initial_wall_w
+            air.append((capacity * air[-1] + step * (power + h * area * inner[index])) / (capacity + step * h * area))
+    for i, time in enumerate(times):
+        heat = (capacity * (air[i] - air[i-1]) / (time - times[i-1]) if i else
+                interpolate(time, "internal_heat_w"))
+        if not all(isfinite(v) for v in (heat, inner[i], air[i])):
+            raise InputError(f"{scenario['id']} 瞬态解在 {time:g} s 超出有限范围")
+        points.append(dict(time_s=time, outer_temp_c=interpolate(time, "ambient_temp_c"),
+                           inner_wall_temp_c=inner[i], cabin_temp_c=air[i], total_heat_w=heat))
+    return dict(solver=solver, points=points, summary=dict(peak_heat_w=max(p["total_heat_w"] for p in points),
+                final_cabin_c=air[-1], max_skin_c=max(p["outer_temp_c"] for p in points), delta_t_cabin_k=air[-1]-air[0]))
+
+
+def _history(options: Row, model: ParametricCabinModel, scenario: Row, physical: Row,
+             temperatures: dict[str, float], h: float, total: float) -> Row:
+    """Add a history only for a transient request, using area-weighted cabin conditions."""
+    if not options["switches"]["transient"]:
+        return {}
+    segments = physical["segments"].values()
+    area = fsum(row["area_m2"] for row in segments)
+    cabin = (fsum(row["area_m2"] * temperatures[row["zone_id"]] for row in segments) / area
+             if area else next(iter(temperatures.values())))
+    wall = fsum(row["heat_w"] for row in segments)
+    defaults = model.aircraft["thermal_defaults"] if isinstance(model, CompiledAircraft) else model.metadata
+    return {"transient_series": transient_series(options, scenario, physical["outer_temperature_c"], cabin, h,
+            area, total, wall, defaults, (asdict(material) for material in model.materials))}
+
+
+def _sankey(model: ParametricCabinModel, physical: Row, totals: dict[str, float], excluded: list[Row]) -> Row:
+    """Group signed external loads by zone and represent each internal transfer once."""
+    targets = [{"id": z.id, "key": z.id, "label": z.name or z.id, "total_w": totals[z.id]} for z in model.zones]
+    zones = [{**target, "order": i} for i, target in enumerate(targets)]
+    channels = [
+        ("net_skin", "wall", "wall_w", "外壁净蒙皮"),
+        ("rib", "wall", "wall_w", "框桁肋片"),
+        ("floor", "floor_bulkhead", "floor_bulkhead_w", "气密地板"),
+        ("bulkhead_ext", "floor_bulkhead", "floor_bulkhead_w", "外端隔板"),
+        ("glazing", "glazing_solar", "glazing_solar_w", "透明面导热"),
+        ("solar", "glazing_solar", "glazing_solar_w", "太阳辐射透射"),
+    ]
+    if physical["internal_loads_by_id"]:
+        channels.append(("internal", "balance", "total_w", "内部热源"))
+    for key, (table, label, _) in CH3_CHANNELS.items():
+        if physical.get(table):
+            node = "floor_bulkhead" if key == "bulkhead_edge" else "internal"
+            channels.append((key, node, node + "_w", label))
+    values = {key: dict.fromkeys(totals, 0.0) for key, *_ in channels}
+    for key, (table, _, _) in CH3_CHANNELS.items():
+        for row in physical.get(table, {}).values():
+            values[key][row["zone_id"]] += row["heat_w"]
+    for row in physical["segments"].values():
+        values["net_skin"][row["zone_id"]] += row["skin_heat_w"]
+        values["rib"][row["zone_id"]] += row["rib_heat_w"]
+    for row in physical["windows_by_id"].values():
+        values["glazing"][row["zone_id"]] += row["conduction_w"]
+        values["solar"][row["zone_id"]] += row["solar_w"]
+    for row in physical["internal_loads_by_id"].values():
+        values["internal"][row["zone_id"]] += row["heat_w"]
+    transfers = []
+    for floor in model.floors:
+        row = physical["floors_by_id"][floor.id]
+        if row["status"] == "solved":
+            zone = physical["segments"][floor.segment_id]["zone_id"]
+            if row.get("adjacent_zone_id"):
+                source, target = row["adjacent_zone_id"], zone
+                if row["heat_w"] < 0:
+                    source, target = target, source
+                transfers.append(dict(id=floor.id, kind="interzone", label=floor.name, from_zone=source,
+                                      to_zone=target, heat_w=abs(row["heat_w"]), conservation_group=floor.id))
+            else:
+                values["floor"][zone] += row["heat_w"]
+
+    for bulkhead in model.bulkheads:
+        if bulkhead.id not in physical["partitions_by_id"]:
+            continue
+        row = physical["partitions_by_id"][bulkhead.id]
+        if row["kind"] != "interzone":
+            for zone, credit in row["contributions"].items():
+                values["bulkhead_ext"][zone] += credit
+            continue
+        source, target = row["left_zone_id"], row["right_zone_id"]
+        if row["heat_w"] < 0:
+            source, target = target, source
+        transfers.append({"id": bulkhead.id, "kind": "interzone", "label": bulkhead.name or "舱间隔板",
+                          "from_zone": source, "to_zone": target, "heat_w": abs(row["heat_w"]),
+                          "conservation_group": bulkhead.id})
+    sources = [{"id": key, "node_id": node, "port": port, "label": label, "category": key,
+                "by_zone": values[key], "total_w": fsum(values[key].values()), "status": "passed"}
+               for key, node, port, label in channels]
+    reasons = {"floor_gate_closed": "地板开关关闭", "zero_floor_area": "地板面积为零"}
+    floor_names = {f"floor:{floor.id}": floor.name or "气密地板" for floor in model.floors}
+    reasons.update(wall_switch_off="外壁开关关闭", floor_switch_off="地板开关关闭",
+                   partitions_switch_off="隔板开关关闭")
+    skipped = [{"id": item["id"], "label": floor_names.get(item["id"], item.get("label", item["id"])), "reason_code": item["reason"],
+                "reason": reasons[item["reason"]], "total_w": 0.0} for item in excluded]
+    incoming = fsum(source["total_w"] for source in sources)
+    outgoing = fsum(zone["total_w"] for zone in zones)
+    residual = incoming - outgoing
+    credits = {zone: fsum(source["by_zone"][zone] for source in sources) for zone in totals}
+    for transfer in transfers:
+        credits[transfer["from_zone"]] -= transfer["heat_w"]
+        credits[transfer["to_zone"]] += transfer["heat_w"]
+    zone_residuals = {zone: credits[zone] - total for zone, total in totals.items()}
+    passed = abs(residual) <= 1e-4 and all(abs(value) <= 1e-4 for value in zone_residuals.values())
+    return {"schema_version": 1, "zones": zones, "targets": targets, "sources": sources,
+            "transfers": transfers, "excluded": skipped,
+            "balance": {"input_w": incoming, "output_w": outgoing, "residual_w": residual,
+                        "tolerance_w": 1e-4, "passed": passed, "zone_residuals_w": zone_residuals}}
+
+
+def _aircraft_temperatures(model: CompiledAircraft, scenario: Row) -> dict[str, float]:
+    """Apply explicit zone, uniform case and design temperatures in descending priority."""
+    overrides = scenario.get("zone_temperatures") or {}
+    if not isinstance(overrides, dict) or overrides.keys() - {z.id for z in model.zones}:
+        raise InputError("zone_temperatures 必须按已有温区填写")
+    result = {}
+    for z in model.zones:
+        values = (overrides.get(z.id), scenario.get(z.id + "_temperature_c"), scenario.get("cabin_c"),
+                  scenario.get("cabin_temperature_c"), z.cabin_temperature_c)
+        value = next((v for v in values if v is not None), None)
+        if not finite(value) or value < -273.15:
+            raise InputError(f"温区 {z.id} 缺少有效舱温")
+        result[z.id] = value
+    return result
+
+
+def _wall_path(section: Row, closed: Row, outer: float, cabin: float, h: float, method: str) -> Row:
+    """Iterate both gap surface temperatures synchronously with their individual gray-body pairs."""
+    resistances = {}
+    gaps = {}
+    for key in ("skin", "outer_gap", "insulation", "inner_gap", "liner"):
+        layer = section.get(key)
+        if not layer or not layer.get("enabled", True):
+            continue
+        if not key.endswith("_gap"):
+            d = closed["effective_insulation_m"] if key == "insulation" else layer["thickness_m"]
+            resistances[key] = d / layer["conductivity_w_m_k"]
+        elif layer["thickness_mode"] == "equivalent_r":
+            resistances[key] = layer["equivalent_r_m2_k_w"]
+        elif closed[key + "_m"] > 0:
+            epsilon = 1. / (1. / layer["emissivity_hot"] + 1. / layer["emissivity_cold"] - 1.)
+            gaps[key] = (closed[key + "_m"], epsilon)
+            resistances[key] = 0.
+    resistances["film"] = 1. / h
+    iterations = []
+    for step in range(1, 101):
+        total = fsum(resistances.values())
+        flux = (outer - cabin) / total
+        hot = outer
+        updates = {}
+        for key, r in resistances.items():
+            cold = hot - flux * r
+            if key in gaps:
+                d, epsilon = gaps[key]
+                if method == "handoff_legacy":
+                    conv, _, _ = air_h(d, hot - cold)
+                    rad = radiative_h(hot, cold, epsilon)
+                else:
+                    conv, _, _, rad = cavity_transfer(d, hot, cold, epsilon, layer=section[key])
+                updates[key] = 1. / (conv + rad)
+                iterations.append(dict(iteration=step, gap_id=key, thickness_m=d, emissivity_hot=section[key]["emissivity_hot"],
+                    emissivity_cold=section[key]["emissivity_cold"], effective_emissivity=epsilon,
+                    hot_temperature_c=hot, cold_temperature_c=cold, h_conv_w_m2_k=conv, h_rad_w_m2_k=rad,
+                    r_gap_m2_k_w=updates[key], delta_r_m2_k_w=updates[key] - r))
+            hot = cold
+        if all(abs(r - resistances[k]) < 1e-8 for k, r in updates.items()):
+            return dict(heat_flux_w_m2=flux, total_resistance_m2_k_w=total, iterations=iterations,
+                        gap_resistances_m2_k_w={k: resistances[k] for k in gaps}, converged=True,
+                        layer_resistances_m2_k_w=resistances)
+        resistances.update(updates)
+    raise InputError(f"壁面空气夹层未收敛，外温 {outer:g} ℃，舱温 {cabin:g} ℃")
+
+
+def _aircraft_wall(seg: Row, geo: Row, frames: dict[str, Row], materials: dict[str, float],
+                   outer: float, cabin: float, h: float, options: Row, scenario: Row) -> Row:
+    """Integrate band-specific clearances over net skin and developed fin faces, never root footprints."""
+    wall = seg["wall"]
+    bands = wall["bands"] or [{"fraction": 1.}]
+    scale = fsum(b["fraction"] for b in bands)
+    strings = {row["id"]: row for row in seg["stringers"]}
+    frame_rows, string_rows = geo["wall_rib_frames"], geo["wall_rib_stringers"]
+    skin_heat, rib_heat = 0., 0.
+    traces = []
+    for band in bands:
+        share = band["fraction"] / scale
+        paths: dict[tuple[str, float], Row] = {}
+
+        def solve(key: str, closed: Row) -> Row:
+            """Reuse a band solution only when region and fin height agree."""
+            height = closed["fin_height_m"]
+            cache_key = key, height
+            if cache_key not in paths:
+                section = wall[key]
+                if "clearance_m" in band or "clearance_offset_m" in band:
+                    clearance = band.get("clearance_m", section["clearance_m"] + band.get("clearance_offset_m", 0.))
+                    section = {**section, "clearance_m": clearance}
+                    closed = _section(section, key, height, Checks(), rib=key == "rib")
+                    if closed["conflict"]:
+                        raise InputError(f"{seg['id']} 分带净空不足")
+                paths[cache_key] = _wall_path(section, closed, outer, cabin, h, options["methods"]["air_gap"])
+                vent = wall.get("ventilation")
+                if key == "net_skin" and vent and options["switches"]["ventilated_gap"]:
+                    gap = closed.get("inner_gap_m") or closed.get("outer_gap_m") or vent.get("rib_fin_height_m")
+                    if not gap and not vent.get("thickness_m"):
+                        raise InputError(f"{seg['id']} 通风夹层需要正厚度")
+                    flow = ventilated_path(vent, scenario, outer, cabin, gap)
+                    paths[cache_key]["ventilation"] = flow
+                    if flow["flow_mass_kg_s"] > 1e-9:
+                        paths[cache_key]["heat_flux_w_m2"] = flow["heat_flux_w_m2"]
+            return paths[cache_key]
+
+        skin = solve("net_skin", geo["wall_net_skin"])
+        skin_w = skin["heat_flux_w_m2"] * share * geo["area_net_m2"]
+        skin_heat += skin_w
+        fins = []
+        for fin in frame_rows + string_rows:
+            if "frame_id" in fin:
+                member = frames[fin["frame_id"]]
+                k = materials[member["material_id"]]
+            else:
+                member = strings[fin["stringer_id"]]
+                k = member["conductivity_w_m_k"]
+            path = solve("rib", fin)
+            surface = 1. / path["total_resistance_m2_k_w"]
+            height = fin["fin_height_m"]
+            parameter, eta = fin_efficiency(surface, member["thickness_m"], height, k)
+            developed = 2. * height * fin["length_m"] * share
+            q = surface * developed * eta * (outer - cabin)
+            rib_heat += q
+            fins.append(dict(id=member["id"], fin_height_m=height, area_m2=developed, m=parameter, efficiency=eta, heat_w=q))
+        traces.append(dict(id=band.get("id", "whole"), fraction=share, skin_w=skin_w, fins=fins,
+                           gap_solver=skin, rib_paths=[dict(fin_height_m=key[1], **value) for key, value in paths.items()
+                                                     if key[0] == "rib"]))
+    heat = skin_heat + rib_heat
+    delta = outer - cabin
+    area = geo["area_opaque_m2"]
+    return dict(segment_id=seg["id"], zone_id=seg["zone_id"], area_m2=area, net_skin_area_m2=geo["area_net_m2"],
+                rib_area_m2=geo["area_root_m2"], frame_area_m2=fsum(f["root_m2"] for f in frame_rows),
+                stringer_area_m2=fsum(s["root_m2"] for s in string_rows), skin_heat_w=skin_heat, rib_heat_w=rib_heat,
+                heat_w=heat, u_w_m2_k=heat / (area * delta) if area * delta else None,
+                gap_solver=traces[0]["gap_solver"], bands=traces, status="solved")
+
+
+@lru_cache(maxsize=64)
+def _solar_projection(optics: tuple[tuple[float, float, float, bool, float], ...], mode: str,
+                      azimuth: float, elevation: float) -> tuple[float, ...]:
+    """Project mirrored pane groups, caching the one-degree scan independently of weather."""
+    def project(az: float, el: float) -> tuple[float, ...]:
+        """Return each group's illuminated fraction in the selected solar direction."""
+        x, y, z = solar_vector(az, el)
+        fractions = []
+        for nx, ny, nz, mirrored, _ in optics:
+            normal = nx * x + nz * z
+            left = min(1., max(0., normal + ny * y))
+            right = min(1., max(0., normal - ny * y))
+            fractions.append((left + right) * .5 if mirrored else left)
+        return tuple(fractions)
+
+    if mode == "direct" or not any(o[-1] for o in optics):
+        return project(azimuth, elevation)
+    if mode == "side_independent":
+        top, side = project(0., 90.), project(90., 0.)
+        return tuple(side[i] if abs(o[1]) > .995 else top[i] for i, o in enumerate(optics))
+    return max((project(az, el) for az in range(360) for el in range(91)),
+               key=lambda factors: fsum(w[-1] * v for w, v in zip(optics, factors)))
+
+
+def _aircraft_case(model: CompiledAircraft, scenario: Row, audit: bool, options: Row) -> Row:
+    """Solve a checked aircraft with independent structural, solar and internal-load ledgers."""
+    inputs, geometry = model.aircraft, model.resolution
+    switches, methods = options["switches"], options["methods"]
+    temperatures = _aircraft_temperatures(model, scenario)
+    defaults = inputs["thermal_defaults"]
+    h = (ConvectionEmissivityParams.from_velocity(defaults["cabin_velocity_m_s"])
+         if defaults["cabin_convection_mode"] == "velocity" else defaults["cabin_h_w_m2_k"])
+    boundary = scenario
+    if scenario.get("skin_mode") in ("ambient", "recovery"):
+        boundary = {**scenario, "skin_c": None, "ambient_is_skin": scenario["skin_mode"] == "ambient"}
+    outer, source = _outer_boundary_temperature_c(boundary)
+    ambient = scenario.get("ambient_temperature_c")
+    if ambient is None:
+        ambient = scenario.get("ambient_c")
+    if ambient is None:
+        ambient = outer
+    altitude = scenario.get("altitude_m") or 0.
+    cold = scenario.get("cold", False)
+    if source != "explicit_skin_c" and not boundary.get("ambient_is_skin") and scenario.get("mode") in ("ground", "flight"):
+        if scenario["mode"] == "ground":
+            outer, source = ground_skin(ambient, altitude, cold), "ground_envelope"
+        else:
+            if not finite(scenario.get("mach")):
+                raise InputError("飞行工况需要马赫数")
+            outer, source = flight_skin(ambient, altitude, scenario["mach"], cold), "flight_recovery"
+    irradiance = scenario.get("solar_irradiance_w_m2")
+    if irradiance is None:
+        irradiance = solar_flux(altitude, cold) if "mode" in scenario else 0.
+    if not finite(irradiance) or irradiance < 0:
+        raise InputError("太阳辐照度必须为非负数")
+    cabin = fsum(temperatures.values()) / len(temperatures)
+    h = interior_h(scenario, defaults, cabin, h, methods["interior_h"])
+    segments = {s["id"]: s for s in inputs["segments"]}
+    frames = {f["id"]: f for f in geometry["frames"]}
+    materials = {m["id"]: m["conductivity_w_m_k"] for m in inputs["materials"]}
+    boundaries, coupled_walls = {}, {}
+    if methods["skin_boundary"] != "handoff_table":
+        source = methods["skin_boundary"]
+        for geo in geometry["segments"]:
+            sid = geo["id"]
+            segment = segments[sid]
+            section = segment["wall"]["net_skin"]
+            resistance = 1. / h + fsum(section[key]["thickness_m"] / section[key]["conductivity_w_m_k"]
+                for key in ("skin", "insulation", "liner") if section[key].get("enabled", True))
+            u = 1. / resistance if switches["wall"] else 0.
+            zone_c = temperatures[segment["zone_id"]]
+            surface = segment["wall"].get("outer_surface", {})
+            # Iterate the actual developed fin and gap paths into the exterior energy balance.
+            # A supplied ventilation stream is an independent source, not a passive U-value.
+            vent = segment["wall"].get("ventilation") or {}
+            ventilated = (vent and switches["ventilated_gap"]
+                          and scenario.get("vent_gap_flow_kg_s", vent.get("mass_flow_kg_s", 0.)) > 1e-9)
+            for iteration in range(1, 31):
+                balance = skin_boundary(scenario, methods, surface, zone_c, irradiance, u)
+                boundaries[sid] = balance
+                if source != "coupled_balance_3_67" or not switches["wall"] or ventilated:
+                    break
+                wall = _aircraft_wall(segment, geo, frames, materials, balance["skin_temperature_c"], zone_c,
+                                      h, options, scenario)
+                balance["coupling_iterations"] = iteration
+                mismatch = wall["heat_w"] / wall["area_m2"] - balance["wall_w_m2"]
+                if abs(mismatch) < 1e-5:
+                    coupled_walls[sid] = wall
+                    break
+                u = wall["u_w_m2_k"]
+            else:
+                raise InputError(f"{sid} 蒙皮与框桁耦合未收敛，残差 {mismatch:g} W/m²")
+        areas = geometry["segments"]
+        outer = fsum(boundaries[s["id"]]["skin_temperature_c"] * s["area_opaque_m2"] for s in areas) / fsum(
+            s["area_opaque_m2"] for s in areas)
+    physical = dict(outer_temperature_c=outer, outer_temperature_source=source, zone_temperatures=temperatures,
+                    solar_irradiance_w_m2=irradiance, segments={}, windows_by_id={}, floors_by_id={},
+                    partitions_by_id={}, internal_loads_by_id={})
+    if boundaries:
+        physical["skin_balances_by_id"] = boundaries
+    if methods["interior_h"] != "direct":
+        physical["inside_h_w_m2_k"] = h
+    applied, excluded = [], []
+    totals = dict.fromkeys(temperatures, 0.)
+    breakdown = {sid: dict(wall_w=0., glazing_w=0., floor_w=0., partition_w=0., solar_w=0., internal_w=0.)
+                 for sid in segments}
+
+    def credit(uid: str, kind: str, zone: str, heat: float, sid: str | None = None, frame: str | None = None) -> None:
+        """Assign a signed contribution once, splitting shared zone loads by opaque wall area."""
+        totals[zone] += heat
+        applied.append(dict(id=uid, kind=kind, zone_id=zone, heat_w=heat))
+        owners = [s for s in geometry["segments"] if s["zone_id"] == zone and (sid is None or s["id"] == sid)]
+        if frame:
+            owners = [s for s in owners if frame in (s["start_frame_id"], s["end_frame_id"])] or owners
+        area = fsum(s["area_opaque_m2"] for s in owners)
+        for owner in owners:
+            weight = owner["area_opaque_m2"] / area if area else 1. / len(owners)
+            allocation = breakdown[owner["id"]]
+            allocation[kind + "_w"] = allocation.get(kind + "_w", 0.) + heat * weight
+
+    for geo in geometry["segments"]:
+        sid, zone = geo["id"], geo["zone_id"]
+        skin_c = boundaries.get(sid, {}).get("skin_temperature_c", outer)
+        if not switches["wall"]:
+            physical["segments"][sid] = dict(segment_id=sid, zone_id=zone, area_m2=geo["area_opaque_m2"],
+                net_skin_area_m2=geo["area_net_m2"], rib_area_m2=geo["area_root_m2"], bands=[],
+                skin_heat_w=0., rib_heat_w=0., heat_w=0., status="skipped")
+            excluded.append(dict(id="segment:" + sid, reason="wall_switch_off", heat_w=0.))
+            continue
+        wall = coupled_walls.get(sid) or _aircraft_wall(
+            segments[sid], geo, frames, materials, skin_c, temperatures[zone], h, options, scenario)
+        if switches["internal_radiation"]:
+            wall["inner_wall_temp_c"] = temperatures[zone] + wall["gap_solver"]["heat_flux_w_m2"] / h
+        physical["segments"][sid] = wall
+        credit("segment:" + sid, "wall", zone, wall["heat_w"], sid)
+    windows = {w["id"]: w for s in segments.values() for w in s["windows"]}
+    policy = inputs["solar_policy"]
+    optics = tuple((*w.normal, windows[w.id]["symmetric"], w.effective_optical_area_m2 * w.effective_optical_count * w.transmittance)
+                   for w in model.windows)
+    fractions = _solar_projection(optics, policy["mode"], policy.get("azimuth_deg") or 0., policy.get("elevation_deg") or 0.)
+    for w, fraction in zip(model.windows, fractions, strict=True):
+        zone = segments[w.segment_id]["zone_id"]
+        u = windows[w.id]["u_w_m2_k"]
+        area = w.count * w.area_m2
+        optical = w.effective_optical_count * w.effective_optical_area_m2
+        skin_c = boundaries.get(w.segment_id, {}).get("skin_temperature_c", outer)
+        conduction = u * area * (skin_c - temperatures[zone]) if switches["glazing_conduction"] else 0.
+        solar = irradiance * optical * fraction * w.transmittance if switches["solar_radiation"] else 0.
+        optics_result = {}
+        if switches["solar_radiation"] and methods["glazing_optics"] == "multilayer_reflection_3_41":
+            layers = w.optical_layers or [{"tau": w.transmittance}]
+            result = physics.solve_multilayer_glazing(layers, irradiance, optical * fraction,
+                secondary_inward_fraction=windows[w.id].get("secondary_inward_fraction", w.inner_secondary_heat_fraction))
+            optics_result = result.to_dict()
+            solar = result.inward_heat_w
+        physical["windows_by_id"][w.id] = dict(window_id=w.id, segment_id=w.segment_id, zone_id=zone,
+            count=w.count, area_m2=area, optical_area_m2=optical, projected_area_m2=optical * fraction, u_w_m2_k=u,
+            transmittance=w.transmittance, conduction_w=conduction, solar_w=solar, heat_w=conduction + solar, **optics_result)
+        credit("window:" + w.id, "glazing", zone, conduction, w.segment_id)
+        credit("solar:" + w.id, "solar", zone, solar, w.segment_id)
+    for floor in model.floors:
+        seg = segments[floor.segment_id]
+        zone = seg["zone_id"]
+        spec = seg["floor"]
+        if not switches["floor"]:
+            floor = replace(floor, branch_enabled=False)
+        active = model.project_floor_enabled and floor.segment_floor_enabled and switches["floor"]
+        adj = spec["adjacent"] if active else {}
+        other = adj.get("zone_id") if adj.get("kind") == "zone" else None
+        wingbox = scenario.get("wingbox_c")
+        lower = temperatures[other] if other else {"fixed": adj.get("fixed_temp_c"),
+                "wingbox": wingbox if wingbox is not None else ambient}.get(adj.get("temp_mode"), ambient)
+        result = solve_floor(floor, outer, temperatures[zone], inside_h_w_m2_k=h, lower_bay_temperature_c=lower,
+                             aircraft_floor=spec)
+        if not result.converged:
+            raise InputError(f"{floor.id} 地板夹层热平衡未收敛")
+        physical["floors_by_id"][floor.id] = {**result.to_dict(), "adjacent_zone_id": other,
+                                               "adjacent_temp_c": lower, "zone_id": zone, "segment_id": floor.segment_id}
+        if result.status == "skipped":
+            reason = result.diagnostics[0] if switches["floor"] else "floor_switch_off"
+            excluded.append(dict(id="floor:" + floor.id, reason=reason, heat_w=0.))
+            continue
+        credit("floor:" + floor.id, "floor", zone, result.heat_w, floor.segment_id)
+        if other:
+            credit("adjacent:" + floor.id, "floor", other, -result.heat_w)
+    partitions = solve_partitions(model.bulkheads if switches["partitions"] else (), model.zones,
+        ambient_temperature_c=outer, inside_h_w_m2_k=h, zone_temperatures=temperatures, method=methods["partition"])
+    for b in model.bulkheads:
+        if not switches["partitions"]:
+            excluded.append(dict(id="partition:" + b.id, label=b.name, reason="partitions_switch_off", heat_w=0.))
+            continue
+        result = partitions[b.id]
+        physical["partitions_by_id"][b.id] = result.to_dict()
+        for zone, q in result.contributions.items():
+            credit(f"partition:{b.id}:{zone}", "partition", zone, q, frame=b.frame_id)
+    for i, item in enumerate(inputs["internal_loads"]):
+        zone = item["zone_id"]
+        uid = f"internal:{i}"
+        if options["profile"] == "handoff_compat":
+            unit = item["per_person_w"] + item.get("temperature_slope_w_k", 0.) * (24. - temperatures[zone])
+            people = item["people_count"] * unit * (item.get("cold_factor", 1.) if cold else 1.)
+            q = people + item["equipment_w"]
+            load = dict(heat_w=q, people_w=people, equipment_w=item["equipment_w"])
+        else:
+            load = internal_load(item, scenario, switches, temperatures[zone])
+        physical["internal_loads_by_id"][uid] = dict(id=uid, zone_id=zone, **load)
+        credit(uid, "internal", zone, load["heat_w"])
+    for kind, entry in _additional_sources(model, scenario, temperatures, physical, switches):
+        credit(kind + ":" + entry["id"], kind, entry["zone_id"], entry["heat_w"])
+    for sid, row in breakdown.items():
+        structural = fsum(row[k] for k in ("wall_w", "glazing_w", "floor_w", "partition_w"))
+        structural += row.get("bulkhead_edge_w", 0.)
+        auxiliary = fsum(row.get(key + "_w", 0.) for key in CH3_CHANNELS if key != "bulkhead_edge")
+        delta = boundaries.get(sid, {}).get("skin_temperature_c", outer) - temperatures[segments[sid]["zone_id"]]
+        row.update(structural_w=structural, total_w=structural + row["solar_w"] + row["internal_w"] + auxiliary,
+                   ua_w_k=structural / delta if delta else None)
+    if not all(isfinite(value) for value in totals.values()):
+        raise InputError("温区热载荷超出有效数值范围")
+    final = dict(total_w=fsum(totals.values()), by_zone=totals, by_segment={k: v["structural_w"] for k, v in breakdown.items()},
+                 segment_breakdown=breakdown, partition_conservation_w=fsum(q for p in partitions.values()
+                 if p.kind == "interzone" for q in p.contributions.values()))
+    return dict(scenario_id=scenario["id"], outer_temp_c=outer, scenario=scenario, physical_outputs=physical,
+                applied_contributions=applied, excluded=excluded, final_totals=final, node_traces=[],
+                sankey=_sankey(model, physical, totals, excluded), audit=audit,
+                **_history(options, model, scenario, physical, temperatures, h, final["total_w"]))
 
 
 @dataclass(frozen=True)
@@ -52,6 +831,13 @@ class ParametricCabinRun:
     default_window_u_w_m2_k: float = 3.0
     default_inside_h_w_m2_k: float = 12.354
     project_floor_enabled: bool | None = None
+    physics_options: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        """Resolve profile-only options once per run and isolate them from the caller's mutable mapping."""
+        raw = self.physics_options
+        profile = raw.get("profile", "handoff_compat") if isinstance(raw, Mapping) else "handoff_compat"
+        object.__setattr__(self, "physics_options", normalize_physics_options(raw, base_profile=profile))
 
     def plan(self) -> dict[str, Any]:
         """Return a deterministic execution plan and geometry counts."""
@@ -75,8 +861,16 @@ class ParametricCabinRun:
     def execute_case(self, scenario: Any, audit: bool = True) -> dict[str, Any]:
         """Execute one weather case and maintain physical and applied ledgers."""
         model = self.resolve_geometry()
-        ambient = float(_value(scenario, "ambient_temperature_c", _value(scenario, "ambient_c", 0.0)))
-        outer_temp, outer_source = _outer_boundary_temperature_c(scenario, ambient)
+        options = self.physics_options
+        switches, methods = options["switches"], options["methods"]
+        if isinstance(scenario, Mapping):
+            data = scenario
+        else:
+            values = asdict(scenario) if hasattr(scenario, "__dataclass_fields__") else vars(scenario)
+            data = {k: v for k, v in values.items() if v is not None}
+        if isinstance(model, CompiledAircraft):
+            return _aircraft_case(model, data, audit, options)
+        outer_temp, outer_source = _outer_boundary_temperature_c(scenario)
         cabin_default = float(_value(scenario, "cabin_temperature_c", _value(scenario, "cabin_c", 24.0)))
         inside_h = float(model.metadata.get("inside_h_w_m2_k", self.default_inside_h_w_m2_k)) if isinstance(model.metadata, Mapping) else self.default_inside_h_w_m2_k
         window_u_default = float(model.metadata.get("window_u_w_m2_k", self.default_window_u_w_m2_k)) if isinstance(model.metadata, Mapping) else self.default_window_u_w_m2_k
@@ -91,6 +885,17 @@ class ParametricCabinRun:
             else:
                 temperatures[zone.id] = cabin_default
 
+        inside_h = interior_h(data, model.metadata, cabin_default, inside_h, methods["interior_h"])
+        solar_irradiance = float(data.get("solar_irradiance_w_m2", model.metadata.get("solar_irradiance_w_m2", 0.)) or 0.)
+        boundaries = {}
+        if methods["skin_boundary"] != "handoff_table":
+            outer_source = methods["skin_boundary"]
+            for segment in model.segments:
+                boundaries[segment.id] = skin_boundary(data, methods, segment.outer_surface, temperatures[segment.zone_id],
+                    solar_irradiance, self.default_wall_u_w_m2_k if switches["wall"] else 0.)
+            if boundaries:
+                outer_temp = fsum(row["skin_temperature_c"] for row in boundaries.values()) / len(boundaries)
+        gap_transfer = None if methods["air_gap"] == "handoff_legacy" else cavity_transfer
         stack_lookup: dict[str, LayerStack] = {}
         for item in model.layer_stacks:
             stack_obj = LayerStack.from_mapping(item) if isinstance(item, Mapping) else item
@@ -108,6 +913,10 @@ class ParametricCabinRun:
             "partitions_by_id": {},
             "internal_loads_by_id": {},
         }
+        if boundaries:
+            physical_outputs["skin_balances_by_id"] = boundaries
+        if methods["interior_h"] != "direct":
+            physical_outputs["inside_h_w_m2_k"] = inside_h
         applied: list[dict[str, Any]] = []
         excluded: list[dict[str, Any]] = []
         node_traces: list[dict[str, Any]] = []
@@ -117,18 +926,27 @@ class ParametricCabinRun:
         # 1. Segments: partition opaque area into net-skin band + structural frame/stringer rib band.
         for segment in model.segments:
             zone_temp = temperatures.get(segment.zone_id, cabin_default)
-            delta = outer_temp - zone_temp
+            skin_c = boundaries.get(segment.id, {}).get("skin_temperature_c", outer_temp)
+            delta = skin_c - zone_temp
             area = net_area(segment, model, rounding="exact")
             bands = segment_structural_band_areas(segment, model, opaque_area_m2=area, owned_frames=ownership)
             skin_area = bands["net_skin_area_m2"]
             rib_area = bands["rib_area_m2"]
+            if not switches["wall"]:
+                physical_outputs["segments"][segment.id] = dict(segment_id=segment.id, zone_id=segment.zone_id,
+                    area_m2=area, net_skin_area_m2=skin_area, rib_area_m2=rib_area, skin_heat_w=0., rib_heat_w=0.,
+                    heat_w=0., status="skipped")
+                segment_totals[segment.id] = 0.
+                excluded.append(dict(id="segment:" + segment.id, label=segment.name, reason="wall_switch_off", heat_w=0.))
+                continue
             solver_trace: dict[str, Any] | None = None
             rib_trace: dict[str, Any] | None = None
 
             skin_stack = stack_lookup.get(segment.layer_stack_id) if segment.layer_stack_id else None
             if skin_stack is not None:
                 fin_h = resolve_stack_fin_height_m(skin_stack.metadata, model, segment)
-                solved = solve_gap_stack(skin_stack, outer_temp, zone_temp, fin_height_m=fin_h, surface_h_w_m2_k=inside_h)
+                solved = solve_gap_stack(skin_stack, skin_c, zone_temp, fin_height_m=fin_h,
+                                          surface_h_w_m2_k=inside_h, gap_transfer=gap_transfer)
                 if not solved.converged or not isfinite(solved.heat_flux_w_m2):
                     raise ValueError(f"segment {segment.id} layer stack did not converge: {solved.diagnostics}")
                 skin_heat = skin_area * solved.heat_flux_w_m2
@@ -142,7 +960,8 @@ class ParametricCabinRun:
                 rib_stack = stack_lookup.get(rib_stack_id) if rib_stack_id else None
                 if rib_stack is not None:
                     rib_fin_h = resolve_stack_fin_height_m(rib_stack.metadata, model, segment)
-                    rib_solved = solve_gap_stack(rib_stack, outer_temp, zone_temp, fin_height_m=rib_fin_h, surface_h_w_m2_k=inside_h)
+                    rib_solved = solve_gap_stack(rib_stack, skin_c, zone_temp, fin_height_m=rib_fin_h,
+                                                  surface_h_w_m2_k=inside_h, gap_transfer=gap_transfer)
                     if not rib_solved.converged or not isfinite(rib_solved.heat_flux_w_m2):
                         raise ValueError(f"segment {segment.id} rib stack did not converge: {rib_solved.diagnostics}")
                     rib_heat = rib_area * rib_solved.heat_flux_w_m2
@@ -153,6 +972,17 @@ class ParametricCabinRun:
                     rib_u = inside_h * eff
                     rib_heat = rib_area * rib_u * delta
 
+            if segment.ventilation and switches["ventilated_gap"]:
+                thickness = next((layer.thickness_m for layer in skin_stack.layers if layer.kind == "air_gap"
+                                  and layer.thickness_m > 0), None) if skin_stack else None
+                thickness = segment.ventilation.get("thickness_m", thickness or segment.ventilation.get("rib_fin_height_m"))
+                if not thickness:
+                    raise InputError(f"{segment.id} 通风夹层需要正厚度")
+                flow = ventilated_path(segment.ventilation, data, skin_c, zone_temp, thickness)
+                solver_trace = {**(solver_trace or {}), "ventilation": flow}
+                if flow["flow_mass_kg_s"] > 1e-9 or skin_stack is None:
+                    skin_heat = skin_area * flow["heat_flux_w_m2"]
+                    solver_trace["heat_flux_w_m2"] = flow["heat_flux_w_m2"]
             heat = skin_heat + rib_heat
             row = {
                 "segment_id": segment.id, "zone_id": segment.zone_id, "area_m2": area,
@@ -162,6 +992,8 @@ class ParametricCabinRun:
                 "u_w_m2_k": (heat / area / delta if area and delta else self.default_wall_u_w_m2_k),
                 "status": "solved",
             }
+            if switches["internal_radiation"] and skin_area:
+                row["inner_wall_temp_c"] = zone_temp + skin_heat / (skin_area * inside_h)
             if solver_trace is not None:
                 row["gap_solver"] = solver_trace
             if rib_trace is not None:
@@ -173,23 +1005,30 @@ class ParametricCabinRun:
             node_traces.append({"node_id": f"segment:{segment.id}", "formula": "Q = Q_skin + Q_rib", "inputs": row, "output_w": heat})
 
         # 2. Windows: explicit glazing conduction and solar transmission paths.
-        solar_irradiance = float(_value(scenario, "solar_irradiance_w_m2",
-                                        model.metadata.get("solar_irradiance_w_m2", 0.0) if isinstance(model.metadata, Mapping) else 0.0) or 0.0)
         for window in model.windows:
             segment = segment_lookup.get(window.segment_id)
             zone_id = segment.zone_id if segment else (model.zones[0].id if model.zones else None)
             zone_temp = temperatures.get(zone_id, cabin_default) if zone_id else cabin_default
             conduction_area = max(0.0, float(window.count) * float(window.area_m2))
-            conduction_w = window_u_default * conduction_area * (outer_temp - zone_temp)
+            skin_c = boundaries.get(window.segment_id, {}).get("skin_temperature_c", outer_temp)
+            conduction_w = window_u_default * conduction_area * (skin_c - zone_temp) if switches["glazing_conduction"] else 0.
             optical_area = max(0.0, float(window.effective_optical_count) * float(window.effective_optical_area_m2))
             solar_w = solar_irradiance * optical_area * max(0.0, float(window.transmittance))
+            optics_result = {}
+            if not switches["solar_radiation"]:
+                solar_w = 0.
+            elif methods["glazing_optics"] == "multilayer_reflection_3_41":
+                optics = physics.solve_multilayer_glazing(window.optical_layers or [{"tau": window.transmittance}],
+                    solar_irradiance, optical_area, secondary_inward_fraction=window.metadata.get(
+                        "secondary_inward_fraction", window.inner_secondary_heat_fraction))
+                solar_w, optics_result = optics.inward_heat_w, optics.to_dict()
             total_win_w = conduction_w + solar_w
             w_row = {
                 "window_id": window.id, "segment_id": window.segment_id, "zone_id": zone_id,
                 "count": window.count, "area_m2": conduction_area, "optical_area_m2": optical_area,
                 "u_w_m2_k": window_u_default, "conduction_w": conduction_w, "solar_w": solar_w, "heat_w": total_win_w,
             }
-            physical_outputs["windows_by_id"][window.id] = w_row
+            physical_outputs["windows_by_id"][window.id] = {**w_row, **optics_result}
             if zone_id:
                 zone_totals[zone_id] = zone_totals.get(zone_id, 0.0) + total_win_w
             applied.append({"id": f"window:{window.id}", "kind": "window", "zone_id": zone_id, "heat_w": total_win_w})
@@ -204,13 +1043,14 @@ class ParametricCabinRun:
             seg_gate = True if segment is None else bool(segment.floor_enabled)
             gated_floor = floor.__class__(**{
                 **asdict(floor),
-                "project_floor_enabled": project_floor_enabled and floor.project_floor_enabled,
+                "project_floor_enabled": switches["floor"] and project_floor_enabled and floor.project_floor_enabled,
                 "segment_floor_enabled": seg_gate and floor.segment_floor_enabled,
             })
             result = solve_floor(gated_floor, outer_temp, zone_temp, inside_h_w_m2_k=inside_h)
             physical_outputs["floors_by_id"][floor.id] = result.to_dict()
             if result.status == "skipped":
-                excluded.append({"id": f"floor:{floor.id}", "reason": result.diagnostics[0] if result.diagnostics else "floor_gate_closed", "heat_w": 0.0})
+                reason = result.diagnostics[0] if switches["floor"] else "floor_switch_off"
+                excluded.append({"id": f"floor:{floor.id}", "reason": reason, "heat_w": 0.0})
             elif result.status != "solved" or not result.converged:
                 raise ValueError(f"floor {floor.id} failed to converge: {result.diagnostics}")
             else:
@@ -221,11 +1061,14 @@ class ParametricCabinRun:
 
         # 4. Bulkheads: use authoritative zone_temperatures and outer_temp.
         partition_results = solve_partitions(
-            model.bulkheads, model.zones,
-            ambient_temperature_c=outer_temp,
+            model.bulkheads if switches["partitions"] else (), model.zones,
+            ambient_temperature_c=outer_temp, method=methods["partition"],
             inside_h_w_m2_k=inside_h,
             zone_temperatures=temperatures,
         )
+        if not switches["partitions"]:
+            excluded.extend(dict(id="partition:" + p.id, label=p.name, reason="partitions_switch_off", heat_w=0.)
+                            for p in model.bulkheads)
         physical_outputs["partitions_by_id"] = {key: value.to_dict() for key, value in partition_results.items()}
         for partition_id, result in partition_results.items():
             for zone_id, heat in result.contributions.items():
@@ -248,12 +1091,28 @@ class ParametricCabinRun:
                     z_id = default_zone_id or ""
                 if not isfinite(load_w):
                     raise ValueError(f"non-finite internal load {load_id!r}")
-                physical_outputs["internal_loads_by_id"][str(load_id)] = {"id": str(load_id), "zone_id": z_id, "heat_w": load_w}
+                if z_id not in zone_totals:
+                    raise InputError(f"内部热源 {load_id!r} 引用了不存在的温区 {z_id!r}")
+                load = {"heat_w": load_w}
+                if options["profile"] != "handoff_compat":
+                    entry = dict(spec) if isinstance(spec, Mapping) else {}
+                    category = entry.get("kind", load_id)
+                    if category in ("people", "personnel") and "people_count" not in entry:
+                        entry.update(people_count=1, per_person_w=load_w)
+                    if category == "equipment":
+                        entry.setdefault("equipment_w", load_w)
+                    if any(key in entry for key in ("people_count", "equipment_w", "rated_power_w")):
+                        load = internal_load(entry, data, switches, temperatures[z_id])
+                    load_w = load["heat_w"]
+                physical_outputs["internal_loads_by_id"][str(load_id)] = {"id": str(load_id), "zone_id": z_id, **load}
                 if z_id:
                     zone_totals[z_id] = zone_totals.get(z_id, 0.0) + load_w
                 applied.append({"id": f"internal:{load_id}", "kind": "internal_load", "zone_id": z_id, "heat_w": load_w})
                 node_traces.append({"node_id": f"internal:{load_id}", "formula": "Q = Q_internal", "inputs": {"heat_w": load_w}, "output_w": load_w})
 
+        for kind, entry in _additional_sources(model, data, temperatures, physical_outputs, switches):
+            zone_totals[entry["zone_id"]] += entry["heat_w"]
+            applied.append(dict(id=kind + ":" + entry["id"], kind=kind, zone_id=entry["zone_id"], heat_w=entry["heat_w"]))
         final_total = sum(zone_totals.values())
         if not isfinite(final_total):
             raise ValueError("parametric cabin calculation produced non-finite total heat load")
@@ -261,7 +1120,7 @@ class ParametricCabinRun:
                              for credit in result.contributions.values()]
         final_totals = {"total_w": final_total, "by_zone": zone_totals, "by_segment": segment_totals,
                         "partition_conservation_w": sum(interzone_credits)}
-        sankey = [{"source": "ambient", "target": item["id"], "value_w": item["heat_w"]} for item in applied]
+        sankey = _sankey(model, physical_outputs, zone_totals, excluded)
         return {
             "scenario_id": str(_value(scenario, "id", _value(scenario, "scenario_id", "case"))),
             "outer_temp_c": outer_temp,
@@ -270,6 +1129,7 @@ class ParametricCabinRun:
             "final_totals": final_totals, "node_traces": node_traces, "sankey": sankey,
             "mathml": {"segment": "Q = Q_skin + Q_rib", "bulkhead": "Q = U A (T_l - T_r)"},
             "audit": audit,
+            **_history(options, model, data, physical_outputs, temperatures, inside_h, final_total),
         }
 
     def run_batch(self, scenarios: Iterable[Any]) -> list[dict[str, Any]]:

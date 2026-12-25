@@ -657,7 +657,7 @@ def decorate_case(case: dict, options: dict, states: dict, nodes: dict, plan: di
             inputs = [{**i, "name": privacy.text(key, i["name"]), "label": privacy.text(key, i["label"])}
                       for i in inputs]
         summary = reason or ("已收敛" if iterations and iterations[-1]["accepted"] else "已计算")
-        strategy_title = " | ".join(slot["label"] for slot in slots) or spec.title
+        strategy_title = "、".join(slot["label"] for slot in slots) or spec.title
         formula = rendered(notation)
         metrics = inputs if kind in TRANSFORM or kind == "structure.skin_band" else (outputs[1:] or inputs)
         card = {"formula_mathml": formula, "formula_text": text, "strategy_label": strategy_title,
