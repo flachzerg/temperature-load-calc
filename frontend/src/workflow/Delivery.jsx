@@ -6,12 +6,12 @@ import {Braces, ChevronDown, Download, FileCode2, FileText, LockKeyhole, Sheet, 
 import {displayText} from "./Formula";
 import {WorkflowSelect} from "./Select";
 
-import "./envelope.css";
+import "./delivery.css";
 
 export const formats = [
   ["docx", "Word 工程报告", FileText, "thermal-load-report.docx", "代表工况演算、包线结果与附录 A"],
   ["html", "交互式计算书", FileCode2, "thermal-load-calculation.html", "节点公式、代入与迭代明细"],
-  ["csv", "分舱包线数据表", Sheet, "thermal-load-results.csv", "结构 / 太阳 / 人员 / 设备 / 分舱载荷 / UA"],
+  ["csv", "分舱包线数据表", Sheet, "thermal-load-results.csv", "结构、太阳辐射、人员、设备、分舱载荷与 UA"],
   ["json", "完整计算快照", Braces, "workflow-result.json", "全精度计算结果与生效参数"],
 ];
 
@@ -52,13 +52,15 @@ export function ExportPopover({run, current, stale, busy, download, exportFormat
           }))}
           onChange={setChoice}/>
       </div>
-      {available.map(([format, title, Icon, , detail]) => <Button variant="ghost" size="sm" key={format} type="button" className="report-option"
-        data-report-format={format} disabled={Boolean(lock)} onClick={() => {
-          download(format, {scope, representativeScenarioId});
-          setOpen(false);
-        }}>
-        <Icon size={21}/><span><b>{generic ? format.toUpperCase() : title + " (." + format + ")"}</b>{!generic && <small>{detail}</small>}</span><Download size={15}/>
-      </Button>)}
+      <div className="report-options">
+        {available.map(([format, title, Icon, , detail]) => <Button variant="ghost" size="sm" key={format} type="button" className="report-option"
+          data-report-format={format} disabled={Boolean(lock)} onClick={() => {
+            download(format, {scope, representativeScenarioId});
+            setOpen(false);
+          }}>
+          <Icon size={21}/><span><b>{generic ? format.toUpperCase() : title + " (." + format + ")"}</b>{!generic && <small>{detail}</small>}</span><Download size={15}/>
+        </Button>)}
+      </div>
     </PopoverContent>
   </Popover></div>;
 }

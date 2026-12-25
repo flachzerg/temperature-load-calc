@@ -4,15 +4,11 @@ import {Checkbox} from "@/components/ui/checkbox";
 import {Switch} from "@/components/ui/switch";
 import {ToggleGroup, ToggleGroupItem} from "@/components/ui/toggle-group";
 import {Label} from "@/components/ui/label";
-import {Tooltip, TooltipContent, TooltipTrigger} from "@/components/ui/tooltip";
 import {WorkflowSelect} from "../../workflow/Select";
 import {EntityReference} from "./EntityReference";
 import {fieldError, readBinding, writeBinding} from "./bindings";
 
-/** Attach a registered tooltip without replacing the interactive element. @param {object} props */
-export function Hint({text, children}) {
-  return <Tooltip><TooltipTrigger asChild>{children}</TooltipTrigger><TooltipContent>{text}</TooltipContent></Tooltip>;
-}
+export {AppTooltip as Hint} from "../ui/AppTooltip";
 
 /** Stage text locally until blur and keep invalid drafts outside project history. @param {object} props */
 export function FieldControl({field, project, value, onChange, disabled, ...props}) {

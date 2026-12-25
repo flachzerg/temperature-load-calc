@@ -1,5 +1,5 @@
 import {Check, ListFilter} from "lucide-react";
-import {Hint} from "../workbench/forms/SchemaForm";
+import {AppTooltip} from "../workbench/ui/AppTooltip";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
@@ -58,7 +58,8 @@ function LatexSymbol({latex}) {
     if (tokens[cursor] === "}") cursor++;
     return nodes;
   }
-  return <math aria-label={latex} title={latex}><mrow>{sequence()}</mrow></math>;
+  const accessible = normalized(latex);
+  return <math aria-label={accessible}><mrow>{sequence()}</mrow></math>;
 }
 
 /** Normalize the raw expression and the visible Greek symbol for lookup. @param {string} text */
@@ -128,8 +129,7 @@ function ParameterInput({item, controller}) {
   const cancel = useRef(false);
   const {locked, edit, notify} = controller;
   useEffect(() => { setDraft(null); }, [item.current]);
-  const common = {"data-param-id": item.id, "aria-label": item.label, disabled: locked || item.readonly,
-    title: item.readonly ? "由当前配置确定" : item.label};
+  const common = {"data-param-id": item.id, "aria-label": item.label, disabled: locked || item.readonly};
   if (item.kind === "enum") return <WorkflowSelect {...common} compact className="param-enum-select"
     value={item.current} options={item.choices.map(key => ({value: key, label: options[key] || key}))}
     onChange={val => edit(item, val)}/>;
@@ -153,7 +153,7 @@ function ParameterInput({item, controller}) {
       try { value = parseDraft(item, draft); }
       catch (error) {
         if (!(error instanceof RangeError)) throw error;
-        notify(item.label + " / " + error.message);
+        notify(item.label + "：" + error.message);
         return;
       }
       edit(item, value);
@@ -182,13 +182,17 @@ function Quantity({item, controller}) {
 
 /** Show signed changes and restore exactly one field. @param {object} props */
 function Difference({item, controller}) {
-  if (!item.changed) return <Hint text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></Hint>;
+  if (!item.changed) return <AppTooltip text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></AppTooltip>;
   const delta = typeof item.current === "number" ? convert(item.current, item.scale) - convert(item.base, item.scale) : null;
-  const original = "原 " + display(item, item.base);
-  return <div className="param-delta" title={item.label + " / " + original}>
-    <span>{delta === null ? original : <>{delta > 0 ? "+" : ""}{formatValue(delta, 8)} <small>({original})</small></>}</span>
-    {!item.readonly && <Button variant="ghost" size="sm" type="button" className="param-revert" aria-label={"恢复" + item.label}
-      disabled={controller.locked} onClick={() => controller.restore([item])}><RotateCcw size={13}/></Button>}
+  const original = display(item, item.base);
+  return <div className="param-delta">
+    <AppTooltip text={item.label + " 原值 " + original}>
+      <span tabIndex={0}>{delta === null ? "原 " + original : <>{delta > 0 ? "+" : ""}{formatValue(delta, 8)} <small>(原 {original})</small></>}</span>
+    </AppTooltip>
+    {!item.readonly && <AppTooltip text={"恢复" + item.label}>
+      <Button variant="ghost" size="sm" type="button" className="param-revert" aria-label={"恢复" + item.label}
+        disabled={controller.locked} onClick={() => controller.restore([item])}><RotateCcw size={13}/></Button>
+    </AppTooltip>}
   </div>;
 }
 
@@ -281,7 +285,7 @@ function ParameterTable({group, controller}) {
           <Quantity {...{item, controller}}/></td>)}
         <td {...focusEvents(target, controller)}>{changed.length ? changed.map(item =>
           <div key={item.id}>{changed.length > 1 && item.label.slice(row.label.length)}
-            <Difference {...{item, controller}}/></div>) : <Hint text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></Hint>}</td>
+            <Difference {...{item, controller}}/></div>) : <AppTooltip text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></AppTooltip>}</td>
       </tr>;
     })}</tbody>
   </table></div>;
@@ -390,7 +394,7 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
       }
     }
     assignPath(next, item.keys, value);
-    // Keep physical windshield / vent / observation count & single-window area synced across conduction and solar optics.
+    // Keep physical windshield, vent and observation count & single-window area synced across conduction and solar optics.
     const pairedId = pairedGlazingItemId(item.id);
     if (pairedId) {
       const paired = groups.flatMap(group => group.items).find(field => field.id === pairedId);
@@ -451,7 +455,7 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
       }
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      notify((upload ? "参数导入失败 / " : "参数导出失败 / ") + error.message);
+      notify((upload ? "参数导入失败：" : "参数导出失败：") + error.message);
     } finally {
       setPending(false);
     }
@@ -482,9 +486,14 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
           setQuery(event.target.value); setGroup(""); scroll.current.scrollTop = 0;
         }}/></Label>
       <div className="param-files">
-        <Hint text="仅显示已修改参数"><Label className="wb-compare"><ListFilter size={14}/><Switch aria-label="仅看已改" checked={onlyChanged} onCheckedChange={() => {
-          setOnlyChanged(!onlyChanged); setGroup(""); scroll.current.scrollTop = 0;
-        }}/><span className={`wf-count-badge ${changed ? "is-amber" : ""}`}>{changed}</span></Label></Hint>
+        <Label className="wb-compare"><ListFilter size={14}/>
+          <AppTooltip text="仅显示已修改参数" side="bottom">
+            <Switch aria-label="仅看已改" checked={onlyChanged} onCheckedChange={checked => {
+              setOnlyChanged(checked); setGroup(""); scroll.current.scrollTop = 0;
+            }}/>
+          </AppTooltip>
+          <span className={`wf-count-badge ${changed ? "is-amber" : ""}`}>{changed}</span>
+        </Label>
         <div className="param-origin-box"><span>基准:</span>
           <WorkflowSelect aria-label="恢复基准" compact className="param-origin-select"
             value={origin} options={originOptions} onChange={setOrigin}/>
@@ -494,14 +503,20 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
           event.target.value = "";
           if (upload) transfer(upload.name.split(".").pop().toLowerCase(), upload);
         }}/>
-        <Button variant="ghost" size="sm" type="button" title="导入参数" aria-label="导入参数" disabled={locked} onClick={() => file.current.click()}><Upload size={15}/></Button>
+        <AppTooltip text="导入参数">
+          <Button variant="ghost" size="sm" type="button" aria-label="导入参数" disabled={locked} onClick={() => file.current.click()}><Upload size={15}/></Button>
+        </AppTooltip>
         <Popover open={exportOpen} onOpenChange={setExportOpen}>
-          <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button" title="导出参数" aria-label="导出参数"><Download size={15}/></Button></PopoverTrigger>
+          <AppTooltip text="导出参数">
+            <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button" aria-label="导出参数"><Download size={15}/></Button></PopoverTrigger>
+          </AppTooltip>
           <PopoverContent className="w-auto">{["csv", "json"].map(format => <Button variant="ghost" size="sm" key={format} type="button" data-param-export={format} disabled={locked}
             onClick={() => { setExportOpen(false); transfer(format); }}>{format.toUpperCase()}</Button>)}</PopoverContent>
         </Popover>
-        <Button variant="ghost" size="sm" type="button" disabled={!changed || locked} title="全部恢复" aria-label="全部恢复"
-          onClick={() => restore(groups.flatMap(group => group.items))}><RotateCcw size={15}/></Button>
+        <AppTooltip text="全部恢复">
+          <Button variant="ghost" size="sm" type="button" disabled={!changed || locked} aria-label="全部恢复"
+            onClick={() => restore(groups.flatMap(group => group.items))}><RotateCcw size={15}/></Button>
+        </AppTooltip>
       </div>
     </div>
     <div className="param-groups" ref={scroll} onScroll={followScroll}>
@@ -512,8 +527,10 @@ export function ParameterPanel({catalog, project, baselineProject, initialProjec
     </div>
     <footer>
       <Button variant="ghost" size="sm" type="button" disabled={!formulaNode} onClick={() => onOpenFormula(formulaNode, formula?.port)}>查看本组公式推导 <ArrowRight size={14}/></Button>
-      <Button variant="ghost" size="sm" type="button" disabled={!active?.count || locked} title={active?.label}
-        onClick={() => restore(active.items)}>恢复本组{baseline}</Button>
+      <AppTooltip text={active?.label} side="top">
+        <Button variant="ghost" size="sm" type="button" disabled={!active?.count || locked}
+          onClick={() => restore(active.items)}>恢复本组{baseline}</Button>
+      </AppTooltip>
     </footer>
   </section>;
 }

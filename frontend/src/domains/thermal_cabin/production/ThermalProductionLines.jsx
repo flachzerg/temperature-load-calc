@@ -4,6 +4,7 @@ import {Button} from "@/components/ui/button";
 import {Popover, PopoverContent, PopoverTrigger} from "@/components/ui/popover";
 import {Switch} from "@/components/ui/switch";
 import {TnoLineCard, TnoSegmentedMeter, TnoSlotGrid, TnoStepControl} from "../../../workbench/production";
+import {AppTooltip} from "../../../workbench/ui/AppTooltip";
 import {formatValue, formatWatts} from "../../../workflow/values";
 import {parsePath, readPath} from "../../../workflow/parameterDiff";
 import {floorActive, fmt, geometry, nextId} from "../geometry/model";
@@ -596,9 +597,9 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
       visual={<WallCrossSectionSvg layers={wallPreview?.layers || []}/>}
       controls={<div className="tno-control-stack">
         {skinRows.length > 1 && <div className="tno-inline-metric" onClick={event => event.stopPropagation()}>
-          <span title={activeWallRow?.segment?.name || activeWallRow?.segment?.id}>
-            {activeWallRow?.segment?.name || activeWallRow?.segment?.id}
-          </span>
+          <AppTooltip label={activeWallRow?.segment?.name || activeWallRow?.segment?.id} side="top">
+            <span>{activeWallRow?.segment?.name || activeWallRow?.segment?.id}</span>
+          </AppTooltip>
           <span className="inline-flex items-center gap-0.5">
             <Button type="button" variant="ghost" size="icon-xs" aria-label="上一舱段层栈"
               onClick={() => setStackIndex(prev => (prev - 1 + skinRows.length) % skinRows.length)}><ChevronLeft size={12}/></Button>

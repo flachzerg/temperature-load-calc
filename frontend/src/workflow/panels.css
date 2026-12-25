@@ -23,9 +23,6 @@
   width: min(1240px, 96vw); max-width: none; max-height: 92dvh; margin: auto; padding: 0; color: #192c33; background: white;
   border: 1px solid #dce5e5; box-shadow: 0 24px 70px #192c3336; border-radius: 16px; overflow: hidden;
 }
-.ndv-dialog { opacity: 0; transform: translateY(5px); transition: opacity .15s, transform .15s, display .15s allow-discrete, overlay .15s allow-discrete; }
-.ndv-dialog[open] { opacity: 1; transform: translateY(0); }
-@starting-style { .ndv-dialog[open] { opacity: 0; transform: translateY(5px); } }
 .ndv-discard {
   display: flex; align-items: center; gap: 8px; padding: 9px 18px; flex-wrap: wrap;
   color: #80500d; background: #fffbf2; border-bottom: 1px solid #ead3a8;
@@ -33,8 +30,6 @@
 .ndv-discard strong { margin-right: auto; }
 .ndv-discard button:first-of-type { color: #923d13; }
 .ndv-title svg { color: var(--workflow-brand); }
-.ndv-dialog::backdrop { background: #142f3560; animation: wfShade .18s var(--ease); }
-@keyframes wfShade { from { opacity: 0; } }
 .ndv-dialog form { display: flex; flex-direction: column; max-height: 92dvh; }
 .ndv-header { padding: 16px 20px; flex-wrap: wrap; border-bottom: 1px solid #dce5e5; }
 .ndv-title { min-width: 0; overflow-wrap: anywhere; }

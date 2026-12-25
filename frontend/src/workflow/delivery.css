@@ -1,0 +1,151 @@
+.report-export {
+  --line: var(--ds-border);
+  --brand: var(--ds-brand);
+  --muted: var(--ds-muted);
+  min-width: 0;
+}
+
+.report-export :focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.report-popover {
+  z-index: var(--ds-z-popover);
+  width: min(360px, calc(100vw - 24px));
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ds-text);
+  background: var(--ds-surface);
+  font-size: var(--ds-text-md);
+  line-height: 1.5;
+}
+
+.report-popover header,
+.report-popover p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.report-popover header {
+  min-height: 28px;
+  justify-content: space-between;
+  font-size: var(--ds-text-lg);
+}
+
+.report-popover header button {
+  width: 28px;
+  padding: 0;
+}
+
+.report-popover p {
+  margin: 0;
+  padding: 8px 10px;
+  color: #97420b;
+  background: var(--ds-warning-bg);
+  border: 1px solid #ead3a8;
+  border-radius: var(--ds-radius-6);
+  font-size: var(--ds-text-sm);
+}
+
+.report-scope {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--ds-radius-8);
+  background: var(--ds-muted-bg);
+}
+
+.report-scope button {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding-inline: 6px;
+  color: var(--ds-muted);
+  font-size: var(--ds-text-sm);
+}
+
+.report-scope button[aria-pressed=true] {
+  color: var(--ds-brand);
+  font-weight: 650;
+  background: var(--ds-surface);
+  box-shadow: 0 1px 2px rgba(15, 38, 44, .08);
+}
+
+.report-case-field {
+  display: grid;
+  gap: 5px;
+}
+
+.report-field-label {
+  color: var(--ds-muted);
+  font-size: var(--ds-text-sm);
+}
+
+.report-case-select {
+  width: 100%;
+  height: 32px;
+}
+
+.report-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-option {
+  height: auto;
+  min-height: 54px;
+  padding: 10px 12px;
+  white-space: normal;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-8);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  text-align: left;
+}
+
+.report-option span {
+  min-width: 0;
+}
+
+.report-option b,
+.report-option small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.report-option b {
+  color: var(--ds-secondary-text);
+  font-weight: 650;
+}
+
+.report-option small {
+  margin-top: 3px;
+  color: var(--ds-muted);
+  font-size: var(--ds-text-xs);
+  line-height: 1.35;
+}
+
+.report-option svg {
+  color: var(--ds-brand);
+}
+
+.report-option:enabled:hover {
+  background: var(--ds-selected);
+  border-color: var(--ds-brand);
+  color: var(--ds-brand);
+}
+
+.report-option:disabled {
+  cursor: default;
+  opacity: .48;
+  background: var(--ds-muted-bg);
+}

@@ -1,5 +1,163 @@
 .workflow-canvas { display: flex; flex-direction: column; position: relative; z-index: 1; isolation: isolate; container: workflow-canvas / inline-size; background: #f7f9f9; }
 .wf-flow-stage { position: relative; flex: 1 1 0; min-height: 0; }
+.wf-floating-blueprint {
+  position: absolute;
+  left: 12px;
+  bottom: 62px;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, calc(100% - 24px));
+  height: 160px;
+  min-width: 240px;
+  min-height: 132px;
+  overflow: hidden;
+  border: 1px solid rgba(110, 167, 186, 0.34);
+  border-radius: 10px;
+  background: #0d2230;
+  color: #e6f4f8;
+  box-shadow: 0 2px 6px rgba(9, 24, 35, 0.28), 0 10px 26px rgba(9, 24, 35, 0.22);
+  animation: wfRise 180ms ease-out;
+  transition: width 180ms var(--ease), height 180ms var(--ease), left 180ms var(--ease), top 180ms var(--ease), box-shadow 180ms var(--ease), border-color 160ms ease;
+}
+.wf-floating-blueprint:hover {
+  border-color: rgba(126, 200, 218, 0.52);
+}
+.wf-floating-blueprint.is-expanded {
+  box-shadow: 0 4px 12px rgba(9, 24, 35, 0.34), 0 16px 38px rgba(9, 24, 35, 0.28);
+}
+.wf-floating-blueprint.is-dragging,
+.wf-floating-blueprint.is-resizing {
+  transition: none;
+  border-color: rgba(45, 212, 191, 0.72);
+  box-shadow: 0 6px 18px rgba(9, 24, 35, 0.42), 0 0 0 2px rgba(45, 212, 191, 0.2);
+}
+.wf-bp-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 30px;
+  height: 30px;
+  padding: 0 6px 0 9px;
+  background: #091823;
+  border-bottom: 1px solid rgba(110, 167, 186, 0.24);
+  color: #d8ecf3;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.wf-floating-blueprint.is-dragging .wf-bp-header {
+  cursor: grabbing;
+  background: #0b202e;
+}
+.wf-bp-grip {
+  flex: none;
+  color: #7eaab8;
+  opacity: 0.85;
+}
+.wf-bp-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #dff1f7;
+}
+.wf-bp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.workflow-workbench .wf-bp-btn,
+.wf-bp-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  color: #9fd4e0;
+  background: transparent;
+}
+.workflow-workbench .wf-bp-btn:enabled:hover,
+.wf-bp-btn:enabled:hover {
+  background: rgba(45, 212, 191, 0.18);
+  color: #ffffff;
+}
+.wf-bp-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.wf-floating-blueprint :is(.cad-bp-bar, .tc-cad-tools, .ab-bar) {
+  display: none;
+}
+.wf-floating-blueprint :is(.cad-blueprint, .tc.tc-overview, .tc.tc-overview[data-collapsed=true], .left-rail-blueprint, .ab-root) {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+.wf-floating-blueprint :is(.cad-bp-viewport, .ab-viewport) {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  padding: 4px 6px;
+}
+.wf-floating-blueprint :is(.ab-svg, .tc-side-view) {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  display: block;
+}
+.wf-bp-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background:
+    linear-gradient(135deg, transparent 0 42%, rgba(159, 212, 224, 0.45) 42% 52%, transparent 52% 66%, rgba(159, 212, 224, 0.72) 66% 76%, transparent 76% 100%);
+  border-bottom-right-radius: 9px;
+  transition: opacity 150ms ease, filter 150ms ease;
+  opacity: 0.72;
+}
+.wf-bp-resize-handle:hover,
+.wf-floating-blueprint.is-resizing .wf-bp-resize-handle {
+  opacity: 1;
+  background:
+    linear-gradient(135deg, transparent 0 42%, rgba(45, 212, 191, 0.7) 42% 52%, transparent 52% 66%, rgba(45, 212, 191, 0.96) 66% 76%, transparent 76% 100%);
+}
+@container workflow-canvas (width < 560px) {
+  .workflow-canvas .wf-top button { padding-inline: 4px; font-size: 11px; }
+}
+@container workflow-canvas (width < 480px) {
+  .workflow-canvas .wf-top, .workflow-canvas .wf-flow-summary { top: 94px; }
+  .workflow-canvas .wf-floating-blueprint { bottom: 108px; max-width: calc(100% - 24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-floating-blueprint, .wf-floating-blueprint :is(.cad-bp-viewport, .tc-side-view) { animation: none; transition: none; }
+}
 .workflow-canvas .react-flow { --xy-edge-stroke: #82a6a6; --xy-edge-stroke-width: 2; --xy-connectionline-stroke: #155b60; --xy-connectionline-stroke-width: 3; }
 .workflow-canvas .react-flow__node, .workflow-canvas .react-flow__edge { transition: opacity 175ms var(--ease); }
 .workflow-canvas .wf-muted-node, .workflow-canvas .wf-muted-edge { opacity: .38; }
@@ -52,6 +210,11 @@
   100% { box-shadow: 0 0 0 0 #155b6000; }
 }
 .workflow-node-disabled { background: #f2f6f6; border-style: dashed; color: #62787d; }
+.workflow-canvas .workflow-node[data-switch-off=true] {
+  background: var(--ds-muted-bg); border-style: dashed; box-shadow: none;
+}
+.workflow-node[data-switch-off=true] .wf-icon { filter: grayscale(1); opacity: .65; }
+.workflow-node[data-switch-off=true] .wf-node-text small { color: var(--ds-muted); font-weight: 600; }
 .wf-icon { display: inline-grid; place-items: center; color: #155b60; background: #eaf3f3; border-radius: 11px; width: 42px; height: 42px; flex: none; }
 .wf-icon[data-kind="边界与热源"] { color: #99551a; background: #fff2de; }
 .wf-icon[data-kind="汇总输出"] { color: #fff; background: #155b60; }
@@ -79,9 +242,16 @@
 .wf-strategy-ab { position: absolute; bottom: -5px; right: -8px; padding: 0 4px; border-radius: 4px; background: #155b60; color: #fff; font-style: normal; font-size: 9px; font-weight: 700; line-height: 1.45; }
 .wf-strategy > b { max-width: 100%; padding-inline: 2px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wf-subedge .react-flow__edge-path { stroke-dasharray: 5 4; stroke: #7ba6a3; stroke-width: 1.7; }
-.workflow-canvas .wf-link { transition: stroke .18s, stroke-width .18s; }
+.workflow-canvas .wf-link { stroke-linecap: round; transition: stroke .18s, stroke-width .18s; }
+.workflow-canvas .react-flow__edge:is(:hover, .selected):not(.wf-model-dep) { opacity: 1; }
+.workflow-canvas .wf-model-anchor { visibility: hidden; pointer-events: none; }
+.workflow-canvas .react-flow__edge.wf-model-dep,
+.workflow-canvas .wf-model-dep .react-flow__edge-path {
+  pointer-events: none; stroke: #6b8e9e; stroke-width: 1.25; stroke-dasharray: 4 5; animation: none;
+}
+.workflow-canvas .wf-model-dep.wf-active .react-flow__edge-path { stroke: #155b60; }
 .workflow-canvas .wf-link.skipped { stroke-dasharray: 5 5; stroke: #91a3a5; }
-.workflow-canvas :is(.wf-active .wf-link,.wf-link.hot), .workflow-canvas.is-running .wf-link {
+.workflow-canvas :is(.wf-active .wf-link,.wf-link.hot), .workflow-canvas.is-running .wf-link:not(.wf-model-dep) {
   stroke: #1d7a5f; stroke-width: 3.1; stroke-dasharray: 8 4; animation: wfFlow 1s linear infinite;
 }
 @keyframes wfFlow { to { stroke-dashoffset: -36; } }
@@ -101,9 +271,9 @@
 .workflow-workbench .wf-edge-tools button { min-width: 26px; height: 26px; border-radius: 24px; }
 :is(.wf-hud,.wf-node-tools,.wf-edge-tools) button:is(:enabled:hover,[aria-pressed="true"]) { color: #155b60; background: #eaf3f3; }
 :is(.wf-node-tools [data-node-action=delete],.wf-edge-tools button:last-child):enabled:hover { background: #fff0ec; color: #b63f34; }
-.wf-top { top: 14px; right: 14px; }
+.wf-top { top: 56px; left: 12px; }
 .wf-flow-summary {
-  position: absolute; z-index: 20; top: 14px; left: 14px;
+  position: absolute; z-index: 20; top: 56px; left: 12px;
   display: inline-flex; align-items: center; gap: 7px;
   padding: 6px 12px; border: 1px solid var(--workflow-border); border-radius: 20px; box-shadow: 0 2px 6px #163e4008;
   background: #ffffffed; color: #486669; font-size: 12px; font-weight: 550;
@@ -128,14 +298,13 @@
   box-shadow: 0 1px 3px #00000028;
 }
 .workflow-workbench .wf-run {
-  position: absolute; z-index: 26; left: 50%; bottom: 18px; transform: translateX(-50%);
+  position: absolute; z-index: 26; left: 50%; bottom: 16px; transform: translateX(-50%);
   display: inline-flex; justify-content: center; align-items: center; gap: 9px; min-width: 148px;
-  height: 46px; padding: 0 23px; border-radius: 99px; border: 1px solid #124f53; background: #155b60;
+  height: 40px; padding: 0 18px; border-radius: 99px; border: 1px solid #124f53; background: #155b60;
   color: white; font-size: 15px; font-weight: 650; letter-spacing: .02em; white-space: nowrap;
   box-shadow: inset 0 1px 0 #ffffff30, 0 3px 7px #103d4133, 0 9px 22px #155b602b;
 }
-.wf-run:enabled:hover { transform: translate(-50%, -2px); background: #104e53; box-shadow: 0 8px 22px #155b6044; }
-.wf-run:enabled:active { transform: translate(-50%, 0); }
+.wf-run:enabled:hover { background: #104e53; box-shadow: 0 8px 22px #155b6044; }
 .wf-run:focus-visible { outline: 3px solid #70a7a9; outline-offset: 3px; }
 .workflow-workbench .wf-run:disabled { opacity: 1; background: #3b7073; cursor: progress; }
 .wf-run[data-stale=true]:enabled::after {
@@ -147,8 +316,12 @@
   75%, to { box-shadow: 0 0 0 12px #155b6000; }
 }
 .wf-top > button:first-child { background: #155b60; color: white; }
-.wf-bottom { bottom: 14px; left: 14px; }
-.wf-bottom span { padding: 2px 11px 2px 6px; font-size: 12px; border-right: 1px solid #dce5e5; }
+.wf-bottom { bottom: 16px; left: 12px; flex-wrap: nowrap; gap: 0; padding: 4px; }
+.wf-bottom > div { display: flex; align-items: center; justify-content: center; }
+.wf-bottom > div + div { padding-left: 4px; margin-left: 4px; border-left: 1px solid var(--workflow-border); }
+.workflow-workbench .wf-hud.wf-bottom button { width: 28px; min-width: 28px; height: 28px; padding: 0; }
+.wf-bottom output { min-width: 40px; font: 550 12px var(--font-mono); text-align: center; }
+.wf-module-index { margin-right: 6px; font: 600 12px var(--font-mono); color: var(--workflow-brand); }
 .wf-menu { display: grid; width: 142px; z-index: 20; }
 .wf-top [data-canvas-action="toggle-steps"] { margin-left: 2px; background: #f2f6f6; font-variant-numeric: tabular-nums; }
 .wf-top [data-canvas-action="toggle-steps"][aria-pressed="true"] { color: #155b60; background: #dcedeb; }
@@ -218,19 +391,18 @@
 .wf-popover > p, .wf-popover > div:not(.math-display) { margin-top: 5px; color: #51656c; font-size: 12px; }
 .wf-popover > strong { font-size: 17px; color: #155b60; }
 @keyframes wfRise { from { opacity: 0; transform: translateY(7px) scale(.98); } to { opacity: 1; transform: none; } }
-/* Leave the center clear at the minimum 512px desktop canvas width. */
-@container workflow-canvas (max-width: 720px) {
-  .wf-bottom { display: grid; grid-template-columns: repeat(3, 30px) 44px; bottom: 12px; left: 12px; }
-  .wf-bottom span { padding: 0; text-align: center; grid-area: 1 / 4 / 3 / 5; border: none; }
-  .workflow-canvas .react-flow__minimap { bottom: 75px; }
+@container workflow-canvas (width < 760px) {
+  .workflow-workbench .wf-hud.wf-bottom button { width: 23px; min-width: 23px; height: 26px; }
+  .wf-bottom > div + div { padding-left: 2px; margin-left: 2px; }
+  .wf-bottom output { min-width: 34px; font-size: 11px; }
+  .workflow-workbench .wf-run { padding-inline: 12px; gap: 5px; }
 }
-@container workflow-canvas (max-width: 485px) {
-  .wf-bottom { display: flex; left: 50%; bottom: 8px; transform: translateX(-50%); }
-  .workflow-workbench .wf-run { bottom: 59px; min-width: 134px; height: 39px; }
-  .wf-flow-summary { top: 8px; left: 8px; padding: 6px 8px; font-size: 11px; }
+@container workflow-canvas (width < 640px) {
+  .wf-bottom { display: grid; grid-template-columns: max-content max-content; align-items: center; row-gap: 2px; }
+  .wf-bottom > div:nth-child(3) { margin: 0; padding: 0; border: 0; }
+  .workflow-canvas .react-flow__minimap { width: 26cqi !important; height: auto !important; aspect-ratio: 1.6; }
 }
-@media (max-width: 680px) {
- .wf-top { top: 7px; right: 7px; }
- .workflow-workbench .wf-top button { font-size: 11px; padding: 4px; }
- .workflow-canvas .react-flow__minimap { bottom: 100px; }
+@container workflow-canvas (width < 480px) {
+  .wf-bottom { bottom: 66px; left: 8px; }
+  .workflow-canvas .react-flow__minimap { bottom: 54px; margin-right: 8px; }
 }

@@ -4,12 +4,14 @@ import {Label} from "@/components/ui/label";
 import {Checkbox} from "@/components/ui/checkbox";
 import {Dialog, DialogTitle, DialogContent} from "@/components/ui/dialog";
 import {useNodePreview} from "../workbench/state/usePreview";
+import {AppTooltip} from "../workbench/ui/AppTooltip";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import {ArrowUpRight, Check, LoaderCircle, Pause, Plus, Settings2, X} from "lucide-react";
 import {request} from "../model";
 import {DISPLAY_ONLY_TYPES, endpoint, nameOf, portVariable} from "./graph";
 
 import {displayText, InputGroups, TraceDetail} from "./Formula";
+import {MathSymbol} from "./MathSymbol";
 import {WorkflowSelect} from "./Select";
 import {measure} from "./values";
 import {
@@ -51,9 +53,8 @@ function editableConfig(node, aircraft) {
 function Connections({edges, nodes, point, upstream = false, insert, navigate, saving}) {
   const direction = upstream ? "上游" : "下游";
   return <section className="ndv-connections">
-    <h3>{direction}{upstream ? "输入" : "输出"}节点{edges.length > 0 && <small>点击跳转</small>}</h3>
+    <h3>{direction}{upstream ? "输入" : "输出"}节点</h3>
     {!edges.length && <p className="wf-muted">无{direction}连线</p>}
-    {insert && edges.length > 0 && <p className="wf-muted">点击变量插入公式，点击箭头跳转</p>}
     {edges.map(edge => {
       const from = endpoint(edge.from), to = endpoint(edge.to);
       const id = upstream ? from.id : to.id;
@@ -66,7 +67,9 @@ function Connections({edges, nodes, point, upstream = false, insert, navigate, s
       return insert ? <div key={edge.id} className="ndv-binding">
         <Button variant="ghost" size="sm" type="button" className="ndv-value-chip" data-variable={variable} data-port={from.port}
           onClick={() => insert(variable)}>{detail}</Button>
-        <Button variant="ghost" size="sm" type="button" className="ndv-jump" {...jump} title="跳转到上游节点" aria-label={`跳转到上游节点 ${label}`}><ArrowUpRight size={16}/></Button>
+        <AppTooltip label="跳转到上游节点" side="top">
+          <Button variant="ghost" size="sm" type="button" className="ndv-jump" {...jump} aria-label={`跳转到上游节点 ${label}`}><ArrowUpRight size={16}/></Button>
+        </AppTooltip>
       </div> : <Button variant="ghost" size="sm" key={edge.id} type="button" className="ndv-value-chip" {...jump}>{detail}<ArrowUpRight size={15}/></Button>;
     })}
   </section>;
@@ -120,10 +123,13 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
   }));
   const [compare, setCompare] = useState(() => (initialDraft ? initialDraft.compare : comparison));
   const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(true);
   const [saveError, setSaveError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   const [focusedSlot, setFocusedSlot] = useState(initialSlot || "");
   const [debounceMs, setDebounceMs] = useState(110);
+  const closeTimer = useRef(null);
+  const closing = useRef(false);
   const configChanged = JSON.stringify(config) !== JSON.stringify(originalConfig);
   const compareChanged = JSON.stringify(compare || null) !== JSON.stringify(comparison || null);
   const modified = configChanged || enabled !== (node.enabled !== false) || JSON.stringify(values) !== JSON.stringify(defaults) ||
@@ -174,7 +180,10 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
   const links = {nodes: draft.nodes, point: activePoint, saving, navigate: requestClose};
   const fields = [...(numbers[node.type] || [])];
 
-  useEffect(() => () => savingRequest.current?.abort(), []);
+  useEffect(() => () => {
+    savingRequest.current?.abort();
+    if (closeTimer.current) window.clearTimeout(closeTimer.current);
+  }, []);
 
   useEffect(() => {
     if (!initialSlot || slots.length <= 1) return;
@@ -184,13 +193,27 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
     return () => clearTimeout(timer);
   }, [initialSlot, slots.length]);
 
+  /** Close through Radix presence so the exit animation completes before the parent unmounts. */
+  function finishClose() {
+    if (closing.current) return;
+    clearIssue(node.id);
+    closing.current = true;
+    setOpen(false);
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const delay = reducedMotion ? 0 : 170;
+    if (delay === 0) onClose();
+    else closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      onClose();
+    }, delay);
+  }
+
   /** Protect the current draft, retaining a requested destination until discard. @param {string} [destination] @param {boolean} [discard] */
   function requestClose(destination = "", discard = false) {
-    if (saving) return;
+    if (saving || closing.current) return;
     if (dirty && !discard) { setPendingClose({destination}); return; }
-    clearIssue(node.id);
     if (destination) { onNavigate(destination); return; }
-    onClose();
+    finishClose();
   }
 
   /** A new edit supersedes the previous plan, including a save still in flight. */
@@ -245,9 +268,10 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
     try {
       const report = await request("/api/workflow/plan", serializePayload(next, scenarioSetId, compare), false, controller.signal);
       if (controller.signal.aborted) return;
-      if (!report.valid) throw new Error(report.errors?.join(" / ") || "执行计划无效");
+      if (!report.valid) throw new Error(report.errors?.join("、") || "执行计划无效");
       if (dirty) onApply(next, compare);
-      else onClose();
+      setSaving(false);
+      finishClose();
     } catch (cause) {
       if (controller.signal.aborted) return;
       onIssue(cause);
@@ -259,7 +283,7 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
   const displayedErrors = Object.keys(fieldErrors).length ? fieldErrors : (dirty ? localValidation.errors : {});
 
   const inputTrace = generic && activeTrace ? {...activeTrace, inputs_grouped: [{group: "输入", items: activeTrace.inputs || []}]} : activeTrace;
-  return <Dialog open onOpenChange={open => { if (!open) requestClose(); }}>
+  return <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen) requestClose(); }}>
     <DialogContent ref={dialog} className="ndv-dialog" data-testid="workflow-ndv" aria-describedby={undefined} showCloseButton={false}>
     <div className="ndv-body" onChangeCapture={clearFeedback} onKeyDown={event => {
       if (event.key === "Enter" && event.target.tagName === "INPUT" && !event.nativeEvent.isComposing) save(event);
@@ -289,14 +313,13 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
             <h3>{formula && !readOnly ? "可用变量" : "节点输入"}</h3>
             {preview.refreshing && <span className="ndv-refresh-pill" role="status"><LoaderCircle size={11} className="spin"/>更新中</span>}
           </div>
-          {formula && !readOnly ? <><p className="wf-muted">点击插入光标位置</p>
-            {[...inputs, ...(config.variables || []).filter(v => v.name)].map((v, i) =>
+          {formula && !readOnly ? [...inputs, ...(config.variables || []).filter(v => v.name)].map((v, i) =>
               <Button variant="ghost" size="sm" type="button" className="ndv-value-chip" data-variable={v.name} data-port={v.port} key={i} onClick={() => insert(v.name)}>
-                <span>{v.name}<small>{v.label}</small></span><b>{v.display || v.unit}</b></Button>)}</>
+                <span><MathSymbol text={v.label || v.name}/>{v.label && v.name !== v.label && <small><code data-technical="true">{v.name}</code></small>}</span><b>{v.display || v.unit}</b></Button>)
             : <InputGroups trace={inputTrace} current={activePoint} loading={preview.initialLoading} disabled={!enabled}/>}
         </aside>
         <fieldset disabled={readOnly} className="ndv-column ndv-strategies">
-          {readOnly && <p className="wf-muted">当前分支仅可查看。</p>}
+          {readOnly && <p className="wf-muted">只读</p>}
           <div className="ndv-section-head">
             <h3>{configurable ? "节点配置" : "计算策略"}</h3>
             {!configurable && slots.length > 1 && <span className="wf-count-badge">{slots.length}</span>}
@@ -355,7 +378,7 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
             <Input aria-invalid={invalid} type="number" required step="any" name={key} value={config[key] ?? ""} onChange={e => field(key, numeric(e.target))}/></Label>)}
           {custom && <Label className="compare-toggle"><Checkbox aria-invalid={invalid} name="apply_to_total" checked={config.apply_to_total}
             onCheckedChange={checked => field("apply_to_total", checked)}/>计入总载荷</Label>}
-          {!enabled && <p className="wf-muted">节点已停用，运行时将跳过。</p>}
+          {!enabled && <p className="wf-muted">已停用</p>}
         </fieldset>
         <aside className="ndv-column ndv-output">
           {NodeDiagram && <NodeDiagram node={node} project={next} trace={activeTrace} strategies={choices} pending={preview.refreshing}/>}
@@ -365,7 +388,7 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
             {preview.refreshing && <span className="ndv-refresh-pill" role="status"><LoaderCircle size={11} className="spin"/>更新中</span>}
           </div>
           <p className="wf-muted">
-            {!enabled ? "节点已停用" : preview.refreshing ? "单工况预览 更新中" : payload ? "单工况预览" : stale || dirty ? "上次计算结果" : displayText(activeTrace?.status_summary)} / {displayText(current?.label)}
+            {!enabled ? "已停用" : preview.refreshing ? "单工况预览 更新中" : payload ? "单工况预览" : stale || dirty ? "上次计算结果" : displayText(activeTrace?.status_summary)} {displayText(current?.label)}
           </p>
           <TraceDetail trace={activeTrace} pending={preview.initialLoading} error={saveError ? null : payload ? preview.error : traceError}
             expression={formula ? config.expression : null}/>

@@ -1,14 +1,14 @@
 import React, {useEffect, useRef, useState} from "react";
-import {Calculator, Columns3, Copy, Cylinder, Frame, Link2, LockKeyhole, PanelTop, PenLine, Plus, Ruler,
+import {Calculator, CircleSlash, Columns3, Copy, Cylinder, Frame, Link2, LockKeyhole, PanelTop, PenLine, Plus, Ruler,
   Scan, SeparatorVertical, SquareDashed, Thermometer, Trash2, Unlink} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Checkbox} from "@/components/ui/checkbox";
 import {Input} from "@/components/ui/input";
 import {Switch} from "@/components/ui/switch";
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/components/ui/table";
-import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs";
-import {ToggleGroup, ToggleGroupItem} from "@/components/ui/toggle-group";
-import {TooltipProvider} from "@/components/ui/tooltip";
+import {SlidingTabContainer} from "../../../workflow/TabsBar";
+import {displayLabel} from "../../../workbench/production/fleetModel";
+import {MathSymbol} from "../../../workflow/MathSymbol";
 import {Action, Choice, Hint, Numeric} from "../controls";
 import {StationDrawing} from "../views/DynamicCabinBlueprint";
 import {fmt, geometry, nextId, referencedBy, update} from "./model";
@@ -74,10 +74,17 @@ function prerequisite(group,model) {
   return "";
 }
 
+/** Resolve the row name for field labels and reference pickers. @param {object} row @param {string} fallback @returns {string} */
+function safeRowLabel(row, fallback = "项目") {
+  const raw = String(row?.name || row?.label || "").trim();
+  if (raw && !/^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+$/.test(raw)) return displayLabel(raw);
+  return fallback;
+}
+
 /** Edit one typed field, applying dependent reference updates atomically. @param {object} props */
 function Cell({group,row,column,model,drawing,busy,patch}) {
   const [key,title,kind] = column;
-  const value = row[key], label = (row.name || row.label || row.id) + " / " + title;
+  const value = row[key], label = safeRowLabel(row, titles[group] || "项目") + " " + title;
   const optical = row.optical_area_m2 != null || row.optical_count != null;
   const info = group === "segments" && drawing.segments.find(item => item.id === row.id);
   if (kind === "text") return <Input aria-label={label} disabled={busy} value={value ?? ""} onChange={event => patch({[key]:event.target.value})}/>;
@@ -85,10 +92,11 @@ function Cell({group,row,column,model,drawing,busy,patch}) {
     const result = info ? (key === "area_m2" ? info.net : info.length) : drawing.byId.get(row.id).x_m;
     return <Hint text={info ? "按起止框和面积模式计算" : "按框间距累加"}><span className="tc-inline tc-derived"><Calculator size={14}/>{fmt(result,5)}</span></Hint>;
   }
-  if (kind === "mode" || kind === "source") return <ToggleGroup type="single" value={value ?? choices[kind][0][0]} aria-label={label}
-    disabled={busy} onValueChange={v => v && patch({[key]:v,...(v === "opaque_given" && row.area_m2 == null ? {area_m2:info.net} : {})})}>
-    {choices[kind].map(([id,text,Icon]) => <Hint key={id} text={text}><ToggleGroupItem aria-label={text} value={id}><Icon size={14}/></ToggleGroupItem></Hint>)}
-  </ToggleGroup>;
+  if (kind === "mode" || kind === "source") {
+    const modeOptions = choices[kind].map(([id, text]) => ({id, name: text}));
+    return <Choice label={label} options={modeOptions} value={value ?? modeOptions[0].id} disabled={busy}
+      onChange={v => v && patch({[key]:v,...(v === "opaque_given" && row.area_m2 == null ? {area_m2:info.net} : {})})}/>;
+  }
   if (kind === "optics") {
     const Icon = optical ? Unlink : Link2;
     return <span className="tc-inline"><Hint text={optical ? "光学几何独立指定" : "光学与导热共用数量和面积"}><Icon size={15}/></Hint>
@@ -108,7 +116,8 @@ function Cell({group,row,column,model,drawing,busy,patch}) {
     if (key === "start_frame_id") options = options.filter(f => f.x_m <= drawing.byId.get(row.end_frame_id)?.x_m);
     if (key === "end_frame_id") options = options.filter(f => f.x_m >= drawing.byId.get(row.start_frame_id)?.x_m);
     if (key === "right_zone_id") options = options.filter(z => z.id !== row.left_zone_id);
-    return <Choice {...{options,label}} value={key === "left_zone_id" ? value ?? row.right_zone_id : value}
+    return <Choice label={label} options={options.map((item,i) => ({...item,
+      name:safeRowLabel(item, (titles[kind] || "项目") + " " + (i+1))}))} value={key === "left_zone_id" ? value ?? row.right_zone_id : value}
       disabled={busy || (key === "right_zone_id" && row.kind !== "interzone")} onChange={v => {
         if (kind === "partition" || (group === "bulkheads" && key === "left_zone_id")) {
           const left = key === "left_zone_id" ? v : row.left_zone_id ?? row.right_zone_id ?? model.zones[0].id;
@@ -141,27 +150,32 @@ function EntityGrid({group,model,drawing,onChangeModel,busy,active,onSelect}) {
     onChangeModel({...model,[group]:[...(model[group] ?? []),row]});
     onSelect(group,row);
   }
-  return <section className="tc-grid" data-collection={group}>
-    <div className="tc-row tc-heading"><strong>{titles[group]} <small>{rows.length}</small></strong>
+  return <section className="tc-panel-card tc-grid-card" data-collection={group}>
+    <header className="tc-card-head">
+      <div><strong>{titles[group]}</strong><span className="tc-count-pill">{rows.length}</span></div>
       <Hint text={blocked || "新增" + titles[group]}><span tabIndex={blocked ? 0 : undefined}>
-        <Button type="button" variant="outline" size="xs" disabled={busy || !!blocked} onClick={() => append()}><Plus/>新增{titles[group]}</Button>
+        <Button type="button" variant="outline" size="xs" className="tc-add-btn" disabled={busy || !!blocked} onClick={() => append()}>
+          <Plus size={13}/><span>新增{titles[group]}</span>
+        </Button>
       </span></Hint>
-    </div>
-    {!!rows.length && <Table><TableHeader><TableRow>{columns[group].map(([key,title]) => <TableHead key={key}>{title}</TableHead>)}
+    </header>
+    {rows.length ? <Table><TableHeader><TableRow>{columns[group].map(([key,title]) => <TableHead key={key}>
+      {title === "λ W/(m K)" ? <><MathSymbol text="\lambda"/> W/(m K)</> : title === "ε" ? <MathSymbol text="\varepsilon"/> : title}
+    </TableHead>)}
       <TableHead>操作</TableHead></TableRow></TableHeader>
       <TableBody>{rows.map(row => {
         const ref = referencedBy(model,group,row.id);
         return <TableRow key={row.id} data-entity={row.id} data-state={row.id === active ? "selected" : undefined}>
           {columns[group].map(column => <TableCell key={column[0]}><Cell {...{group,row,column,model,drawing,busy}}
             patch={patch => onChangeModel(update(model,group,row.id,patch))}/></TableCell>)}
-          <TableCell><div className="tc-inline">
+          <TableCell><div className="tc-inline tc-row-actions">
             <Action label="复制" icon={Copy} disabled={busy} onClick={() => append(row)}/>
-            <Action label="删除" icon={ref ? LockKeyhole : Trash2} disabled={busy} blocked={ref && "被「" + ref + "」引用"}
+            <Action label="删除" icon={ref ? LockKeyhole : Trash2} disabled={busy} blocked={ref && "被「" + displayLabel(ref) + "」引用"}
               onClick={() => onChangeModel({...model,[group]:model[group].filter(item => item.id !== row.id)})}/>
           </div></TableCell>
         </TableRow>;
       })}</TableBody>
-    </Table>}
+    </Table> : <div className="tc-empty-inline tc-empty-padded"><CircleSlash size={13}/>暂无{titles[group]}</div>}
   </section>;
 }
 
@@ -185,12 +199,14 @@ export function GeometryEditor({project,resolved,busy,onChangeModel}) {
       Array.from(rows).find(item => item.dataset.entity === row.id)?.scrollIntoView({block:"nearest",inline:"nearest"});
     });
   }
-  return <TooltipProvider><div className="tc tc-editor" ref={root} data-testid="geometry-editor">
-    <div className="tc-drawing"><StationDrawing {...{model,resolved,active}} compact onPick={select}/></div>
-    <Tabs value={tab} onValueChange={setTab}>
-      <TabsList>{tabs.map(([id,title,Icon]) => <TabsTrigger key={id} value={id}><Icon/>{title}</TabsTrigger>)}</TabsList>
-      {tabs.map(([id,,,groups]) => <TabsContent key={id} value={id}>{groups.map(group =>
-        <EntityGrid key={group} {...{group,model,drawing,onChangeModel,busy,active}} onSelect={select}/>)}</TabsContent>)}
-    </Tabs>
-  </div></TooltipProvider>;
+  return <div className="tc tc-editor" ref={root} data-testid="geometry-editor">
+    <div className="tc-drawing tc-ruler-card"><StationDrawing {...{model,resolved,active}} compact onPick={select}/></div>
+    <SlidingTabContainer activeKey={tab} variant="pill" className="tc-subtabs" role="tablist" aria-label="几何实体分类">
+      {tabs.map(([id,title,Icon]) => <Button key={id} type="button" variant="ghost" size="xs" role="tab"
+        aria-selected={tab === id} aria-pressed={tab === id} onClick={() => setTab(id)}><Icon size={12}/><span>{title}</span></Button>)}
+    </SlidingTabContainer>
+    {tabs.filter(([id]) => id === tab).map(([id,,,groups]) => <div key={id} className="tc-subtab-panel">
+      {groups.map(group => <EntityGrid key={group} {...{group,model,drawing,onChangeModel,busy,active}} onSelect={select}/>)}
+    </div>)}
+  </div>;
 }

@@ -16,16 +16,27 @@
 .heat-breakdown header span { color: #b45309; background: #fff4df; border-radius: 12px; padding: 3px 8px; font-size: 11px; }
 .heat-scopes {
   display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   padding: 2px;
   background: #f0f4f5;
   border: 1px solid var(--line);
   border-radius: 7px;
 }
+.heat-scopes::-webkit-scrollbar { display: none; }
 .heat-scopes button {
-  flex: 1;
-  padding: 5px 0;
+  flex: 1 0 auto;
+  padding: 4px 9px;
+  height: 26px;
+  white-space: nowrap;
   border-radius: 5px;
   color: var(--muted);
+  font-size: 11.5px;
   font-weight: 550;
   transition: color 180ms ease;
 }
@@ -96,6 +107,10 @@
 .heat-reading small { color: var(--muted); font-size: 11px; }
 .heat-excluded { display: grid; gap: 5px; padding: 14px 4px; }
 .heat-excluded b, .heat-breakdown footer { color: var(--muted); }
+.heat-transfers { display: grid; gap: 4px; padding: 12px 4px 4px; border-top: 1px solid var(--line); }
+.heat-transfers b { color: var(--muted); }
+.heat-transfers p, .heat-excluded p { margin: 0; }
+.heat-balance-warning { margin: 10px 4px 0; padding: 8px 10px; color: #9a3412; background: #fff4df; border: 1px solid #f4c98c; border-radius: 6px; line-height: 1.5; }
 .heat-breakdown footer { background: #f7f9f9; border-radius: 6px; padding: 10px; line-height: 1.6; }
 .heat-breakdown footer svg { flex: none; }
 @container heat (width < 420px) {

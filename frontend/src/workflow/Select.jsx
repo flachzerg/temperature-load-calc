@@ -37,7 +37,7 @@ export function WorkflowSelect({value, options, onChange, disabled = false, plac
     onValueChange={id => onChange(id.slice(2))}
     onOpenChange={open => { if (open) setContainer(trigger.current?.closest("dialog[open]")); }}>
     <SelectTrigger {...props} ref={trigger} data-value={String(value ?? "")} size={compact ? "sm" : "default"}
-      title={title || selected?.label || placeholder} className={["wf-select", compact && "is-compact", className].filter(Boolean).join(" ")}>
+      className={["wf-select", compact && "is-compact", className].filter(Boolean).join(" ")}>
       <SelectValue placeholder={placeholder}><span className="wf-select-label">{selected?.label}</span></SelectValue>
       {selected?.badge != null && <span className={"wf-count-badge is-" + (selected.badgeTone || "normal")}>{selected.badge}</span>}
     </SelectTrigger>

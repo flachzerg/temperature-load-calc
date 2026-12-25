@@ -28,6 +28,9 @@
         "type": "string"
       }
     },
+    "options": {
+      "$ref": "#/$defs/physicsOptions"
+    },
     "solver": {
       "type": "object",
       "properties": {
@@ -294,6 +297,56 @@
           "type": "string"
         },
         "equals": {}
+      }
+    },
+    "physicsOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "enum": ["handoff_compat", "ch3_steady_full", "ch3_transient", "custom"]
+        },
+        "switches": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "wall": {"type": "boolean"},
+            "floor": {"type": "boolean"},
+            "partitions": {"type": "boolean"},
+            "glazing_conduction": {"type": "boolean"},
+            "solar_radiation": {"type": "boolean"},
+            "internal_radiation": {"type": "boolean"},
+            "personnel": {"type": "boolean"},
+            "equipment": {"type": "boolean"},
+            "anti_icing": {"type": "boolean"},
+            "leakage": {"type": "boolean"},
+            "ventilated_gap": {"type": "boolean"},
+            "transient": {"type": "boolean"}
+          }
+        },
+        "methods": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "skin_boundary": {"enum": ["handoff_table", "adiabatic_recovery", "adiabatic_radiation_3_68", "coupled_balance_3_67"]},
+            "exterior_h": {"enum": ["none", "laminar_plate_3_76", "turbulent_plate_3_76p"]},
+            "interior_h": {"enum": ["direct", "velocity_linear_3_75", "density_corrected_3_71", "cabin_flow_3_73", "passenger_plate_3_72"]},
+            "air_gap": {"enum": ["handoff_legacy", "textbook_cavity_3_15_20", "ventilated_gap_3_36_39"]},
+            "partition": {"enum": ["simple_1d", "textbook_edge_fin_3_43"]},
+            "glazing_optics": {"enum": ["single_transmittance", "multilayer_reflection_3_41"]},
+            "transient_solver": {"enum": ["lumped_bi_lt_01", "insulated_series_bi_gt_01", "implicit_fdm_profile"]}
+          }
+        },
+        "transient_config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "duration_s": {"type": "number", "exclusiveMinimum": 0},
+            "dt_s": {"type": "number", "exclusiveMinimum": 0},
+            "spatial_nodes": {"type": "integer", "minimum": 2},
+            "initial_temp_mode": {"enum": ["steady_start", "ambient", "cabin"]}
+          }
+        }
       }
     }
   }

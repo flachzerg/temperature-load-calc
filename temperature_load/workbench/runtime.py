@@ -9,7 +9,7 @@ from typing import Any, Mapping
 from ..custom_nodes import NodeInputError
 from ..project_io import InputError, select_version
 from ..workflow_privacy import PrivacyContext, redact
-from ..workflow_runtime import WorkflowRun, WorkflowRunStore
+from ..workflow_runtime import WorkflowRun, WorkflowRunStore, compact_case
 from .contracts import CompiledRun, Row
 
 
@@ -73,7 +73,7 @@ def compact_result(result: Row, run_id: str) -> Row:
     """Keep traces for the active point only and leave the retained result untouched."""
     rows = result["cases"]
     active = next(row for row in rows if row["scenario_id"] == result["active_case_id"])
-    summary = [{k: v for k, v in row.items() if k != "node_traces"} for row in rows]
+    summary = [compact_case(row, {"node_traces"}) for row in rows]
     return {**{k: v for k, v in result.items() if k != "report_snapshot"},
             "run_id": run_id, "active_case_detail": active, "cases": summary}
 

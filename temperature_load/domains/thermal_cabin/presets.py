@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from ...workflow_parameters import pressure_at_altitude
 from .entities import (
     BulkheadEntity, FloorEntity, FrameEntity, MaterialSpec, ParametricCabinModel,
     SegmentEntity, StringerProfile, StringerRun, WindowEntity, ZoneEntity,
@@ -225,10 +226,10 @@ def regional_4zone_preset() -> ParametricCabinModel:
                      for start, end, zone, area in ranges)
     bulkheads = (BulkheadEntity("bulkhead:nose", "前隔板", frame_id=frames[0].id, left_zone_id=zones[0].id,
                                 kind="exterior", area_m2=3.0, insulation_m=0.05, conductivity_w_m_k=0.038),
-                 BulkheadEntity("bulkhead:cockpit-cabin", "驾/客隔板", frame_id=frames[2].id,
+                 BulkheadEntity("bulkhead:cockpit-cabin", "驾驶舱与客舱隔板", frame_id=frames[2].id,
                                 left_zone_id=zones[0].id, right_zone_id=zones[1].id, kind="interzone", area_m2=4.0,
                                 thickness_m=0.0013, conductivity_w_m_k=120.8),
-                 BulkheadEntity("bulkhead:cabin-forward-cargo", "客/前货隔板", frame_id=frames[8].id,
+                 BulkheadEntity("bulkhead:cabin-forward-cargo", "客舱与前货舱隔板", frame_id=frames[8].id,
                                 left_zone_id=zones[1].id, right_zone_id=zones[2].id, kind="interzone", area_m2=5.0,
                                 insulation_m=0.05, conductivity_w_m_k=0.038),
                  BulkheadEntity("bulkhead:rear", "后指定边温隔板", frame_id=frames[-1].id, left_zone_id=zones[3].id,
@@ -341,19 +342,19 @@ def airliner_78_preset() -> ParametricCabinModel:
                     "stringer:typical-24", count=60, source="computed"),
     )
     bulkheads = (
-        BulkheadEntity("bulkhead:radar-cockpit", "雷达舱/驾驶舱隔板", frame_id=frame_by_label["2"].id,
+        BulkheadEntity("bulkhead:radar-cockpit", "雷达舱与驾驶舱隔板", frame_id=frame_by_label["2"].id,
                        left_zone_id=zones[0].id, kind="exterior", area_m2=1.005, thickness_m=0.0016,
                        conductivity_w_m_k=0.035, insulation_m=0.030),
-        BulkheadEntity("bulkhead:cockpit-cabin", "驾驶舱/客舱隔板（左）", frame_id=frame_by_label["10"].id,
+        BulkheadEntity("bulkhead:cockpit-cabin", "驾驶舱与客舱隔板（左）", frame_id=frame_by_label["10"].id,
                        left_zone_id=zones[0].id, right_zone_id=zones[2].id, kind="interzone", area_m2=2.3595,
                        thickness_m=0.0016, conductivity_w_m_k=0.035, insulation_m=0.030),
-        BulkheadEntity("bulkhead:cockpit-fwd-cargo", "驾驶舱/前货舱隔板（右）", frame_id=frame_by_label["10"].id,
+        BulkheadEntity("bulkhead:cockpit-fwd-cargo", "驾驶舱与前货舱隔板（右）", frame_id=frame_by_label["10"].id,
                        left_zone_id=zones[0].id, right_zone_id=zones[1].id, kind="interzone", area_m2=2.3595,
                        thickness_m=0.0016, conductivity_w_m_k=0.035, insulation_m=0.030),
-        BulkheadEntity("bulkhead:fwd-cargo-cabin", "前货舱/客舱隔板", frame_id=frame_by_label["16"].id,
+        BulkheadEntity("bulkhead:fwd-cargo-cabin", "前货舱与客舱隔板", frame_id=frame_by_label["16"].id,
                        left_zone_id=zones[1].id, right_zone_id=zones[2].id, kind="interzone", area_m2=7.0477,
                        thickness_m=0.0016, conductivity_w_m_k=0.035, insulation_m=0.030),
-        BulkheadEntity("bulkhead:cabin-rear-cargo", "客舱/后货舱隔板", frame_id=frame_by_label["49"].id,
+        BulkheadEntity("bulkhead:cabin-rear-cargo", "客舱与后货舱隔板", frame_id=frame_by_label["49"].id,
                        left_zone_id=zones[2].id, right_zone_id=zones[3].id, kind="interzone", area_m2=6.263,
                        thickness_m=0.002, conductivity_w_m_k=0.035, insulation_m=0.030),
         BulkheadEntity("bulkhead:rear-aft", "后货舱后隔板", frame_id=frame_by_label["57"].id,
@@ -436,3 +437,327 @@ def airliner_78_scenario_sets() -> list[dict[str, Any]]:
             ],
         }
     ]
+
+
+# Illustrative engineering inputs for the three display aircraft. Dimensions describe
+# the pressurized section only. Loads and flight conditions are design assumptions.
+def _stations(prefix: str, count: int, pitch: float, perimeter: float, height: float,
+              thickness: float) -> tuple[FrameEntity, ...]:
+    """Build consecutive stations with no fictitious bay after the last frame."""
+    return tuple(FrameEntity.create(f"{prefix}{i + 1}", i, spacing_to_next_m=pitch if i < count - 1 else 0.,
+                                    perimeter_m=perimeter, height_m=height, thickness_m=thickness)
+                 for i in range(count))
+
+
+def _wall(frame: FrameEntity, skin: float, insulation: float, liner: float, material: MaterialSpec) -> dict[str, Any]:
+    """Close the insulated wall against the frame depth with one residual air space."""
+    return dict(id="stack:wall", name="绝热外壁", category="wall", enabled=True, net_clearance_m=frame.height_m,
+                metadata={"reference_frame_id": frame.id}, layers=[
+                    dict(id="skin", name="铝合金蒙皮", kind="solid", thickness_mode="fixed",
+                         thickness_m=skin, conductivity_w_m_k=120.8),
+                    dict(id="insulation", name=material.name, kind="solid", thickness_mode="compressible",
+                         thickness_m=insulation, conductivity_w_m_k=material.conductivity_w_m_k),
+                    dict(id="primary-gap", name="主残余空气夹层", kind="air_gap", thickness_mode="residual",
+                         thickness_m=0.),
+                    dict(id="liner", name="复合材料内饰板", kind="solid", thickness_mode="fixed",
+                         thickness_m=liner, conductivity_w_m_k=.24),
+                ])
+
+
+def _segment(frames: tuple[FrameEntity, ...], zone: ZoneEntity, first: int, last: int, area: float,
+             gap: float, flow: float, *, bare: bool = False) -> SegmentEntity:
+    """Attach net opaque areas, surface position and an exhaust path to one-based frame bounds."""
+    pitch = frames[0].spacing_to_next_m
+    length = (last - first) * pitch
+    surface = dict(solar_absorptivity=.32 if bare else .24, emissivity_ir=.82,
+                   characteristic_length_x_m=(first - 1) * pitch + length / 2)
+    vent = dict(direction="exhaust", mass_flow_kg_s=flow, thickness_m=gap,
+                channel_width_m=area / length, flow_length_m=length)
+    key = "bare" if bare else zone.id.removeprefix("zone:")
+    name = "局部裸蒙皮段" if bare else zone.name + "绝热外壁段"
+    return SegmentEntity(f"segment:{key}", name, frames[first - 1].id, frames[last - 1].id, zone.id,
+                         "opaque_given", area, layer_stack_id="stack:bare" if bare else "stack:wall",
+                         floor_enabled=not bare, metadata=dict(outer_surface=surface, ventilation=vent))
+
+
+def _window(key: str, name: str, segment: SegmentEntity, count: int, area: float, optical: float,
+            *, panes: int = 2, kind: str = "cabin") -> WindowEntity:
+    """Use the same clear aperture and pane transmission in both optical methods."""
+    tau = .84 if kind == "cabin" else .9
+    return WindowEntity(f"window:{key}", name, segment.id, count, area, optical_count=count,
+                        optical_area_m2=optical, transmittance=tau ** panes, emissivity=.86,
+                        metadata=dict(kind=kind, layers=[dict(tau=tau, rho=.06) for _ in range(panes)],
+                                      inner_secondary_heat_fraction=.28))
+
+
+def _partition(key: str, name: str, frame: FrameEntity, area: float, left: ZoneEntity,
+               right: ZoneEntity | None = None) -> BulkheadEntity:
+    """Use one partition for both zone credits, with separate metal and insulation data for edge fins."""
+    insulation = .025 if right else .04
+    return BulkheadEntity(f"bulkhead:{key}", name, frame_id=frame.id, left_zone_id=left.id,
+                          right_zone_id=right.id if right else None, kind="interzone" if right else "exterior",
+                          area_m2=area, thickness_m=.0018, conductivity_w_m_k=.036, insulation_m=insulation,
+                          metadata=dict(metal_thickness_m=.0018, metal_conductivity_w_m_k=120.8,
+                                        insulation_thickness_m=insulation, insulation_conductivity_w_m_k=.036,
+                                        perimeter_m=frame.perimeter_m, fin_length_m=area / frame.perimeter_m))
+
+
+def _cabin_floor(segment: SegmentEntity, zone: ZoneEntity, area: float, width: float) -> FloorEntity:
+    """Model an equivalent set of aluminium crossbeams at a nominal 0.58 m pitch."""
+    beams = max(1, round(area / width / .58))
+    return FloorEntity("floor:" + zone.id.removeprefix("zone:"), zone.name + "地板", segment.id,
+                       model="double_cavity_fin_v1", area_m2=area, insulation_m=.04,
+                       insulation_conductivity_w_m_k=.036, carpet_enabled=True, carpet_thickness_m=.005,
+                       beam_u=.32 * beams, beam_length_m=width / 2, beam_conductivity_w_m_k=120.8,
+                       a1_m2=.04 * width * beams, a2_m2=.04 * width * beams,
+                       a3_m2=.24 * width * beams, a4_m2=.00036 * beams)
+
+
+def _people(zone: ZoneEntity, count: int, watts: float, role: str = "passenger") -> dict[str, Any]:
+    """Give compatibility mode a sensible total and Chapter 3 an adjustable headcount."""
+    return dict(kind="people", role=role, zone_id=zone.id, people_count=count, per_person_w=watts,
+                heat_w=count * watts)
+
+
+def _equipment(zone: ZoneEntity, watts: float) -> dict[str, Any]:
+    """Declare net equipment heat delivered to one zone."""
+    return dict(kind="equipment", zone_id=zone.id, equipment_w=watts, heat_w=watts)
+
+
+def bizjet_4zone_preset() -> ParametricCabinModel:
+    """Build a four-zone business jet with two cabin window groups and a cooler baggage bay."""
+    frames = _stations("B", 22, .56, 7.4, .065, .0014)
+    pilot = ZoneEntity("zone:cockpit", "驾驶舱", cabin_temperature_c=22.)
+    front = ZoneEntity("zone:front", "前客舱", cabin_temperature_c=23., order=1)
+    aft = ZoneEntity("zone:aft", "后客舱", cabin_temperature_c=23., order=2)
+    baggage = ZoneEntity("zone:baggage", "尾行李舱", cabin_temperature_c=16., order=3)
+    zones = (pilot, front, aft, baggage)
+    segments = tuple(_segment(frames, zone, first, last, area, .0127, flow)
+                     for zone, first, last, area, flow in (
+                         (pilot, 1, 5, 12.8, .008), (front, 5, 12, 26.7, .018),
+                         (aft, 12, 19, 27.0, .018), (baggage, 19, 22, 10.1, .004)))
+    blanket = MaterialSpec("insulation", "玻璃纤维绝热层", .038, .9, 24., 840.)
+    loads = {"crew": _people(pilot, 2, 95., "crew"), "avionics": _equipment(pilot, 1250.),
+             "front-passengers": _people(front, 6, 75.), "galley": _equipment(front, 850.),
+             "aft-passengers": _people(aft, 6, 75.), "entertainment": _equipment(aft, 480.)}
+    return ParametricCabinModel(
+        "preset:bizjet-4zone", "四温区远程公务机", zones=zones, frames=frames, segments=segments,
+        materials=(MaterialSpec("aluminium", "铝合金", 120.8), blanket),
+        layer_stacks=(_wall(frames[0], .0018, .048, .0025, blanket),),
+        stringer_profiles=(StringerProfile("stringer:typical", "典型长桁", .025, .0012, 120.8),),
+        stringer_runs=(StringerRun("run:main", "机身长桁", frames[0].id, frames[-1].id, "stringer:typical", 28),),
+        windows=(
+            _window("windshield", "主风挡", segments[0], 2, .52, .45, kind="windshield"),
+            _window("obs", "侧观察窗", segments[0], 2, .26, .21, kind="obs"),
+            _window("front", "前客舱椭圆舷窗", segments[1], 8, .135, .108),
+            _window("aft", "后客舱椭圆舷窗", segments[2], 6, .135, .108),
+        ),
+        floors=(_cabin_floor(segments[0], pilot, 3.55, 1.6), _cabin_floor(segments[1], front, 7.3, 1.86),
+                _cabin_floor(segments[2], aft, 7.3, 1.86),
+                FloorEntity("floor:baggage", "尾行李舱地板", segments[3].id, model="layered_floor_v1",
+                            area_m2=2.65, insulation_m=.032, insulation_conductivity_w_m_k=.038)),
+        bulkheads=(
+            _partition("nose", "前压力隔框", frames[0], 3.1, pilot),
+            _partition("cockpit", "驾驶舱与前客舱隔板", frames[4], 3.7, pilot, front),
+            _partition("middle", "前客舱与后客舱隔板", frames[11], 3.8, front, aft),
+            _partition("baggage", "后客舱与尾行李舱隔板", frames[18], 3.65, aft, baggage),
+            _partition("tail", "尾压力隔框", frames[-1], 3.2, baggage),
+        ),
+        internal_radiations=(dict(id="galley", name="厨房内壁辐射", zone_id=front.id, area_m2=1.8,
+                                  t_source_c=36., emissivity_eff=.78, view_factor=.65),),
+        deicing_systems=(dict(id="windshield", name="风挡电热防冰", zone_id=pilot.id, type="electric_film",
+                              heat_area_m2=1.04, electric_heat_power_w=1400., inward_fraction=.22),),
+        leakage_paths=(dict(id="door", name="增压舱门漏气", zone_id=front.id, direction="outflow", mass_flow_kg_s=.006),),
+        metadata=dict(inside_h_w_m2_k=11.5, window_u_w_m2_k=2.8, cabin_volume_m3=39., cabin_heat_capacity_j_k=1.6e6,
+                      insulation_thickness_m=.048, skin_thickness_m=.0018, internal_loads_w=loads),
+    )
+
+
+def supersonic_demo_preset() -> ParametricCabinModel:
+    """Build a single-seat pressure shell with a canopy and one exposed aft skin bay."""
+    frames = _stations("S", 10, .58, 4.9, .068, .0013)
+    pilot = ZoneEntity("zone:cockpit", "单座驾驶舱", cabin_temperature_c=21.)
+    wool = MaterialSpec("insulation", "玻璃棉绝热层", .036, .9, 28., 840.)
+    insulated = _segment(frames, pilot, 1, 9, 17.9, .0485, .012)
+    bare = _segment(frames, pilot, 9, 10, 2.15, .018, 0., bare=True)
+    # An exposed sheet needs the inner film resistance even without a lining or an air gap.
+    bare_stack = dict(id="stack:bare", name="裸露铝合金蒙皮", category="wall", enabled=True,
+                      net_clearance_m=.0015, metadata={"reference_frame_id": frames[8].id}, layers=[
+                          dict(id="skin", name="铝合金蒙皮", kind="solid", thickness_mode="fixed",
+                               thickness_m=.0015, conductivity_w_m_k=120.8),
+                          dict(id="film", name="座舱内对流边界", kind="equivalent_resistance",
+                               thickness_mode="fixed", thickness_m=0., resistance_m2_k_w=1. / 9.),
+                      ])
+    return ParametricCabinModel(
+        "preset:supersonic-demo", "超声速单座验证机", zones=(pilot,), frames=frames, segments=(insulated, bare),
+        materials=(MaterialSpec("aluminium", "铝合金", 120.8), wool, MaterialSpec("carpet", "毛毯", .043, .9)),
+        layer_stacks=(_wall(frames[0], .0015, .016, .002, wool), bare_stack),
+        stringer_profiles=(StringerProfile("stringer:light", "轻型长桁", .018, .0011, 120.8),),
+        stringer_runs=(StringerRun("run:main", "座舱长桁", frames[0].id, frames[-1].id, "stringer:light", 18),),
+        windows=(_window("canopy", "整体座舱罩", insulated, 1, 2.6, 1.85, kind="canopy"),
+                 _window("windshield", "前风挡", insulated, 1, .74, .64, panes=3, kind="windshield")),
+        floors=(FloorEntity("floor:carpet", "6 mm 毛毯地板", insulated.id, model="layered_floor_v1",
+                            area_m2=4.25, insulation_m=0., carpet_enabled=True, carpet_thickness_m=.006,
+                            carpet_conductivity_w_m_k=.043),),
+        bulkheads=(_partition("radar", "前雷达隔框", frames[0], 1.38, pilot),
+                   _partition("aft", "后压力隔框", frames[-1], 1.75, pilot)),
+        internal_radiations=(dict(id="canopy", name="座舱罩内表面辐射", zone_id=pilot.id, area_m2=2.6,
+                                  t_source_c=37., emissivity_eff=.76, view_factor=.72),),
+        deicing_systems=(dict(id="windshield", name="前风挡电热防冰", zone_id=pilot.id, type="electric_film",
+                              heat_area_m2=.74, electric_heat_power_w=1150., inward_fraction=.24),),
+        leakage_paths=(dict(id="seal", name="座舱罩高压差漏气", zone_id=pilot.id, direction="outflow",
+                            mass_flow_kg_s=.003),),
+        metadata=dict(inside_h_w_m2_k=9., window_u_w_m2_k=4.6, cabin_volume_m3=6., cabin_heat_capacity_j_k=4.5e5,
+                      insulation_thickness_m=.016, skin_thickness_m=.0015,
+                      internal_loads_w={"pilot": _people(pilot, 1, 115., "crew"), "avionics": _equipment(pilot, 3800.)}),
+    )
+
+
+def widebody_280_preset() -> ParametricCabinModel:
+    """Build a six-zone twin-deck section with 280 passengers and twelve crew."""
+    frames = _stations("W", 78, .58, 18.4, .092, .0016)
+    pilot = ZoneEntity("zone:cockpit", "驾驶舱", cabin_temperature_c=22.)
+    first = ZoneEntity("zone:first", "头等舱", cabin_temperature_c=23.5, order=1)
+    business = ZoneEntity("zone:business", "商务舱", cabin_temperature_c=24., order=2)
+    front = ZoneEntity("zone:economy-front", "经济舱前段", cabin_temperature_c=24., order=3)
+    aft = ZoneEntity("zone:economy-aft", "经济舱后段", cabin_temperature_c=24., order=4)
+    cargo = ZoneEntity("zone:cargo", "下层货舱", cabin_temperature_c=15., order=5)
+    zones = (pilot, first, business, front, aft, cargo)
+    # W31 to W55 has separate upper and lower arcs. Identical bounds let the
+    # structural solver share the stringer footprint between the two decks.
+    segments = tuple(_segment(frames, zone, start, end, area, .0218, flow)
+                     for zone, start, end, area, flow in (
+                         (pilot, 1, 7, 44., .018), (first, 7, 15, 79., .032),
+                         (business, 15, 31, 165., .065), (front, 31, 55, 151., .09),
+                         (aft, 55, 78, 216., .085), (cargo, 31, 55, 99., .022)))
+    foam = MaterialSpec("insulation", "聚酰亚胺泡沫绝热层", .035, .9, 12., 1100.)
+    loads = {"pilots": _people(pilot, 2, 95., "crew"), "avionics": _equipment(pilot, 3200.),
+             "cabin-crew": _people(business, 10, 100., "crew"), "galley": _equipment(first, 2400.)}
+    for zone, count in ((first, 8), (business, 36), (front, 120), (aft, 116)):
+        loads[f"{zone.id}-passengers"] = _people(zone, count, 75.)
+        loads[f"{zone.id}-entertainment"] = _equipment(zone, count * 18.)
+    return ParametricCabinModel(
+        "preset:widebody-280", "280 座远程宽体客机", zones=zones, frames=frames, segments=segments,
+        materials=(MaterialSpec("aluminium", "铝合金", 120.8), foam, MaterialSpec("liner", "复合材料内饰板", .24)),
+        layer_stacks=(_wall(frames[0], .0022, .065, .003, foam),),
+        stringer_profiles=(StringerProfile("stringer:typical", "典型长桁", .032, .0015, 120.8),),
+        stringer_runs=(StringerRun("run:main", "机身长桁", frames[0].id, frames[-1].id, "stringer:typical", 84),),
+        windows=(
+            _window("windshield", "主风挡", segments[0], 2, .82, .72, panes=3, kind="windshield"),
+            _window("obs", "驾驶舱观察窗", segments[0], 4, .38, .32, kind="obs"),
+            *(_window(zone.id.removeprefix("zone:"), zone.name + "双层舷窗", segment, count, .1, .082)
+              for zone, segment, count in zip(zones[1:5], segments[1:5], (12, 28, 40, 36), strict=True)),
+        ),
+        floors=(
+            *(_cabin_floor(segment, zone, area, width)
+              for zone, segment, area, width in zip(zones[:5], segments[:5], (11., 23., 47., 71., 68.),
+                                                    (3.2, 5., 5.1, 5.1, 5.1), strict=True)),
+            FloorEntity("floor:cargo", "下层货舱地板", segments[5].id, model="specified_u_v1", area_m2=53., beam_u=.62),
+        ),
+        bulkheads=(
+            _partition("nose", "前压力隔框", frames[0], 14., pilot),
+            _partition("cockpit", "驾驶舱与头等舱隔板", frames[6], 15., pilot, first),
+            _partition("first", "头等舱与商务舱隔板", frames[14], 16., first, business),
+            _partition("business", "商务舱与经济舱隔板", frames[30], 16., business, front),
+            _partition("economy", "经济舱前后段隔板", frames[54], 16., front, aft),
+            _partition("tail", "后球面压力隔框", frames[-1], 25., aft),
+        ),
+        internal_radiations=(dict(id="ceiling", name="客舱顶板辐射", zone_id=front.id, area_m2=38.,
+                                  t_source_c=29., emissivity_eff=.81, view_factor=.58),),
+        deicing_systems=(dict(id="windshield", name="风挡热空气防冰", zone_id=pilot.id, type="hot_air_jet",
+                              heat_area_m2=1.64, jet_mass_flow_kg_s=.045, jet_inlet_temp_c=95., inward_fraction=.25),),
+        leakage_paths=(dict(id="doors", name="增压客舱门封漏气", zone_id=aft.id, direction="outflow",
+                            mass_flow_kg_s=.045),),
+        metadata=dict(inside_h_w_m2_k=12.5, window_u_w_m2_k=2.6, cabin_volume_m3=850., cabin_heat_capacity_j_k=2.4e7,
+                      insulation_thickness_m=.065, skin_thickness_m=.0022, internal_loads_w=loads,
+                      segment_sides={segments[3].id: "left", segments[5].id: "right"}),
+    )
+
+
+def _condition(key: str, label: str, altitude: int, mach: float, ambient: float, solar: float,
+               cabin: float, *, skin: float | None = None, cold: bool = False) -> dict[str, Any]:
+    """Keep free-stream air distinct from an optional ground skin temperature for compatibility runs."""
+    # Assume an unpressurized apron and a cabin altitude rising to 2100 m in cruise.
+    cabin_altitude = min(.18 * altitude, 2100.) if mach else altitude
+    row = dict(id=key, label=label, mode="flight" if mach else "ground", altitude_m=altitude, mach=mach,
+               ambient_c=ambient, solar_irradiance_w_m2=solar, cabin_c=cabin, cold=cold,
+               cabin_pressure_pa=pressure_at_altitude(cabin_altitude), deicing_active=mach > 0 and ambient < 0)
+    if skin is not None:
+        row["skin_c"] = skin
+    if not mach:
+        row.update(ground_wind_speed_m_s=1.5, leak_mass_flow_kg_s=0.)
+    return row
+
+
+def _mission(start: Mapping[str, Any], key: str, label: str,
+             knots: tuple[tuple[int, int, float, float, float, float], ...]) -> dict[str, Any]:
+    """Interpolate prescribed skin and non-wall heat inputs on the default one-hour solver grid."""
+    points = [dict(time_s=minute * 60, altitude_m=altitude, mach=mach, outer_temp_c=skin,
+                   internal_heat_w=heat, cooling_capacity_w=cooling)
+              for minute, altitude, mach, skin, heat, cooling in knots]
+    # The public mission list and the Chapter 3 solver use different field names.
+    return dict(start, id=key, label=label, profile=points, profile_points=points)
+
+
+def bizjet_4zone_scenario_sets() -> list[dict[str, Any]]:
+    """Pair the business jet envelope with a climb profile and its steady endpoints."""
+    envelope = [
+        _condition("tropical", "热带地面暴晒", 0, 0., 42., 1000., 23., skin=66.),
+        _condition("standard", "标准地面", 0, 0., 15., 350., 23., skin=21.),
+        _condition("climb", "爬升 6000 m", 6000, .58, -24., 850., 23.),
+        _condition("cruise", "高空巡航 Ma 0.80 12500 m", 12500, .80, -56.5, 1100., 23.),
+        _condition("hot-cruise", "高空热天巡航 Ma 0.82 13100 m", 13100, .82, -44., 1250., 23.),
+        _condition("cold-ground", "极寒地面 −35 °C", 0, 0., -35., 0., 23., skin=-35., cold=True),
+        _condition("cold-cruise", "高空冷天巡航 Ma 0.78 13700 m", 13700, .78, -68., 120., 23., cold=True),
+        _condition("plateau", "高原机场 3000 m", 3000, 0., 25., 950., 23., skin=49.),
+    ]
+    departure = dict(envelope[1], id="departure", label="起飞前地面稳态")
+    cruise = dict(envelope[3], id="level", label="高空巡航稳态")
+    mission = _mission(departure, "climb-cruise", "地面起飞至高空巡航", (
+        (0, 0, 0., 21., 4500., 4200.), (5, 0, .18, 22., 4900., 4400.),
+        (10, 3000, .4, 6., 5100., 4200.), (16, 6000, .58, -9., 5200., 3600.),
+        (22, 9500, .72, -26., 5300., 3000.), (30, 12500, .8, -32., 5200., 2400.),
+        (45, 12500, .8, -31., 4900., 2200.), (60, 12500, .8, -32., 4700., 2100.),
+    ))
+    return [dict(id="bizjet-envelope", name="公务机全包线工况", scenarios=envelope),
+            dict(id="bizjet-mission-profile", name="爬升巡航瞬态任务剖面", scenarios=[mission, departure, cruise])]
+
+
+def supersonic_demo_scenario_sets() -> list[dict[str, Any]]:
+    """Include the non-monotonic skin temperature during transonic acceleration and deceleration."""
+    climb = _condition("climb", "亚声速爬升 Ma 0.65 6000 m", 6000, .65, -24., 960., 21.)
+    mission = _mission(climb, "maneuver", "高机动瞬态加速剖面", (
+        (0, 6000, .65, -5., 5900., 5050.), (8, 9500, .85, -18., 6100., 4900.),
+        (14, 11000, 1.15, -5., 6300., 5100.), (18, 13000, 1.45, 25., 6500., 6100.),
+        (22, 15000, 1.67, 51., 6800., 6900.), (30, 15000, 1.67, 51., 6500., 7200.),
+        (38, 14000, .85, -29., 5500., 5600.), (48, 9000, .7, -23., 5200., 4300.),
+        (60, 6000, .65, -5., 5200., 4100.),
+    ))
+    return [dict(id="supersonic-envelope", name="超声速验证机包线", scenarios=[
+        _condition("hot-soak", "地面热浸", 0, 0., 40., 1050., 21., skin=65.), climb,
+        _condition("transonic", "跨声速加速 Ma 1.15 11000 m", 11000, 1.15, -56.5, 1200., 21.),
+        _condition("supersonic", "超声速巡航 Ma 1.67 15000 m", 15000, 1.67, -56.5, 1348., 21.),
+        _condition("cold-cruise", "高空低温巡航 Ma 0.85 14000 m", 14000, .85, -65., 150., 21., cold=True),
+        mission,
+    ])]
+
+
+def widebody_280_scenario_sets() -> list[dict[str, Any]]:
+    """Cover apron extremes, long-haul flight and the first hour of a transcontinental mission."""
+    ground = _condition("standard", "标准地面", 0, 0., 15., 350., 24., skin=21.)
+    mission = _mission(ground, "long-haul", "长航程爬升巡航瞬态剖面", (
+        (0, 0, 0., 21., 38000., 36000.), (6, 0, .18, 22., 41000., 37000.),
+        (12, 2500, .42, 8., 42000., 35000.), (18, 5000, .6, -1., 42000., 31000.),
+        (26, 9000, .78, -19., 43000., 22000.), (34, 11000, .82, -30., 42000., 16000.),
+        (40, 11900, .85, -29., 41000., 12000.), (50, 11900, .85, -28., 39000., 11000.),
+        (60, 11900, .85, -29., 39000., 11000.),
+    ))
+    return [dict(id="widebody-envelope", name="远程宽体全航程包线", scenarios=[
+        _condition("tropical", "热带停机暴晒 45 °C", 0, 0., 45., 1050., 24., skin=69.), ground,
+        _condition("climb", "爬升 5000 m", 5000, .60, -17.5, 850., 24.),
+        _condition("medium-cruise", "中空巡航 Ma 0.78 9000 m", 9000, .78, -43.5, 1050., 24.),
+        _condition("intercontinental", "洲际巡航 Ma 0.85 11900 m", 11900, .85, -56.5, 1180., 24.),
+        _condition("polar", "极地寒流巡航 Ma 0.84 12500 m", 12500, .84, -70., 90., 24., cold=True),
+        _condition("cold-ground", "高寒地面停机 −40 °C", 0, 0., -40., 0., 24., skin=-40., cold=True),
+        mission,
+    ])]

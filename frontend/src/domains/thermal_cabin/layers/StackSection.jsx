@@ -1,10 +1,21 @@
 import React, {useId} from "react";
 import {Button} from "@/components/ui/button";
+import {displayLabel} from "../../../workbench/production/fleetModel";
 import {Hint} from "../controls";
 import {fmt} from "../geometry/model";
 
 const left = 145;
 const top = 78;
+
+/** Keep the diagram and input rows on the same human-readable material name.
+ * @param {object} layer @returns {string} */
+export function layerTitle(layer) {
+  const name = layer.name?.trim();
+  if (name && !/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/i.test(name)) return displayLabel(name);
+  const labels = {skin: "蒙皮层", insulation: "隔热层", air_gap: "空气夹层", fin: "框桁肋片",
+    lining: "内饰板", equivalent_resistance: "等效热阻层"};
+  return labels[layer.kind] || (layer.soft ? "隔热棉" : "材料层");
+}
 
 /** Trace an unbroken return loop from face to face, with tangent turns at both edges. @param {number} x @param {number} width @param {number} height @returns {string} */
 function batting(x,width,height) {
@@ -31,7 +42,7 @@ function Fin({x,width,height,hatch}) {
 function Leader({layer,x,y,right}) {
   const elbow = right ? 402 : 128;
   const edge = right ? 414 : 116;
-  const name = layer.name || ({air_gap:"空气夹层",fin:"肋片"})[layer.kind] || (layer.soft ? "隔热棉" : layer.id || "板层");
+  const name = layerTitle(layer);
   const wrap = name.length > 8 ? Math.min(8,Math.ceil(name.length/2)) : 8;
   const label = (layer.kind === "fin" ? "h " : "") + fmt(layer.effective*1000)+" mm";
   return <g>
@@ -78,8 +89,8 @@ export function StackSection({preview,onLayer}) {
         const right = index >= split;
         const lane = right ? index-split : index;
         const y = top + height*(lane+.5)/(right ? physical.length-split : split)-6;
-        const title = (layer.name || layer.id || layer.kind)+" / "+fmt(layer.effective*1000)+" mm"+
-          (layer.soft ? " / 名义 "+fmt(layer.nominal*1000)+" mm" : "");
+        const title = layerTitle(layer)+" "+fmt(layer.effective*1000)+" mm"+
+          (layer.soft ? " 名义 "+fmt(layer.nominal*1000)+" mm" : "");
         return <Hint key={layer.id || index} text={title}>
           <g className="tc-pick" role="button" tabIndex={0} aria-label={title} onClick={() => onLayer?.(layer)}
             onKeyDown={event => {
@@ -109,11 +120,13 @@ export function StackSection({preview,onLayer}) {
       <text x="508" y={bottom+40} textAnchor="end" fill={ratio ? "#f59e0b" : "#e6edf3"}>压缩 {fmt(ratio*100,1)}%</text>
     </svg>
     {layers.filter(layer => !layer.consumes_clearance).map(layer =>
-      <Button key={layer.id} type="button" variant="ghost" size="sm" className="w-full text-slate-300"
-        title={layer.name || layer.id} onClick={() => onLayer?.(layer)}>
-        <svg viewBox="0 0 32 12" aria-hidden="true"><path d="M0 6h5l3-5 5 10 5-10 5 10 3-5h6"
-          stroke="currentColor" strokeWidth="1.5" fill="none"/></svg>
-        等效热阻 {layer.resistance_m2_k_w != null ? fmt(layer.resistance_m2_k_w,5)+" m² K/W" : fmt(layer.nominal*1000)+" mm"}，不占净空
-      </Button>)}
+      <Hint key={layer.id} text={layerTitle(layer)} side="top">
+        <Button type="button" variant="ghost" size="sm" className="w-full text-slate-300"
+          onClick={() => onLayer?.(layer)}>
+          <svg viewBox="0 0 32 12" aria-hidden="true"><path d="M0 6h5l3-5 5 10 5-10 5 10 3-5h6"
+            stroke="currentColor" strokeWidth="1.5" fill="none"/></svg>
+          等效热阻 {layer.resistance_m2_k_w != null ? fmt(layer.resistance_m2_k_w,5)+" m² K/W" : fmt(layer.nominal*1000)+" mm"}，不占净空
+        </Button>
+      </Hint>)}
   </div>;
 }

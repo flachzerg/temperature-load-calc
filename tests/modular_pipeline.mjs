@@ -42,7 +42,7 @@ const expandedModules = new Set(projectModules(draft, catalog).flatMap(stage => 
 const current = {label: "测试工况", total_w: 83, cockpit_w: 2, cabin_w: 81, ua_total_w_k: null, sankey: {sources: []}};
 const traces = {n15: {outputs: [{name: "Φ_glazing", value: -35, unit: "W"}, {name: "Φ_sol", value: 118, unit: "W"}]}};
 const html = renderToStaticMarkup(createElement(ModularPipeline, {draft, catalog, current, traces, expandedModules}));
-assert.equal(html.match(/data-stage="/g).length, 4);
+assert.equal(html.match(/data-stage="/g).length, 3);
 assert.equal(html.match(/data-module-icon="/g).length, 10);
 assert.equal(html.match(/data-strategy-slot="/g).length, 9);
 assert.deepEqual([...html.matchAll(/data-toggle-node="([^"]+)"/g)].map(match => match[1]),
@@ -56,4 +56,4 @@ assert.doesNotMatch(stale, /118 W|-35 W|83 W/);
 assert.match(stale, /待重算/);
 assert.match(html, /开始计算/);
 assert.doesNotMatch(html.replace(/<[^>]+>/g, ""), /\u00b7|\bn\d\d\b|NaN|Infinity/);
-console.log("Vite JSX, Lightning CSS and React render checks passed (4 stages, 10 icons, 9 chips, 26 steps).");
+console.log("Vite JSX, Lightning CSS and React render checks passed (3 stages, 10 icons, 9 chips, 26 steps).");

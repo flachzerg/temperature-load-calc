@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 from ...project_io import InputError
@@ -10,7 +11,7 @@ from ...workbench.contracts import DomainIdentity, Download, EntitySchema, Field
 from ...workbench.exports import exchange_parameters, tabular_export
 from ...workbench.projection import projection
 from ...workbench.registry import WorkflowRegistry
-from .model import AREA, FILMS, EquipmentBayRun, node_catalog, strategies, summarize
+from .model import AREA, FILMS, SCENARIO_COMPATIBILITY, EquipmentBayRun, node_catalog, strategies, summarize
 
 PRESET = Path(__file__).with_name("preset.json")
 METRICS = [("total_w", "净热负荷", "W"), ("wall_w", "壁面换热", "W"), ("equipment_w", "设备功率", "W")]
@@ -33,7 +34,7 @@ def entity_schemas() -> list[Row]:
         """Build typed column bindings scoped to a collection."""
         scope = "scenario" if key == "scenarios" else "entity"
         columns = tuple(FieldSchema(name, title, FieldBinding(scope, name, key), unit, kind, low, high)
-                        for name, title, unit, kind, low, high in [("id", "ID", "", "string", None, None), *fields])
+                        for name, title, unit, kind, low, high in [("id", "标识", "", "string", None, None), *fields])
         return EntitySchema(key, label, columns, scope).to_dict()
 
     return [
@@ -66,8 +67,10 @@ class EquipmentBayPack:
         graph = project["workflow"]
         nodes = [{**specs[n["type"]], "enabled": True, **n} for n in graph["nodes"]]
         return {"node_catalog": catalog, "view_projection": view_projection(), "entity_schemas": entity_schemas(),
+                "scenario_compatibility": deepcopy(SCENARIO_COMPATIBILITY),
                 "model_fields": [field.to_dict() for field in (AREA, *FILMS)],
                 "presets": [{"id": graph["id"], "title": self.title, "subtitle": "一维分层热阻与设备散热",
+                             "scenario_compatibility": deepcopy(SCENARIO_COMPATIBILITY),
                              "schema_version": 3, "physics_profile": project["physics_profile"],
                              "default_project": project, "workflow": {**graph, "nodes": nodes},
                              "default_scenario_set_id": project["scenario_sets"][0]["id"]}]}

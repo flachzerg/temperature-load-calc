@@ -133,23 +133,26 @@ export function StrategySection({
         <h4>{cleanStrategyText(slot.label)}</h4>
       </div>
       <div className="strat-sec-actions">
-        {nonDefault && !disabled && <Button variant="ghost" size="sm" type="button" className="strat-icon-btn strat-reset-btn"
-          data-strategy-reset={slot.interface_id} title="恢复默认策略" aria-label="恢复默认策略"
-          onClick={restoreDefault}><RotateCcw size={12}/></Button>}
+        {nonDefault && !disabled && <Hint text="恢复默认策略" side="top">
+          <Button variant="ghost" size="sm" type="button" className="strat-icon-btn strat-reset-btn"
+            data-strategy-reset={slot.interface_id} aria-label="恢复默认策略"
+            onClick={restoreDefault}><RotateCcw size={12}/></Button>
+        </Hint>}
         {showCompare && others.length > 0 && <Hint text="A/B 策略对比">
           <Label className="wb-compare"><GitCompare size={14}/>
             <Switch aria-label="A/B 策略对比" checked={compareEnabled} data-strategy-ab-toggle={slot.interface_id}
               disabled={disabled} onCheckedChange={() => onChangeCompare?.(toggleSlotComparison(slot, activeId, compare, originalStrategies))}/>
           </Label>
         </Hint>}
-        <Button variant="ghost" size="sm" type="button" className={`strat-icon-btn ${infoOpen ? "is-active" : ""}`}
-          data-strategy-info-toggle={slot.interface_id}
-          aria-expanded={infoOpen}
-          aria-label={`${infoOpen ? "收起" : "查看"}${cleanStrategyText(slot.label)}方法说明`}
-          title="查看物理方法、适用条件与参考来源"
-          onClick={() => setInfoOpen(open => !open)}>
-          <Info size={13}/>
-        </Button>
+        <Hint text={infoOpen ? "收起方法说明" : "查看物理方法、适用条件与参考来源"} side="top">
+          <Button variant="ghost" size="sm" type="button" className={`strat-icon-btn ${infoOpen ? "is-active" : ""}`}
+            data-strategy-info-toggle={slot.interface_id}
+            aria-expanded={infoOpen}
+            aria-label={`${infoOpen ? "收起" : "查看"}${cleanStrategyText(slot.label)}方法说明`}
+            onClick={() => setInfoOpen(open => !open)}>
+            <Info size={13}/>
+          </Button>
+        </Hint>
       </div>
     </header>
 
@@ -174,7 +177,6 @@ export function StrategySection({
           aria-checked={isSelected}
           data-strategy-id={option.id}
           disabled={disabled}
-          title={cleanStrategyText(option.title) + (option.description ? "\n" + cleanStrategyText(option.description) : "")}
           className={`strat-seg-btn ${isSelected ? "is-selected" : ""}`}
           onMouseEnter={() => setHoveredId(option.id)}
           onMouseLeave={() => setHoveredId(null)}
@@ -203,9 +205,11 @@ export function StrategySection({
       />
     </div>}
 
-    {!infoOpen && activeSpec?.description && <p className="strat-summary-line" title={cleanStrategyText(activeSpec.description)}>
-      {hoveredId && hoveredId !== activeId ? `${shortStrategyTitle(activeSpec, slot)}：${cleanStrategyText(activeSpec.description)}` : cleanStrategyText(activeSpec.description)}
-    </p>}
+    {!infoOpen && activeSpec?.description && <Hint text={cleanStrategyText(activeSpec.description)} side="top">
+      <p className="strat-summary-line">
+        {hoveredId && hoveredId !== activeId ? `${shortStrategyTitle(activeSpec, slot)}：${cleanStrategyText(activeSpec.description)}` : cleanStrategyText(activeSpec.description)}
+      </p>
+    </Hint>}
 
     <FieldGrid project={project} specs={primarySpecs} values={fieldValues} errors={fieldErrors} disabled={disabled} onChange={onChangeField}/>
 

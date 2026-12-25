@@ -25,7 +25,7 @@ function Scalar({value, spec, field, required, onChange}) {
             ...(!required ? [["__inherit__", "沿用默认值"]] : []),
             ...spec.enum.map((option) => [option, OPTIONS[option] || option]),
           ]} onChange={(selected) => onChange(selected === "__inherit__" ? undefined : selected)} />
-      : <Input id={id} name={field.at(-1)} title={String(field.at(-1))} type={numeric ? "number" : "text"}
+      : <Input id={id} name={field.at(-1)} type={numeric ? "number" : "text"}
           min={spec.minimum} max={spec.maximum} step={spec.type === "integer" ? "1" : "any"}
           value={value ?? ""} placeholder={spec.default === undefined ? undefined : String(spec.default)}
           onChange={action} />}

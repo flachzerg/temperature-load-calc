@@ -59,6 +59,23 @@ class HandoffScenario:
     mach: float | None
     cold: bool
     cabin_c: float = 24.0
+    sky_effective_temp_k: float | None = None
+    ground_temp_k: float | None = None
+    ground_wind_speed_m_s: float | None = None
+    supply_flow_kg_h: float | None = None
+    vent_gap_flow_kg_s: float | None = None
+    vent_gap_inlet_temp_c: float | None = None
+    deicing_active: bool | None = None
+    jet_mass_flow_kg_s: float | None = None
+    jet_inlet_temp_c: float | None = None
+    electric_heat_power_w: float | None = None
+    leak_mass_flow_kg_s: float | None = None
+    leak_boundary_temp_c: float | None = None
+    occupancy_fraction: float | None = None
+    avionics_load_fraction: float | None = None
+    profile_points: list[dict[str, Any]] | None = None
+    transient_excitation: str | dict[str, Any] | None = None
+    cooling_capacity_w: float | None = None
 
 
 def _scenario_from_dict(value: Mapping[str, Any]) -> HandoffScenario:
@@ -76,10 +93,12 @@ def _scenario_from_dict(value: Mapping[str, Any]) -> HandoffScenario:
     weather = value.get("weather", value["label"])
     if not isinstance(weather, str) or not isinstance(value.get("cold", False), bool):
         raise NodeInputError("n16", "天气须为文本，冷天标记须为布尔值", value["id"])
+    extensions = {key: deepcopy(value[key]) for key in HandoffScenario.__annotations__.keys() & value.keys()
+                  if key not in {"id", "label", "weather", "mode", "altitude_m", "ambient_c", "mach", "cold", "cabin_c"}}
     return HandoffScenario(
         id=value["id"], label=value["label"].replace("\u00b7", "|"), weather=weather,
         mode=value["mode"], altitude_m=value["altitude_m"], ambient_c=float(value["ambient_c"]),
-        mach=mach, cabin_c=float(value["cabin_c"]), cold=value.get("cold", weather.startswith("冷天")),
+        mach=mach, cabin_c=float(value["cabin_c"]), cold=value.get("cold", weather.startswith("冷天")), **extensions,
     )
 
 

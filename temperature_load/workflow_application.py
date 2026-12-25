@@ -18,7 +18,7 @@ from .handoff import (
 from .project_io import InputError, validate_project, select_version
 from .workflow import PortSpec, WorkflowError, _resolve_port, builtin_node_registry, builtin_strategy_registry, validate_workflow
 from .workflow import WorkflowDefinition, WorkflowExecutor
-from .workflow_io import effective_workflow
+from .workflow_io import cabin_options, effective_workflow
 from .workbench.runtime import trace_result as workflow_trace
 from .workflow_circuit import case_artifact_splits, case_artifacts, circuit
 from .workflow_privacy import redact
@@ -318,6 +318,7 @@ class HandoffRun:
         """Build a shared, validated plan and an input-specific provenance record."""
         self.project = project
         self.definition = WorkflowDefinition.from_dict(workflow)
+        self.physics_options = cabin_options(dict(workflow), handoff=True)
         self.registry = node_registry or builtin_node_registry()
         self.strategies = strategy_registry or builtin_strategy_registry()
         self.plan = validate_workflow(self.definition, self.registry, project=project)
@@ -337,8 +338,22 @@ class HandoffRun:
     def run(self, scenario: HandoffScenario, *, audit: bool = True, override: dict | None = None) -> dict:
         """Apply enabled custom outputs once, independently of visual fan-out or multiple consumers."""
         options = self.options if override is None else override
+        custom = self.physics_options["profile"] != "handoff_compat"
+        sources = []
+        if custom:
+            from .domains.thermal_cabin.compatibility import finish_handoff, handoff_controls, handoff_sources
+
+            data = {key: value for key, value in asdict(scenario).items() if value is not None}
+            options = handoff_controls(options, self.physics_options, data, self.project["aircraft"])
         case = calculate_handoff_case(scenario, options["solar_strategy"], _case_controls(scenario, options))
+        if custom:
+            sources = handoff_sources(case, data, self.project["aircraft"], self.physics_options, options)
         _apply_balance_scales(case, options)
+        if sources:
+            base = {key: case[key] for key in ("cockpit_w", "cabin_w", "total_w")}
+            for key in ("cockpit_w", "cabin_w"):
+                case[key] += sum(source[key] for source in sources)
+            _sum_zones(case, options["balance_id"], scenario.id)
         context = {**context_values(case), "terminal": options["terminal"]}
         execution = self.executor.execute(
             self.definition, prepared=self.plan, case=context,
@@ -360,8 +375,20 @@ class HandoffRun:
             case.update(execution["totals"], workflow_node_states=states,
                         execution_order=execution["execution_order"], stages=execution["stages"])
             return case
-        return decorate_case(case, options, states, self.nodes, self.plan, execution,
-                             self.registry, self.strategies, self.provenance)
+        # The original decorator independently checks only its own 22-node source ledger.
+        # Keep the actual balance artifact (including hardware) for downstream formulas.
+        ledger = execution
+        if sources:
+            for extension in execution["extensions"].values():
+                for key in ("cockpit_w", "cabin_w"):
+                    base[key] += extension["applied"][key]
+            _sum_zones(base, options["balance_id"], scenario.id)
+            ledger = {**execution, "totals": base}
+        result = decorate_case(case, options, states, self.nodes, self.plan, ledger,
+                               self.registry, self.strategies, self.provenance)
+        if custom:
+            return finish_handoff(result, self.physics_options, options, data, sources, execution["totals"])
+        return result
 
     def validate_comparison(
         self, request: Mapping[str, str] | None, *, comparison_enabled: bool | None = None,
@@ -392,6 +419,7 @@ class HandoffRun:
                 raise InputError(str(error)) from error
             if strategy != self.options["strategies"][interface]:
                 graph = {**self.definition.raw, "strategies": {**self.options["strategies"], interface: strategy}}
+                cabin_options(graph, handoff=True)
                 _workflow_controls(graph, self.project, self.plan, self.strategies)
         return {"interface_id": interface, "strategy_a": strategy_a, "strategy_b": strategy_b}
 

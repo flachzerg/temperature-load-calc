@@ -77,7 +77,11 @@ class WorkflowRegistry:
     def describe(self, domain_id: str, workflow_id: str, version: int | None = None) -> Row:
         """Publish only redacted metadata from the requested domain."""
         pack = self.get(domain_id, workflow_id, version)
-        return redact({**pack.describe(), **asdict(pack.identity), "title": pack.title})
+        manifest = redact({**pack.describe(), **asdict(pack.identity), "title": pack.title})
+        for preset in manifest.get("presets", []):
+            # Aircraft visibility is opt-in, including for older plugins.
+            preset.setdefault("catalog_role", "internal_fixture")
+        return manifest
 
     def list_domains(self) -> list[Row]:
         """Group revision manifests by domain in registration order."""
