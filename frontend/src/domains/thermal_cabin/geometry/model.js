@@ -42,8 +42,9 @@ export function referencedBy(model, group, id) {
 export function geometry(model, resolved) {
   const server = resolved?.resolved ?? resolved;
   const stations = new Map(server?.frames?.map(row => [row.id, row.x_m]));
-  const ordered = [...(model.frames ?? [])].sort((a,b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  let position = ordered[0]?.x_m ?? 0;
+  const rawFrames = model.frames ?? model.frame_stations ?? [];
+  const ordered = [...rawFrames].sort((a,b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  let position = ordered[0]?.x_m ?? model.reference_datum_m ?? 0;
   const frames = ordered.map(frame => {
     const x = stations.get(frame.id);
     const x_m = Math.abs(x - position) < 1e-10 && Number.isFinite(x) ? x : position;
@@ -52,18 +53,24 @@ export function geometry(model, resolved) {
   });
   const byId = new Map(frames.map(frame => [frame.id, frame]));
   const segments = (model.segments ?? []).map(row => {
-    const left = byId.get(row.start_frame_id), right = byId.get(row.end_frame_id);
+    const startId = row.start_frame_id ?? row.bounds?.start_frame_id;
+    const endId = row.end_frame_id ?? row.bounds?.end_frame_id;
+    const left = byId.get(startId), right = byId.get(endId);
     const length = right?.x_m - left?.x_m;
     const perimeter = ((left?.perimeter_m ?? 0) + (right?.perimeter_m ?? 0)) / 2;
     const span = row.width_m != null && row.height_m != null ? row.width_m * row.height_m :
       perimeter || ((left?.height_m ?? 0) + (right?.height_m ?? 0)) || 1;
-    const windows = (model.windows ?? []).filter(w => w.segment_id === row.id);
-    const glazing = windows.reduce((sum,w) => sum + w.count * w.area_m2,0);
-    const supplied = row.area_mode === "opaque_given";
-    const gross = supplied ? (row.area_m2 ?? 0) + glazing : span * length;
-    const net = supplied ? row.area_m2 ?? 0 : Math.max(0, gross - glazing);
-    const floors = model.floors?.filter(f => f.segment_id === row.id && floorActive(model,f)) ?? [];
-    return {...row, left, right, length, net, gross, windows, floors};
+    const windows = Array.isArray(row.windows) ? row.windows : (model.windows ?? []).filter(w => w.segment_id === row.id);
+    const glazing = windows.reduce((sum,w) => sum + (w.count ?? 0) * (w.area_m2 ?? 0), 0);
+    const basis = row.skin_area?.basis ?? row.area_mode;
+    const givenArea = row.skin_area?.value_m2 ?? row.area_m2;
+    const supplied = basis === "opaque_given";
+    const gross = supplied ? (givenArea ?? 0) + glazing : (basis === "gross_given" && Number.isFinite(givenArea) ? givenArea : span * length);
+    const net = supplied ? (givenArea ?? 0) : Math.max(0, gross - glazing);
+    const floors = row.floor
+      ? (model.floor_enabled !== false && row.floor.enabled ? [{id: row.id + "-floor", name: "气密地板", ...row.floor}] : [])
+      : (model.floors?.filter(f => f.segment_id === row.id && floorActive(model,f)) ?? []);
+    return {...row, start_frame_id: startId, end_frame_id: endId, left, right, length, net, gross, windows, floors};
   });
   return {frames, byId, segments, length:frames.length ? frames.at(-1).x_m - frames[0].x_m : 0};
 }

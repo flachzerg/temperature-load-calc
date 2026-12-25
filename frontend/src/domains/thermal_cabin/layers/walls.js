@@ -52,13 +52,14 @@ export function saveWall(model,row,stack,bind) {
   return bind || (!row.rib && !row.binding) ? bindWall(next,row,stack.id) : next;
 }
 
-/** Supply missing air switches in their physical positions, without reordering imported layers. @param {object[]} layers @param {boolean} rib */
+/** Supply missing air switches in fixed physical order (outer to inner), without reordering layers. @param {object[]} layers @param {boolean} rib */
 export function gapControls(layers, rib) {
   const soft = layers.findIndex(layer => layer.thickness_mode === "compressible" || layer.metadata?.compressible);
   const split = soft < 0 ? Math.max(0,layers.length-2) : soft;
+  const order = rib ? ["空气夹层"] : ["外侧第二气隙","内侧气隙"];
   const result = layers.flatMap((layer,i) => layer.kind === "air_gap" ?
     [{layer,index:i,side:rib ? "空气夹层" : i < split ? "外侧第二气隙" : "内侧气隙"}] : []);
-  for (const side of rib ? ["空气夹层"] : ["外侧第二气隙","内侧气隙"]) {
+  for (const side of order) {
     if (result.some(item => item.side === side)) continue;
     const outer = side === "外侧第二气隙";
     const index = outer ? split : Math.min(layers.length,split+1);
@@ -66,5 +67,9 @@ export function gapControls(layers, rib) {
       thickness_mode:"fixed",thickness_m:0.004,enabled:false};
     result.push({index,layer,side,missing:true});
   }
-  return result;
+  const rank = item => {
+    const idx = order.indexOf(item.side);
+    return idx < 0 ? order.length : idx;
+  };
+  return result.sort((a,b) => rank(a) - rank(b) || a.index - b.index);
 }

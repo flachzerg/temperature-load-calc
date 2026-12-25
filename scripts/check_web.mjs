@@ -246,7 +246,7 @@ try {
    */
   async function calculated(size) {
     await eventually(() => evaluate(
-      "document.querySelector('#status')?.textContent.includes('计算完成  |  " + size + " 个工况')"
+      "document.querySelector('#status')?.textContent.includes('计算完成 " + size + " 个工况')"
     ), "calculated " + size + " zone rows");
   }
 
@@ -359,6 +359,11 @@ try {
     await setExportPopover(true);
     await ready("[data-export-scope=envelope]");
     await press("[data-export-scope=envelope]");
+    assert.equal(await evaluate(`(() => {
+      const cards = [...document.querySelectorAll('[data-testid=export-popover] [data-report-format]')].map(el => el.getBoundingClientRect());
+      return cards.length === 4 && cards.every(r => r.height >= 48) && cards.slice(1).every((r, i) => r.top - cards[i].bottom >= 6);
+    })()`), true, "all 4 export format options have full card height and >= 6px vertical spacing");
+    if (!runId) await capture("workflow-export-popover.png");
     for (const [format, filename] of [["docx", "thermal-load-report.docx"], ["html", "thermal-load-calculation.html"],
       ["csv", "thermal-load-results.csv"], ["json", "workflow-result.json"]]) {
       await setExportPopover(true);
@@ -426,11 +431,15 @@ try {
     assert.ok(Number.isFinite(actual) && Math.abs(actual - expected) < 1e-7, `${label}: ${actual} vs ${expected} W`);
   }
 
-  // 1. Default startup: 82 cases, 4-stage 7-module ReactFlow canvas with CAD BlueprintMini icons, sliding tabs, zero native <select>, zero forbidden text.
+  // 1. Default startup: 82 cases, 4-stage 7-module ReactFlow canvas with CAD BlueprintMini icons, full-height left rail, clean header, sliding tabs, zero native <select>, zero forbidden text.
   await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status').textContent.includes('82')"), "real workflow 82-case calculation");
   assert.equal(workflowResponses.some((item) => item.url.includes("/api/workflow/calculate") && item.status === 200), true);
   await ready('[data-testid="workflow-canvas"] .react-flow');
-  assert.equal(await evaluate("document.querySelector('[data-testid=project-switcher]').dataset.value"), "v2");
+  assert.equal(await evaluate("document.querySelector('.workflow-workbench[data-active=\"true\"] [data-testid=project-switcher]')"), null, "top-left project switcher removed from workflow header");
+  assert.equal(await evaluate("document.querySelector('.workflow-workbench[data-active=\"true\"] #open-project')"), null, "top-left open button removed from workflow header");
+  const railRect = await evaluate("document.querySelector('[data-testid=tno-production-rail]').getBoundingClientRect().toJSON()");
+  assert.equal(Math.round(railRect.top), 0, "left rail starts at viewport top y=0");
+  assert.ok(Math.abs(railRect.bottom - 940) <= 1, `left rail reaches full viewport height (got bottom=${railRect.bottom})`);
   assert.equal(await evaluate("document.querySelectorAll('[data-workflow-mode]').length"), 2);
   assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 7, "7 modular ReactFlow nodes rendered by default");
   assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node .blueprint-mini').length"), 7, "CAD BlueprintMini icons rendered on all 7 modular cards");
@@ -439,7 +448,8 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-workbench] select').length"), 0, "zero native <select> in workflow workbench");
   assert.ok(await evaluate("document.querySelectorAll('.wf-sliding-indicator').length >= 4"), "animated sliding tab indicators active");
   assert.equal(await evaluate("!document.body.textContent.includes(String.fromCodePoint(0x00b7))"), true, "zero U+00B7 middle dots");
-  assert.equal(await evaluate("!/CAD-26F|交接默认值|关联高亮|\\bn(?:0[1-9]|1[0-9]|2[0-2])\\b/.test(document.body.textContent)"), true, "zero AI kickers or raw internal IDs");
+  assert.equal(await evaluate("!/CAD-26F|交接默认值|关联高亮|点击工况图标进入分析并计算包线|点击或悬停流带联动蓝图与节点|设计预览，尚未写入模型|参与求解|在画布中选择模块或节点|\\bn(?:0[1-9]|1[0-9]|2[0-2])\\b/.test(document.body.textContent)"), true, "zero AI kickers or raw internal IDs");
+  assert.equal(await evaluate("!/\\s[\\/|]\\s/.test(document.querySelector('.workflow-workbench[data-active=\"true\"]')?.innerText || '')"), true, "zero slash or pipe info separators in active workflow workbench");
 
   const initial = await responseBody(workflowResponses.find(item => item.url.endsWith("/calculate")));
   const baselineCase = initial.cases.find(item => item.scenario_id === hotId);
@@ -456,20 +466,74 @@ try {
   await press('[data-canvas-action="reset-layout"]');
   await expectGraph(`Math.abs(document.querySelector('[data-module-id=mod_boundary]').getBoundingClientRect().top - ${beforeModRect.top}) <= 12`, "reset layout restores modular card position");
 
-  // Test Scheme 1 Pure L2 Fleet Rail: all presets visible as uniform L2 cards, live CAD blueprint inside active card, HOI4 dark-slate hover breakdown, and Cases tab 3-column sorting!
+  /** Scan visible workbench DOM text and accessible labels for leaked raw snake_case identifiers. @param {string} scopeLabel */
+  async function assertZeroRawUnderscores(scopeLabel) {
+    const leaks = await evaluate(`(() => {
+      const technical = node => node.closest('[data-technical="true"], code, pre, script, style, input, textarea');
+      const re = /\\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9]+\\b/g;
+      const found = [];
+      const roots = document.querySelectorAll('.workflow-workbench[data-active="true"] .tno-rail, .workflow-workbench[data-active="true"] .workflow-dock, .workflow-workbench[data-active="true"] .workflow-canvas, .workflow-workbench[data-active="true"] .project-header');
+      for (const root of roots) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          const el = node.parentElement;
+          if (!el || technical(el) || el.closest('[hidden]')) continue;
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          const text = node.textContent || '';
+          const matches = text.match(re);
+          if (matches) found.push(...matches.map(m => 'text:' + m));
+        }
+        for (const el of root.querySelectorAll('[aria-label], [title]')) {
+          if (technical(el) || el.closest('[hidden]')) continue;
+          for (const attr of ['aria-label', 'title']) {
+            const val = el.getAttribute(attr) || '';
+            const matches = val.match(re);
+            if (matches) found.push(...matches.map(m => attr + ':' + m));
+          }
+        }
+      }
+      return [...new Set(found)].slice(0, 12);
+    })()`);
+    assert.deepEqual(leaks, [], `${scopeLabel} leaked raw underscore identifiers`);
+  }
+
+  // Test 2-Page Master-Detail Left Rail: defaults to Page 1 with ONLY the 2 real aircraft baselines, headerless 100dvh, zero '工况' button or chips on CAD, light HoverCard, symmetrical left resize, then single-click into Page 2 with deep-navy floating blueprint & UnifiedCaseList!
   await ready('[data-testid="tno-production-rail"]');
   await ready('[data-testid="fleet-rail"]');
-  assert.ok(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length >= 5"), "L2 Fleet Rail renders all discovered aircraft and domain projects");
+  await ready('[data-testid="workflow-left-resize"]');
+  await ready('[data-testid="fleet-create-btn"]');
+  await ready('[data-testid="fleet-import-btn"]');
+  assert.equal(await evaluate("document.querySelector('.workflow-workbench[data-active=\"true\"] > .project-header')"), null, "workflow workbench is headerless 100dvh");
+  assert.equal(await evaluate("document.querySelector('[data-testid=header-active-case]')"), null, "redundant header-active-case pill removed");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] .tno-rail-top b')?.textContent.trim()"), "机型", "Page 1 rail title is 机型");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage"), "fleet", "defaults to Page 1 aircraft production line");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length"), 5, "Page 1 Fleet Rail renders all 5 showcase aircraft baselines");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] .fleet-chips').length"), 0, "zero redundant fleet chips on Page 1 cards");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-enter-cases]').length"), 0, "zero 工况 buttons overlaid on CAD blueprints");
+  assert.equal(await evaluate("!/实体表/.test(document.querySelector('[data-testid=fleet-rail]')?.textContent || '')"), true, "zero 实体表 developer jargon in Page 1 cards");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-lit]').length"), 0, "10-bar segmented meter removed");
+  assert.equal(await evaluate("(() => { const paths = [...document.querySelectorAll('[data-testid=workflow-canvas] .react-flow__edge:not(.wf-subedge) path.react-flow__edge-path')]; return paths.length >= 11 && paths.every(p => /C/.test(p.getAttribute('d') || '')); })()"), true, "all engineering dataflow edges render as smooth cubic Bezier curves");
+  assert.equal(await evaluate("(() => { const run = document.querySelector('.wf-run')?.getBoundingClientRect(); const stage = document.querySelector('[data-testid=workflow-canvas]')?.getBoundingClientRect(); return Boolean(run && stage) && Math.abs((run.left + run.width / 2) - (stage.left + stage.width / 2)) <= 6; })()"), true, "primary 开始计算 CTA is permanently bottom-centered in canvas");
+  assert.equal(await evaluate("(() => { const bar = document.querySelector('.wf-bottom'); const ind = document.querySelector('.wf-sliding-tabs.is-underline .wf-sliding-indicator'); return Boolean(bar && bar.getBoundingClientRect().height <= 46 && ind && Number(getComputedStyle(ind).zIndex) >= 2); })()"), true, "bottom HUD is single-row and underline tab indicator sits at z-index >= 2");
   await evaluate("document.querySelector('[data-fleet-item=\"v2\"]')?.scrollIntoView({block: 'start'})");
   await mouse("mouseMoved", await center('[data-fleet-item="v2"] .tno-line-head'));
   await ready('[data-testid="tno-hover-breakdown"]');
-  assert.ok(await evaluate("document.querySelector('[data-testid=tno-hover-breakdown]').textContent.includes('外壁')"), "HOI4 hover breakdown displays real branch thermal breakdown for v2 handoff");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-testid=tno-hover-breakdown]')).backgroundColor"), "rgb(255, 255, 255)", "HoverCard uses unified light engineering theme");
+  assert.ok(await evaluate("document.querySelector('[data-testid=tno-hover-breakdown]').textContent.includes('隔框') && document.querySelector('[data-testid=tno-hover-breakdown]').textContent.includes('最冷')"), "HoverCard shows aircraft engineering profile and full envelope range");
   await capture("workflow-scheme1-handoff-hover.png");
   await mouse("mouseMoved", {x: 4, y: 4});
-  await expectGraph("!document.querySelector('[data-testid=tno-hover-breakdown]')", "HOI4 hover breakdown dismisses cleanly");
+  await expectGraph("!document.querySelector('[data-testid=tno-hover-breakdown]')", "HoverCard dismisses cleanly");
 
-  // Switch to Cases tab to verify 3-column sorting (ascending -> descending -> reset), then return to L2 Fleet tab.
-  await press('[data-rail-tab="cases"]');
+  // Single-click v2 aircraft card -> smoothly drills into Page 2 with full-height UnifiedCaseList (NO blueprint or wide scenario bar in left rail) & deep-navy floating blueprint on canvas!
+  await press('[data-fleet-item="v2"] .tno-cad-inset');
+  await expectGraph("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'detail'", "single-clicking aircraft card drills into Page 2 detail view");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] [data-testid=aircraft-blueprint]')"), null, "left rail Page 2 contains NO blueprint DOM");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] .tno-scenario-bar')"), null, "wide .tno-scenario-bar removed from Page 2");
+  await ready('[data-testid="workflow-canvas"] [data-testid="aircraft-blueprint"]');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-testid=workflow-canvas] [data-testid=aircraft-blueprint]')).backgroundColor"), "rgb(13, 34, 48)", "floating parametric CAD blueprint uses deep-navy #0d2230 theme");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-canvas] [data-testid=aircraft-blueprint] button[aria-label*=\"全高\"]').length"), 0, "fullscreen blueprint zoom dialog button removed");
   await ready('[data-case-sort="total_w"]');
   const firstCaseBefore = await evaluate("document.querySelector('.workflow-case-row')?.dataset.workflowCase");
   await press('[data-case-sort="total_w"]');
@@ -478,8 +542,7 @@ try {
   await expectGraph("document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'descending'", "case rail sorts descending by total_w");
   await press('[data-case-sort="total_w"]');
   await expectGraph(`document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'none' && document.querySelector('.workflow-case-row')?.dataset.workflowCase === ${JSON.stringify(firstCaseBefore)}`, "3rd click restores original case order");
-  await press('[data-rail-tab="lines"]');
-  await evaluate("document.querySelector('[data-fleet-item=\"v2\"]')?.scrollIntoView({block: 'start'})");
+  await assertZeroRawUnderscores("v2 handoff Page 2 params");
 
   // 2. 5-category 4-column ParameterPanel (with column sorting & no symbol scrollbars!) + AircraftBlueprint hover-float & reverse click.
   await ready('[data-testid="parameter-panel"]');
@@ -563,9 +626,9 @@ try {
 
   // 3. Verify right-dock tab preservation: stay on Formula Trace tab when switching module cards on the ReactFlow Canvas!
   await setDockTab("trace");
-  await press('[data-module-id="mod_glazing_solar"]');
+  await press('[data-module-id="mod_glazing_solar"] .wf-node-text');
   await expectGraph("document.querySelector('[data-dock-tab=\"trace\"]').getAttribute('aria-expanded') === 'true' && document.querySelector('#workflow-formula-trace h3')?.textContent.includes('透明')", "switching to mod_glazing_solar preserves trace tab");
-  await press('[data-module-id="mod_floor_endwall"]');
+  await press('[data-module-id="mod_floor_endwall"] .wf-node-text');
   await expectGraph("document.querySelector('[data-dock-tab=\"trace\"]').getAttribute('aria-expanded') === 'true' && document.querySelector('#workflow-formula-trace h3')?.textContent.includes('地板')", "switching to mod_floor_endwall preserves trace tab without jumping back to params");
   // Sub-step pill inside trace tab switches to endwall (n18) while staying on trace tab.
   await press('[data-substep-id="n18"]');
@@ -647,13 +710,14 @@ try {
   await press('[data-workflow-edit-mode="orchestration"]');
   await ready('[data-canvas-action="tidy"]');
   await expectGraph("document.querySelectorAll('.workflow-node').length === 14", "orchestration mode opens 14 main-flow nodes");
-  await setTimeout(380);
+  await setTimeout(650);
   await press('[data-parent-id="n15"][data-subnode-slot="solar.effective_area"]');
   await ready('[data-testid="strategy-quick-editor"]');
   await keypress("Escape");
   await expectGraph("!document.querySelector('[data-testid=strategy-quick-editor]')", "Escape closes orchestration quick strategy editor");
   await press('[data-canvas-action="toggle-steps"]');
   await expectGraph("document.querySelectorAll('.workflow-node').length === 22", "all 22 steps toggle works in orchestration mode");
+  assert.equal(await evaluate("(() => { const paths = [...document.querySelectorAll('[data-testid=workflow-canvas] .react-flow__edge:not(.wf-subedge) path.react-flow__edge-path')]; return paths.length >= 22 && paths.every(p => /C/.test(p.getAttribute('d') || '')); })()"), true, "orchestration 22-node edges and model dependencies render as cubic Bezier curves");
   await press('[data-canvas-action="tidy"]');
   await press('[data-canvas-action="toggle-steps"]');
   await expectGraph("document.querySelectorAll('.workflow-node').length === 14", "returns cleanly to 14 main-flow nodes");
@@ -702,6 +766,8 @@ try {
   await mouse("mouseMoved", outside);
   await mouse("mousePressed", outside, 1);
   await mouse("mouseReleased", outside);
+  // Confirm exit animation state occurs before unmount, then finishes unmounting cleanly.
+  await eventually(() => evaluate("const el = document.querySelector('[data-testid=workflow-ndv]'); !el || el.dataset.state === 'closed'"), "inspector transitions to closed exit state");
   await expectGraph("!document.querySelector('[data-testid=workflow-ndv]')", "backdrop click closes unmodified inspector");
 
   await evaluate("document.querySelector('[data-module-id=\"mod_glazing_solar\"] [data-node-action=\"edit\"]').click()");
@@ -714,10 +780,27 @@ try {
   await evaluate("[...document.querySelectorAll('.ndv-discard button')].find(b => b.textContent.includes('放弃修改')).click()");
   await expectGraph("!document.querySelector('[data-testid=workflow-ndv]')", "discard closes dirty inspector cleanly");
 
-  // 5. Interactive 3D Envelope view: 48px single-row strip, 3D cube presets/drag/UA axis, editable table add/edit/delete + recalc + Appendix A.
+  // 5. Interactive 3D Envelope view: unified 3-pane right sidebar + shared floating HUD (0px jump!), zero native title=, 3D cube presets/drag/UA axis, editable table add/edit/delete + recalc + Appendix A.
+  const studioHud = await evaluate(`(() => {
+    const nav = document.querySelector('.workflow-workbench[data-active="true"] .workflow-nav-cluster')?.getBoundingClientRect();
+    const act = document.querySelector('.workflow-workbench[data-active="true"] .workflow-actions')?.getBoundingClientRect();
+    return {navTop: nav?.top, navLeft: nav?.left, navRight: nav?.right, actTop: act?.top, actLeft: act?.left, actRight: act?.right};
+  })()`);
+  assert.ok(studioHud.navRight + 6 <= studioHud.actLeft, `left and right HUD pills never overlap (${JSON.stringify(studioHud)})`);
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-workbench[data-active=\"true\"] [title]').length"), 0, "zero native browser title= attributes in active Studio workbench");
   await click('[data-workflow-mode="envelope"]');
   await ready('[data-testid="workflow-envelope"]');
   await ready('[data-testid="envelope-3d"]');
+  const envHud = await evaluate(`(() => {
+    const nav = document.querySelector('.workflow-workbench[data-active="true"] .workflow-nav-cluster')?.getBoundingClientRect();
+    const act = document.querySelector('.workflow-workbench[data-active="true"] .workflow-actions')?.getBoundingClientRect();
+    return {navTop: nav?.top, navLeft: nav?.left, actTop: act?.top, actRight: act?.right};
+  })()`);
+  assert.ok(Math.abs(studioHud.navTop - envHud.navTop) <= 1 && Math.abs(studioHud.navLeft - envHud.navLeft) <= 1 && Math.abs(studioHud.actTop - envHud.actTop) <= 1 && Math.abs(studioHud.actRight - envHud.actRight) <= 1,
+    `shared floating HUD stays stationary across Studio -> Envelope (${JSON.stringify(studioHud)} vs ${JSON.stringify(envHud)})`);
+  assert.equal(await evaluate("Boolean(document.querySelector('.workflow-workbench[data-active=\"true\"] .workflow-pane[data-side=\"right\"] .matrix-card') && document.querySelector('.workflow-workbench[data-active=\"true\"] [data-testid=\"workflow-sidebar-resize\"]') && document.querySelector('[data-testid=\"toggle-envelope-sidebar\"]'))"), true,
+    "Envelope matrix mounts inside unified resizable collapsible right workbench pane");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-workbench[data-active=\"true\"] [title]').length"), 0, "zero native browser title= attributes in active Envelope workbench");
   assert.equal(await evaluate("document.querySelectorAll('[data-testid=workflow-envelope] select').length"), 0, "zero native <select> in envelope view");
   assert.equal(await evaluate("document.querySelectorAll('.envelope-kpi').length"), 3, "3 governing extreme chips rendered");
   assert.ok(await evaluate("Boolean(document.querySelector('[data-testid=envelope-zero-plane]'))"), "3D zero reference plane rendered");
@@ -733,7 +816,7 @@ try {
   await press('[data-testid="envelope-3d"] [data-view="xz"]');
   await expectGraph(`document.querySelector(${JSON.stringify(cubeSvg)}).dataset.view === 'xz'`, "switches to X-Z temperature-heat projection");
   await pickSelect('[data-testid="envelope-3d"] [aria-label="Z 轴"]', "ua_total_w_k");
-  await expectGraph("Boolean(document.querySelector('[data-testid=envelope-3d] button[title*=\"小温差\"]'))", "UA mode exposes robust scaling switch");
+  await expectGraph("[...document.querySelectorAll('[data-testid=envelope-3d] button')].some(b => b.textContent.includes('稳健缩放'))", "UA mode exposes robust scaling switch");
   await pickSelect('[data-testid="envelope-3d"] [aria-label="Z 轴"]', "total_w");
   await press('[data-testid="envelope-3d"] [data-view="3d"]');
 
@@ -768,7 +851,7 @@ try {
   const customCalcBody = await responseBody(customCalcResp);
   assert.equal(customCalcResp.status, 200, "1500 m custom altitude calculates cleanly");
   assert.equal(customCalcBody.cases.length, 83);
-  await evaluate("(() => { const btns = document.querySelectorAll('.envelope-table tbody tr[data-scenario-id] button[title=\"删除工况\"]'); btns[btns.length - 1].click(); })()");
+  await evaluate("(() => { const btns = document.querySelectorAll('.envelope-table tbody tr[data-scenario-id] button[data-scenario-action=\"delete\"]'); btns[btns.length - 1].click(); })()");
   await expectGraph("document.querySelectorAll('.envelope-table tbody tr[data-scenario-id]').length === 82", "deleting custom scenario restores 82 rows");
   const restoreCalcOffset = workflowResponses.length;
   await press('[data-workflow-action="recalculate-envelope"]');
@@ -781,50 +864,229 @@ try {
   await verifyReports(downloadDir);
   console.log("Chrome verified: restored ReactFlow Canvas + CAD BlueprintMini icons, Sankey diagram, sliding tabs, custom WorkflowSelect, zero symbol scrollbars, right-dock tab preservation, refined Blueprint, Interactive 3D Envelope, and all 4 report exports.");
 
-  // 6. Scheme 1 Pure L2 Fleet Rail + 4-stage v3 78-seat airliner + ISO 128-2 Wall Stack + clone variant + equipment_bay multi-domain!
-  const airlinerItem = '[data-fleet-item="thermal_cabin/parametric-cabin/1/preset:airliner-78"]';
+  // 6. Unified 4-Tab Dock + 2-Page Drill-Down on 78-seat airliner (5-zone Sankey + 65-frame CAD + zero underscores) & imported equipment_bay!
+  await press('[data-rail-back="lines"]');
+  await expectGraph("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'fleet'", "back button returns cleanly to Page 1 fleet rail");
+  await setTimeout(220);
+  const airlinerKey = "thermal_cabin/parametric-cabin/1/preset:airliner-78";
+  const airlinerItem = `[data-fleet-item="${airlinerKey}"]`;
   await evaluate(`document.querySelector(${JSON.stringify(airlinerItem)})?.scrollIntoView({block: 'center'})`);
-  await press(airlinerItem + " .tno-line-head");
-  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status')?.textContent.includes('13')", "78-seat airliner completes 13 ground & cruise cases via L2 Fleet Rail");
-  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 6, "v3 78-seat airliner projects full 4-stage 6-module calculation workflow on canvas");
-  assert.equal(await evaluate("document.querySelectorAll('[data-testid=\"aircraft-blueprint\"] [data-cad-frame]').length"), 65, "active L2 card CAD renders all 65 airliner frames");
-  assert.ok(await evaluate("Boolean(document.querySelector('[data-testid=\"aircraft-blueprint\"] [data-cad-frame=\"5a\"]'))"), "active L2 card CAD renders alphanumeric frame 5a");
-  // Click stage-3 Wall module on canvas -> opens Wall Stack editor with ISO 128-2 / GB/T 4457.5 SECTION A-A hatch!
+  await press(`${airlinerItem} .tno-cad-inset`);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status')?.textContent.includes('13')", "78-seat airliner completes 13 ground & cruise cases via Page 1 drill-down");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 7, "v3 78-seat airliner projects full 3-stage 7-module dual-root calculation workflow on canvas");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node .blueprint-mini').length"), 7, "all 7 v3 airliner modules display unified CAD BlueprintMini icons");
+  assert.equal(await evaluate("document.querySelector('[data-testid=tno-production-rail] [data-testid=aircraft-blueprint]')"), null, "78-seat airliner left rail contains NO blueprint");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=\"workflow-canvas\"] [data-testid=\"aircraft-blueprint\"] [data-cad-frame]').length"), 65, "Page 2 floating CAD renders all 65 airliner frames");
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-testid=\"workflow-canvas\"] [data-testid=\"aircraft-blueprint\"] [data-cad-frame=\"5a\"]'))"), "Page 2 floating CAD renders alphanumeric frame 5a");
+  assert.equal(await evaluate("document.querySelectorAll('[data-dock-tab]').length"), 4, "78-seat airliner uses the exact same 4-tab unified Dock");
+  await ready('[data-testid="unified-model-parameters"]');
+  await assertZeroRawUnderscores("airliner-78 params overview");
+  // Click stage-3 Wall module on canvas -> opens Wall Stack editor with ISO 128-2 / GB/T 4457.5 SECTION A-A hatch inside params tab!
   await press('[data-module-id="wall"]');
   await ready('[data-testid="stack-section"]');
+  await assertZeroRawUnderscores("airliner-78 stack editor");
+  // Verify outer/inner air-gap switches stay in fixed outer-to-inner order and round-trip toggle clears dirty status!
+  const gapOrderBefore = await evaluate("[...document.querySelectorAll('.tc-gap-item .tc-gap-name')].map(el => el.textContent.trim())");
+  assert.deepEqual(gapOrderBefore, ["外侧第二气隙", "内侧气隙"], "air-gap switches start in fixed outer-to-inner order");
+  assert.ok(await evaluate("document.querySelector('.tc .wf-select')?.getBoundingClientRect().width >= 130"), "wall stack WorkflowSelect is not truncated to 124px");
+  await press('.tc-gap-item:first-child [data-slot="switch"]');
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'dirty'", "enabling outer air gap marks project dirty");
+  const gapOrderAfter = await evaluate("[...document.querySelectorAll('.tc-gap-item .tc-gap-name')].map(el => el.textContent.trim())");
+  assert.deepEqual(gapOrderAfter, ["外侧第二气隙", "内侧气隙"], "enabling outer air gap never swaps switch order");
+  await press('.tc-gap-item:first-child [data-slot="switch"]');
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok'", "toggling outer air gap back off immediately clears 待重算");
+  await capture("workflow-params-stack.png");
+  // Inspect Floor & Geometry unified sub-tabs and verify zero legacy pill soup / native controls.
+  await evaluate("[...document.querySelectorAll('.up-section-pills button')].find(b => b.textContent.includes('地板结构')).click()");
+  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=floor-section]'))"), "floor editor sub-tab opens");
+  assert.equal(await evaluate("document.querySelectorAll('.tc-paths, .tc-floor-option').length"), 0, "floor editor uses unified structured cards instead of pill soup");
+  await capture("workflow-params-floor.png");
+  await evaluate("[...document.querySelectorAll('.up-section-pills button')].find(b => b.textContent.includes('机身几何')).click()");
+  await eventually(() => evaluate("Boolean(document.querySelector('[data-testid=geometry-editor]'))"), "geometry editor sub-tab opens");
+  await capture("workflow-params-geometry.png");
+  // Verify Canvas Floating Blueprint supports both 1-click zoom expansion and free pointer dragging!
+  const activeBpSel = '.project-workspace[data-active="true"] [data-testid="canvas-floating-blueprint"]';
+  const readRect = sel => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? {left: r.left, top: r.top, width: r.width, height: r.height} : null; })()`);
+  const bpBefore = await readRect(activeBpSel);
+  assert.ok(bpBefore && bpBefore.width >= 260, "floating blueprint renders on v3 canvas");
+  await press(`${activeBpSel} [data-blueprint-zoom-toggle]`);
+  await expectGraph(`document.querySelector(${JSON.stringify(activeBpSel)})?.dataset.expanded === 'true'`, "floating blueprint expands on zoom toggle");
+  await setTimeout(280);
+  const bpZoomed = await readRect(activeBpSel);
+  assert.ok(bpZoomed.width > bpBefore.width + 120 && bpZoomed.height > bpBefore.height + 60, "floating blueprint expands substantially when zoomed");
+  const dragHandle = await center(`${activeBpSel} [data-blueprint-drag-handle]`);
+  await drag(dragHandle, {x: dragHandle.x + 110, y: dragHandle.y - 50});
+  const bpDragged = await readRect(activeBpSel);
+  assert.ok(Math.abs(bpDragged.left - bpZoomed.left) > 20 || Math.abs(bpDragged.top - bpZoomed.top) > 20, "floating blueprint moves freely when dragged by header");
+  await capture("workflow-blueprint-zoomed.png");
+  await press(`${activeBpSel} [data-blueprint-zoom-toggle]`);
+  await expectGraph(`document.querySelector(${JSON.stringify(activeBpSel)})?.dataset.expanded === 'false'`, "floating blueprint restores cleanly");
+  await setTimeout(240);
+  await evaluate("[...document.querySelectorAll('.up-section-pills button')].find(b => b.textContent.includes('参数总览')).click()");
+  // Verify unified Formula Trace & dynamic 5-zone Sankey HeatBreakdown & Comparison tabs on 78-seat airliner!
+  await setDockTab("trace");
+  await ready('#workflow-formula-trace');
+  await assertZeroRawUnderscores("airliner-78 trace");
+  await setDockTab("breakdown");
+  await ready('[data-testid="workflow-sankey"]');
+  assert.ok(await evaluate("document.querySelectorAll('[data-testid=workflow-sankey] .sankey-zone').length >= 4"), "78-seat airliner renders dynamic multi-zone Sankey targets");
+  await assertZeroRawUnderscores("airliner-78 sankey");
+  await setDockTab("compare");
+  await ready('[data-testid="workflow-ab-comparison"]');
+  await setDockTab("params");
   assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on 78-seat airliner");
-  await evaluate(`document.querySelector(${JSON.stringify(airlinerItem)})?.scrollIntoView({block: 'start'})`);
-  await mouse("mouseMoved", await center(airlinerItem + " .tno-line-head"));
-  await ready('[data-testid="tno-hover-breakdown"]');
-  await setTimeout(220);
   await capture("workflow-scheme1-airliner78.png");
+
+  // Verify visual PhysicsOptionsBar trigger hover tooltip (auto-dismisses cleanly with zero stickiness), switches, embedded non-occluding doc bar, Ch.3 transient profile calculation, SVG transient curve, and Undo/Redo on 78-seat airliner!
+  await ready('[data-testid="physics-options-trigger"]');
+  await mouse("mouseMoved", await center('[data-testid="physics-options-trigger"]'));
+  await eventually(() => evaluate("Boolean(document.querySelector('[data-slot=tooltip-content]'))"), "PhysicsOptionsBar trigger hover shows tooltip cleanly");
+  await mouse("mouseMoved", {x: 8, y: 8});
+  await eventually(() => evaluate("!document.querySelector('[data-slot=tooltip-content]')"), "trigger tooltip dismisses cleanly with zero stickiness");
+  await press('[data-testid="physics-options-trigger"]');
+  await ready('[data-testid="physics-options-popover"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=physics-options-popover] [data-physics-switch]').length"), 12, "PhysicsOptionsBar renders all 12 visual physics switches");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=physics-options-popover] [data-physics-method]').length"), 7, "PhysicsOptionsBar renders all 7 formula method selectors");
+  // Verify embedded live engineering doc bar updates on hover without overlapping any switch or formula control.
+  await mouse("mouseMoved", await center('[data-testid="physics-options-popover"] [data-physics-switch="leakage"]'));
+  await eventually(() => evaluate("document.querySelector('[data-testid=physics-option-hover]')?.dataset.active === 'true' && document.querySelector('[data-testid=physics-option-hover]')?.textContent.includes('式 3-66')"), "embedded engineering doc bar updates live on switch hover");
+  assert.equal(await evaluate(`(() => {
+    const doc = document.querySelector('[data-testid=physics-option-hover]')?.getBoundingClientRect();
+    const controls = [...document.querySelectorAll('[data-testid=physics-options-popover] .tc-physics-switch, [data-testid=physics-options-popover] .tc-physics-method')].map(el => el.getBoundingClientRect());
+    return Boolean(doc && controls.length === 19) && controls.every(r => r.bottom <= doc.top + 1);
+  })()`), true, "embedded engineering doc bar never overlaps any switch or formula control");
+  await capture("workflow-ch3-options.png");
   await mouse("mouseMoved", {x: 4, y: 4});
+  // Verify Switch thumb sits symmetrically flush inside the track (zero right-side gap bug).
+  assert.equal(await evaluate("(() => { const root = document.querySelector('[data-testid=physics-options-popover] [data-physics-switch=\"wall\"]'); const thumb = root?.querySelector('[data-slot=switch-thumb]'); if (!root || !thumb) return false; const r = root.getBoundingClientRect(); const t = thumb.getBoundingClientRect(); return Math.abs((t.left - r.left) - (r.right - t.right)) <= 20 && Math.abs((r.right - t.right) - 2) <= 1.2; })()"), true, "checked Switch thumb aligns cleanly 2px from right edge with zero gap");
+  // Toggle wall switch off -> canvas wall module shows data-switch-off="true", then toggle back on -> auto-snaps profile and clears 待重算!
+  await press('[data-testid="physics-options-popover"] [data-physics-switch="wall"]');
+  await expectGraph("document.querySelector('[data-module-id=wall]')?.dataset.switchOff === 'true' && document.querySelector('#status')?.dataset.state === 'dirty'", "disabling wall switch marks wall module off and status dirty");
+  await press('[data-testid="physics-options-popover"] [data-physics-switch="wall"]');
+  await expectGraph("document.querySelector('[data-module-id=wall]')?.dataset.switchOff !== 'true' && document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-testid=physics-options-trigger]')?.dataset.profile === 'handoff_compat'", "re-enabling wall switch restores preset profile and immediately clears 待重算");
+  await press('[data-testid="physics-options-popover"] [data-physics-profile="ch3_transient"]');
+  await expectGraph("document.querySelector('[data-testid=physics-options-trigger]')?.dataset.profile === 'ch3_transient' && document.querySelector('[data-module-id=wall]')?.dataset.switchOff !== 'true'", "switching to ch3_transient profile updates badge and restores wall switch");
+  await keypress("Escape");
+  await expectGraph("!document.querySelector('[data-testid=physics-options-popover]')", "Escape closes PhysicsOptionsBar popover");
+  await runBatch(13);
+  await setDockTab("breakdown");
+  await ready('[data-testid="transient-response"]');
+  assert.ok(await evaluate("document.querySelectorAll('[data-testid=transient-response] path[data-series]').length >= 2"), "Ch.3 transient profile renders SVG temperature & load curves");
+  assert.equal(await evaluate("(() => { const bar = document.querySelector('.heat-scopes'); const btns = [...document.querySelectorAll('.heat-scopes button')]; return Boolean(bar) && btns.length === 6 && btns.every(b => Math.abs(b.getBoundingClientRect().top - btns[0].getBoundingClientRect().top) <= 2) && bar.getBoundingClientRect().height <= 36; })()"), true, "6-zone Sankey scope menu stays strictly single-row with unbroken sliding pill");
+  await capture("workflow-ch3-transient.png");
+  await setDockTab("params");
+  // Restore handoff_compat cleanly on 78-seat airliner.
+  await press('[data-testid="physics-options-trigger"]');
+  await ready('[data-testid="physics-options-popover"]');
+  await press('[data-testid="physics-options-popover"] [data-physics-profile="handoff_compat"]');
+  await keypress("Escape");
+  await runBatch(13);
 
-  // Verify cloning active scheme via bottom dashed + card creates an independent editable L2 card.
-  const countBeforeClone = await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length");
-  await evaluate("document.querySelector('[data-testid=fleet-add-card]')?.scrollIntoView({block: 'center'})");
-  await press('[data-testid="fleet-add-card"]');
-  await ready('[data-fleet-action="clone"]');
-  await press('[data-fleet-action="clone"]');
-  await expectGraph(`document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length === ${countBeforeClone + 1} && document.querySelector('#status')?.dataset.state === 'ok'`, "cloning active aircraft adds independent L2 scheme and calculates");
+  // Verify Supersonic Demo v3 aircraft uses full Interactive 3D Envelope + Unified Resizable Right Matrix Sidebar (never barebones GenericEnvelope)!
+  await press('[data-rail-back="lines"]');
+  await expectGraph("document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'fleet'", "returns to Page 1 before supersonic envelope check");
+  const superKey = "thermal_cabin/parametric-cabin/1/preset:supersonic-demo";
+  const superItem = `[data-fleet-item="${superKey}"]`;
+  await evaluate(`document.querySelector(${JSON.stringify(superItem)})?.scrollIntoView({block: 'center'})`);
+  await press(`${superItem} .tno-cad-inset`);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status')?.textContent.includes('6')", "supersonic demo calculates 6 cases");
+  await press('[data-workflow-mode="envelope"]');
+  await ready('[data-testid="workflow-envelope"]');
+  await ready('[data-testid="envelope-3d"]');
+  await ready('[data-testid="envelope-sidebar"]');
+  assert.equal(await evaluate("document.querySelector('[data-testid=generic-envelope]')"), null, "v3 thermal_cabin aircraft uses full 3D Envelope instead of GenericEnvelope");
+  assert.equal(await evaluate("document.querySelectorAll('[title]').length"), 0, "zero native title attributes on v3 3D Envelope");
+  await capture("workflow-v3-supersonic-envelope.png");
+  await press('[data-workflow-mode="studio"]');
+  await ready('[data-testid="workflow-canvas"] .react-flow');
 
-  // Switch via L2 Fleet Rail to equipment_bay 2nd domain!
-  const bayItem = '[data-fleet-item="equipment_bay/equipment-bay-steady/1/equipment-bay-steady"]';
-  await evaluate(`document.querySelector(${JSON.stringify(bayItem)})?.scrollIntoView({block: 'center'})`);
-  await press(bayItem + " .tno-line-head");
-  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-domain-id=\"equipment_bay\"]') !== null", "equipment_bay 2nd domain boots and calculates via L2 Fleet Rail");
+  // Return to Page 1 and verify redesigned 5-step Pure Aircraft Body Editor: blank creation + baseline derivation + 5-step walkthrough + Save & Calculate closed loop!
+  await press('[data-rail-back="lines"]');
+  const countBeforeCreate = await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length");
+  await press('[data-testid="fleet-create-btn"]');
+  await ready('[data-testid="create-aircraft-dialog"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=create-aircraft-dialog] [data-create-source]').length"), 6, "CreateAircraftDialog offers blank plus all 5 showcase baselines");
+  await capture("workflow-create-dialog.png");
+  await press('[data-create-source="blank"]');
+  await ready('[data-testid="aircraft-editor"]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] select, [data-testid=aircraft-editor] input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox in blank 5-step editor");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] [role=tab]').length"), 5, "all 5 pure body editor steps rendered (scenarios decoupled)");
+  await evaluate("[...document.querySelectorAll('[data-testid=aircraft-editor] button')].find(b => b.textContent.includes('返回机型')).click()");
+  await expectGraph("!document.querySelector('[data-testid=aircraft-editor]')", "returns cleanly from blank editor to Page 1");
+
+  await press('[data-testid="fleet-create-btn"]');
+  await ready('[data-testid="create-aircraft-dialog"]');
+  await fill('#new-aircraft-name', '自建验证客机');
+  await press('[data-create-source="preset:airliner-78"]');
+  await ready('[data-testid="aircraft-editor"]');
+  await eventually(() => evaluate("document.querySelector('[data-testid=aircraft-editor] .ae-top input')?.value === '自建验证客机'"), "derived aircraft editor loaded with custom name");
+  // Walk steps 1..5 via real pointer presses and verify MathML symbols, live CAD/StackSection preview, and zero forbidden controls.
+  await capture("workflow-wave2-editor-step1.png");
+  for (const stepIdx of [2, 3, 4, 5]) {
+    await press(`[data-testid="aircraft-editor"] [role="tab"]:nth-of-type(${stepIdx})`);
+    await expectGraph(`document.querySelector('[data-testid=aircraft-editor]')?.dataset.editorStep === '${stepIdx}'`, "editor switches to step " + stepIdx);
+    if (stepIdx === 3) {
+      assert.ok(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] math').length >= 4"), "Step 3 renders MathML wall property symbols");
+      await capture("workflow-wave2-editor-step3.png");
+    }
+    if (stepIdx === 4) {
+      await capture("workflow-wave2-editor-step4.png");
+    }
+  }
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=aircraft-editor] select, [data-testid=aircraft-editor] input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox in derived 5-step editor");
+  await eventually(() => evaluate("![...document.querySelectorAll('[data-testid=aircraft-editor] button')].find(b => b.textContent.includes('保存并计算'))?.disabled"), "save and calculate button enabled after server resolve");
+  await evaluate("[...document.querySelectorAll('[data-testid=aircraft-editor] button')].find(b => b.textContent.includes('保存并计算')).click()");
+  await expectGraph(`!document.querySelector('[data-testid=aircraft-editor]') && document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-testid=tno-production-rail]')?.dataset.workbenchPage === 'detail'`, "Save & Calculate closes editor, opens Page 2 and calculates new aircraft");
+  await assertZeroRawUnderscores("custom vNext aircraft Page 2");
+  await press('[data-rail-back="lines"]');
+  await expectGraph(`document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length === ${countBeforeCreate + 1}`, "new aircraft appears on Page 1 fleet rail");
+
+  // Import an equipment_bay project JSON via #project-file (verifying non-baseline domain compatibility without polluting Page 1 defaults!)
+  await evaluate(`(async () => {
+    const res = await fetch('/api/workflows?api_version=5');
+    const catalog = await res.json();
+    const bay = catalog.presets.find(p => p.domain_id === 'equipment_bay');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify(bay.default_project)], 'equipment-bay.json', {type: 'application/json'}));
+    const input = document.querySelector('#project-file');
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  })()`);
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-domain-id=\"equipment_bay\"]') !== null", "equipment_bay 2nd domain opens and calculates via project import");
   assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 4, "equipment_bay projects 4 manifest modules");
-  assert.equal(await evaluate("document.querySelector('[data-testid=\"aircraft-blueprint\"]')"), null, "equipment_bay hides aircraft blueprint");
-  await evaluate(`document.querySelector(${JSON.stringify(bayItem)})?.scrollIntoView({block: 'center'})`);
-  await mouse("mouseMoved", await center(bayItem + " .tno-line-head"));
-  await ready('[data-testid="tno-hover-breakdown"]');
-  await setTimeout(220);
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node .blueprint-mini').length"), 4, "equipment_bay renders CAD BlueprintMini icons on all 4 modules");
+  assert.equal(await evaluate("document.querySelectorAll('[data-dock-tab]').length"), 4, "equipment_bay shares the exact same 4-tab unified Dock");
+  await ready('[data-testid="structured-domain-params"]');
+  await assertZeroRawUnderscores("equipment_bay params");
+  await setDockTab("breakdown");
+  await ready('[data-testid="workflow-sankey"]');
+  await assertZeroRawUnderscores("equipment_bay sankey");
+  await setDockTab("params");
   await capture("workflow-scheme1-equipment-bay.png");
-  await mouse("mouseMoved", {x: 4, y: 4});
+  // Verify equipment_bay GenericEnvelope is polished with proper button padding & clean headers (zero duplicate 工况|工况).
+  await press('[data-workflow-mode="envelope"]');
+  await ready('[data-testid="generic-envelope"]');
+  assert.equal(await evaluate("(() => { const ths = [...document.querySelectorAll('[data-testid=generic-envelope] th')].map(el => el.textContent.trim()); const btn = document.querySelector('[data-testid=generic-envelope] .wb-recalc-btn'); const p = btn ? parseFloat(getComputedStyle(btn).paddingLeft) : 0; return ths[0] === '操作' && p >= 10; })()"), true, "equipment_bay GenericEnvelope renders polished 操作 header and padded buttons");
+  await capture("workflow-equipment-envelope.png");
+  await press('[data-workflow-mode="studio"]');
+  await ready('[data-testid="workflow-canvas"] .react-flow');
   assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on equipment_bay");
-  assert.equal(await evaluate("/驾驶舱|座舱|客舱/.test((document.querySelector('.workflow-main')?.textContent || '') + (document.querySelector('#workflow-sidebar-pane')?.textContent || ''))"), false, "zero cabin terminology leaked into equipment_bay canvas or inspector");
-  console.log("Chrome verified Scheme 1 Unified L2 Fleet Rail, 4-stage v3 78-seat airliner, ISO 128-2 Wall Stack, cloning & equipment_bay.");
-  await switchProject("v1");
+  assert.equal(await evaluate("document.querySelector('[data-testid=physics-options-trigger]')"), null, "equipment_bay never mounts thermal_cabin PhysicsOptionsBar");
+  assert.equal(await evaluate("/驾驶舱|座舱|客舱/.test((document.querySelector('.workflow-main')?.textContent || '') + (document.querySelector('#workflow-sidebar-pane')?.textContent || ''))"), false, "zero cabin terminology leaked into equipment_bay canvas or dock");
+  console.log("Chrome verified Unified 2-Page Rail, 4-Tab Dock across v2/v3/equipment_bay, dynamic multi-zone Sankey, zero raw underscores, cloning & M:N flow.");
+  /** Open v1 classic example via #project-file to preserve full v1 compatibility regression coverage. */
+  async function openClassicV1() {
+    await evaluate(`(async () => {
+      const res = await fetch('/api/example');
+      const data = await res.json();
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([JSON.stringify(data)], 'classic-v1.json', {type: 'application/json'}));
+      const input = document.querySelector('#project-file');
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+    })()`);
+  }
+  await openClassicV1();
   await ready("#calculate");
   await click('#calculate');
   await calculated(6);
@@ -887,7 +1149,7 @@ try {
   await page.request('Emulation.setDeviceMetricsOverride', {width: 1440, height: 940, deviceScaleFactor: 1, mobile: false});
   await page.request('Page.reload');
   await eventually(() => evaluate("document.querySelector('#status')?.dataset.state === 'ok'"), "v2 reload");
-  await switchProject("v1");
+  await openClassicV1();
   await calculated(6);
   const previousFirst = await evaluate("document.querySelector('#case-table tbody tr').lastElementChild.previousElementSibling.textContent");
   await capture("workbench-shadcn-overview.png");
@@ -1020,7 +1282,7 @@ try {
       writeFileSync(resolve(repository, "tmp", "workflow-failure.png"), Buffer.from(data, "base64"));
     }
     const state = await page.request("Runtime.evaluate", {
-      expression: "({status:document.querySelector('#status')?.textContent, dialog:document.querySelector('#dialog-error,.wf-error')?.textContent, location:location.href, zoom:document.querySelector('.wf-bottom span')?.textContent, initial:window.beforeTransform, transform:window.flowViewport?.style.transform})",
+      expression: "({status:document.querySelector('#status')?.textContent, dialog:document.querySelector('#dialog-error,.wf-error')?.textContent, location:location.href, zoom:document.querySelector('.wf-bottom output')?.textContent, initial:window.beforeTransform, transform:window.flowViewport?.style.transform})",
       returnByValue: true,
     });
     console.error(state.result.value);
