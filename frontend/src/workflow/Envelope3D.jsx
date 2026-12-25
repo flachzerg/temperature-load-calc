@@ -1,8 +1,12 @@
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import {RotateCcw} from "lucide-react";
+import {Button} from "@/components/ui/button";
 import {Checkbox} from "@/components/ui/checkbox";
+import {AppTooltip} from "../workbench/ui/AppTooltip";
+import {displayText} from "./Formula";
 import {
-  defaultCamera, envelopeModel, extremeLabels, layoutLabels, normalizeCamera, projectPoints, projection, xAxes, zAxes,
+  defaultCamera, envelopeModel, extremeLabels, layoutLabels, normalizeCamera, parametricZAxes, projectPoints,
+  projection, xAxes, zAxes,
 } from "./envelopeModel";
 import {WorkflowSelect} from "./Select";
 import {SlidingTabContainer} from "./TabsBar";
@@ -133,7 +137,7 @@ function Drawing({camera, model, layers, winners, currentCaseId, hover, onHover,
       const selected = p.id === hover || p.id === currentCaseId;
       const r = selected || marked.has(p.id) ? 7 : 4.6;
       return <g key={p.id} tabIndex={0} role="button" data-scenario-id={p.id} data-mode={p.row.mode}
-        className="ev-point" aria-label={p.row.label + " " + p.value + " " + model.unit} aria-current={selected}
+        className="ev-point" aria-label={displayText(p.row.label) + " " + p.value + " " + model.unit} aria-current={selected}
         onPointerEnter={() => onHover(p.id)} onPointerLeave={() => onHover(null)}
         onFocus={() => onHover(p.id)} onBlur={() => onHover(null)} onClick={() => onPivot(p.id)}
         onKeyDown={e => {if (e.key === "Enter" || e.key === " ") {e.preventDefault(); onPivot(p.id);}}}>
@@ -150,17 +154,26 @@ function Drawing({camera, model, layers, winners, currentCaseId, hover, onHover,
 /** Keep engineering details on the opposite side of the pointer. @param {object} props */
 function PointCard({point, ua}) {
   const row = point.row;
-  return <div className="ev-tooltip" role="tooltip" style={point.x > 400 ? {left: "4%"} : {right: "4%"}}>
-    <strong>{row.label}</strong>
-    <span>环境 {formatValue(row.ambient_c, 2)} °C　海拔 {formatValue(row.altitude_m, 2)} m　蒙皮 {formatValue(row.t_skin_c, 2)} °C</span>
-    <span>总载荷 <b>{formatValue(row.total_w, 1)} W</b>　驾驶舱 {formatValue(row.cockpit_w, 1)} W　客舱 {formatValue(row.cabin_w, 1)} W</span>
+  const hasLegacyZones = Number.isFinite(row.cockpit_w) || Number.isFinite(row.cabin_w);
+  const hasParametricParts = Number.isFinite(row.wall_w) || Number.isFinite(row.floor_bulkhead_w) || Number.isFinite(row.glazing_solar_w);
+  const passed = row.status === "passed" || row.status === "solved" || (!row.status && Number.isFinite(row.total_w));
+  return <div className="ev-tooltip ds-hover-card" role="tooltip" style={point.x > 400 ? {left: "4%"} : {right: "4%"}}>
+    <strong>{displayText(row.label)}</strong>
+    <span>环境 {formatValue(row.ambient_c, 2)} °C　海拔 {formatValue(row.altitude_m, 2)} m{Number.isFinite(row.t_skin_c) ? `　蒙皮 ${formatValue(row.t_skin_c, 2)} °C` : ""}</span>
+    {hasLegacyZones ? (
+      <span>总载荷 <b>{formatValue(row.total_w, 1)} W</b>　驾驶舱 {formatValue(row.cockpit_w, 1)} W　客舱 {formatValue(row.cabin_w, 1)} W</span>
+    ) : hasParametricParts ? (
+      <span>总载荷 <b>{formatValue(row.total_w, 1)} W</b>　外壁 {formatValue(row.wall_w, 1)} W　地板隔板 {formatValue(row.floor_bulkhead_w, 1)} W　透明太阳 {formatValue(row.glazing_solar_w, 1)} W</span>
+    ) : (
+      <span>总载荷 <b>{formatValue(row.total_w, 1)} W</b></span>
+    )}
     {ua && <span>等效热导 UA {row.ua_total_w_k} W/K</span>}
-    <span>{row.status === "passed" ? "已收敛" : "未收敛"}{row.opposite_sign_zones && " / 两舱冷热相反"}{row.small_delta_t && " / 小温差"}　<b>单击进入主流程 →</b></span>
+    <span>{passed ? "已收敛" : "未收敛"}{row.opposite_sign_zones && "　两舱冷热相反"}{row.small_delta_t && "　小温差"}</span>
   </div>;
 }
 
 /** Render an interactive SVG surface with local drag preview and parent-owned camera memory. @param {object} props */
-export function Envelope3D({rows, winners, currentCaseId, camera, onCameraChange, hover, onHover, onPivot}) {
+export function Envelope3D({children, rows, winners, currentCaseId, camera, onCameraChange, hover, onHover, onPivot}) {
   const [x, setX] = useState("ambient_c");
   const [z, setZ] = useState("total_w");
   const [robust, setRobust] = useState(true);
@@ -169,8 +182,19 @@ export function Envelope3D({rows, winners, currentCaseId, camera, onCameraChange
   const [preview, setPreview] = useState(null);
   const drag = useRef(null), svg = useRef(null), suppressClick = useRef(false);
   const cam = normalizeCamera(preview ?? camera ?? local);
-  const model = useMemo(() => envelopeModel(rows, {x, z, robust}), [rows, x, z, robust]);
-  const ua = z === "ua_total_w_k";
+  const availableZAxes = useMemo(() => {
+    const solved = rows.filter(row => !row.pending);
+    const hasLegacy = solved.some(row => Number.isFinite(row.cockpit_w) || Number.isFinite(row.cabin_w) || Number.isFinite(row.ua_total_w_k));
+    if (hasLegacy || !solved.length) return zAxes;
+    const picked = {total_w: parametricZAxes.total_w};
+    for (const [key, label] of Object.entries(parametricZAxes)) {
+      if (key !== "total_w" && solved.some(row => Number.isFinite(row[key]))) picked[key] = label;
+    }
+    return picked;
+  }, [rows]);
+  const activeZ = Object.hasOwn(availableZAxes, z) ? z : "total_w";
+  const model = useMemo(() => envelopeModel(rows, {x, z: activeZ, robust}), [rows, x, activeZ, robust]);
+  const ua = activeZ === "ua_total_w_k";
   const active = model.points.find(p => p.id === hover && layers[p.row.mode]);
   const counts = rows.filter(row => !row.pending);
   const toggles = {surface: "包络曲面", zero: ua ? "零热导面" : "零热流面",
@@ -240,10 +264,11 @@ export function Envelope3D({rows, winners, currentCaseId, camera, onCameraChange
   }
 
   return <section className="ev-plot" aria-label="三维包络" data-testid="envelope-3d">
+    {children}
     <div className="ev-controls">
       <div className="ev-buttons">
-        <WorkflowSelect aria-label="Z 轴" compact value={z}
-          options={Object.entries(zAxes).map(([key, label]) => ({value: key, label: "Z 轴 " + label}))}
+        <WorkflowSelect aria-label="Z 轴" compact value={activeZ}
+          options={Object.entries(availableZAxes).map(([key, label]) => ({value: key, label: "Z 轴 " + label}))}
           onChange={setZ}/>
         <WorkflowSelect aria-label="X 轴" compact value={x}
           options={Object.entries(xAxes).map(([key, label]) => ({value: key, label: "X 轴 " + label}))}
@@ -251,13 +276,15 @@ export function Envelope3D({rows, winners, currentCaseId, camera, onCameraChange
       </div>
       <div className="ev-buttons">
         <SlidingTabContainer activeKey={cam.view} variant="pill" className="ev-segments">{Object.entries(presets).map(([view, label]) =>
-          <button type="button" key={view} aria-pressed={cam.view === view} data-view={view}
-            onClick={() => commit({...defaultCamera, view, zoom: cam.zoom})}>{label}</button>)}</SlidingTabContainer>
-        <button type="button" onClick={() => commit(defaultCamera)}><RotateCcw size={13}/>重置视角</button>
+          <Button variant="ghost" size="xs" type="button" key={view} aria-pressed={cam.view === view} data-view={view}
+            onClick={() => commit({...defaultCamera, view, zoom: cam.zoom})}>{label}</Button>)}</SlidingTabContainer>
+        <Button variant="outline" size="sm" type="button" onClick={() => commit(defaultCamera)}><RotateCcw size={13}/>重置视角</Button>
       </div>
       {ua && <SlidingTabContainer activeKey={robust ? "robust" : "full"} variant="pill" className="ev-segments">
-        <button type="button" title="限制小温差极值对纵轴的拉伸" aria-pressed={robust} onClick={() => setRobust(true)}>稳健缩放</button>
-        <button type="button" aria-pressed={!robust} onClick={() => setRobust(false)}>全范围缩放</button>
+        <AppTooltip text="限制小温差极值对纵轴的拉伸">
+          <Button variant="ghost" size="xs" type="button" aria-pressed={robust} onClick={() => setRobust(true)}>稳健缩放</Button>
+        </AppTooltip>
+        <Button variant="ghost" size="xs" type="button" aria-pressed={!robust} onClick={() => setRobust(false)}>全范围缩放</Button>
       </SlidingTabContainer>}
     </div>
     <div className="ev-stage">
@@ -271,12 +298,11 @@ export function Envelope3D({rows, winners, currentCaseId, camera, onCameraChange
       </svg>
       {active && !preview && <PointCard point={{...active, ...projection(cam)(active.xyz)}} ua={ua}/>}
       {!model.points.length && <div className="ev-empty">{ua ? "当前工况没有已定义的 UA" : "暂无已计算的工况"}
-        {ua && <button type="button" onClick={() => setZ("total_w")}>切回整机热载荷</button>}</div>}
+        {ua && <Button variant="outline" size="sm" type="button" onClick={() => setZ("total_w")}>切回整机热载荷</Button>}</div>}
     </div>
     <footer className="ev-layers">{Object.entries(toggles).map(([key, label]) =>
       <label key={key}><Checkbox checked={layers[key]} data-layer={key}
         onCheckedChange={checked => setLayers({...layers, [key]: checked === true})}/>{label}</label>)}
-      <small>左键拖动旋转　滚轮缩放</small>
     </footer>
   </section>;
 }

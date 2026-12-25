@@ -1,5 +1,6 @@
 import React from "react";
 import {ArrowDown, ArrowUp, ArrowUpDown} from "lucide-react";
+import {AppTooltip} from "../workbench/ui/AppTooltip";
 import "./table-sort.css";
 
 /** Compare two cell values consistently, always placing missing values last regardless of direction.
@@ -70,14 +71,16 @@ export function SortIcon({direction, size = 12}) {
 }
 
 /** Accessible column header sort button shared across all workbench tables. @param {object} props */
-export function SortButton({direction, order, align = "left", title, className = "", onClick, children, ...rest}) {
-  const tip = title || (direction === 1 ? "当前升序，点击切换降序" : direction === -1 ? "当前降序，点击恢复默认顺序" : "点击按此列升序排序");
-  return <button type="button" className={`wf-sort-btn is-${align} ${direction ? "is-sorted" : ""} ${className}`}
-    title={tip} onClick={onClick} {...rest}>
-    <span className="wf-sort-label">{children}</span>
-    <SortIcon direction={direction}/>
-    {order > 0 && <span className="wf-sort-order">{order}</span>}
-  </button>;
+export function SortButton({direction, order, align = "left", title, tooltip, className = "", onClick, children, ...rest}) {
+  const tip = tooltip ?? title ?? (direction === 1 ? "当前升序，点击切换降序" : direction === -1 ? "当前降序，点击恢复默认顺序" : "点击按此列升序排序");
+  return <AppTooltip label={tip} side="top">
+    <button type="button" className={`wf-sort-btn is-${align} ${direction ? "is-sorted" : ""} ${className}`}
+      onClick={onClick} {...rest}>
+      <span className="wf-sort-label">{children}</span>
+      <SortIcon direction={direction}/>
+      {order > 0 && <span className="wf-sort-order">{order}</span>}
+    </button>
+  </AppTooltip>;
 }
 
 /** Map a numeric direction (1 | -1 | undefined) to valid ARIA aria-sort values. @param {number|undefined} direction */

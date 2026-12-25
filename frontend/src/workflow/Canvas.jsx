@@ -1,7 +1,8 @@
+import {AppTooltip} from "../workbench/ui/AppTooltip";
 import {Button} from "@/components/ui/button";
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {Background, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useEdgesState, useNodesState, useReactFlow} from "@xyflow/react";
-import {Layers3, LayoutDashboard, LoaderCircle, LockKeyhole, Map as MapIcon, Minus, Play, Plus, Redo2, Scan, Undo2} from "lucide-react";
+import {GripHorizontal, Layers3, LayoutDashboard, LoaderCircle, LockKeyhole, Map as MapIcon, Maximize2, Minimize2, Minus, Play, Plus, Redo2, RotateCcw, Scan, Undo2} from "lucide-react";
 import {Actions, canToggleNode, edgeTypes, nodeTypes, projectGraph, projectModularGraph} from "./Elements";
 import {NodeCreatorPanel, NODE_MIME} from "./Creator";
 import {arrangeVisible, connect, createStep, endpoint, GRID, lineage, removeSteps, visibleGraph} from "./graph";
@@ -15,7 +16,293 @@ import {traceFor} from "./values";
 import "@xyflow/react/dist/style.css";
 
 const fit = {padding: {x: "32px", top: "68px", bottom: "106px"}, maxZoom: 1.1, minZoom: .12};
+const fitWithBlueprint = {...fit, padding: {...fit.padding, bottom: "184px"}};
 const options = {hideAttribution: true};
+
+const BP_DEFAULT_W = 320;
+const BP_DEFAULT_H = 160;
+const BP_MIN_W = 260;
+const BP_MAX_W = 840;
+const BP_MIN_H = 136;
+const BP_MAX_H = 500;
+const BP_EDGE = 12;
+const BP_DOCK_BOTTOM = 62;
+const BP_TOP_SAFE = 56;
+
+/** Clamp a floating blueprint box inside the visible flow stage bounds.
+ * @param {number} x @param {number} y @param {number} width @param {number} height
+ * @param {number} stageW @param {number} stageH */
+function clampBlueprintRect(x, y, width, height, stageW, stageH) {
+  const maxW = Math.max(BP_MIN_W, Math.min(BP_MAX_W, Math.floor(stageW - BP_EDGE * 2)));
+  const maxH = Math.max(BP_MIN_H, Math.min(BP_MAX_H, Math.floor(stageH - 96)));
+  const minW = Math.min(BP_MIN_W, maxW);
+  const minH = Math.min(BP_MIN_H, maxH);
+  const w = Math.round(Math.max(minW, Math.min(maxW, width)));
+  const h = Math.round(Math.max(minH, Math.min(maxH, height)));
+  const clampedX = Math.round(Math.max(BP_EDGE, Math.min(x, Math.max(BP_EDGE, stageW - BP_EDGE - w))));
+  const clampedY = Math.round(Math.max(BP_EDGE, Math.min(y, Math.max(BP_EDGE, stageH - BP_EDGE - h))));
+  return {x: clampedX, y: clampedY, width: w, height: h};
+}
+
+/** Interactive draggable and resizable deep-navy CAD blueprint floating dock inside the flow stage.
+ * @param {{stageRef: React.RefObject<HTMLElement|null>, children: React.ReactNode}} props */
+function FloatingBlueprintHost({stageRef, children}) {
+  const boxRef = useRef(null);
+  const [pos, setPos] = useState(null);
+  const [size, setSize] = useState(null);
+  const [expanded, setExpanded] = useState(false);
+  const [interacting, setInteracting] = useState(null);
+  const customPosRef = useRef(false);
+  const dragRef = useRef(null);
+  const resizeRef = useRef(null);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      setSize(prevSize => {
+        const curW = prevSize?.width ?? BP_DEFAULT_W;
+        const curH = prevSize?.height ?? BP_DEFAULT_H;
+        const maxW = Math.max(BP_MIN_W, Math.min(BP_MAX_W, Math.floor(rect.width - BP_EDGE * 2)));
+        const maxH = Math.max(BP_MIN_H, Math.min(BP_MAX_H, Math.floor(rect.height - 96)));
+        const nextW = prevSize ? Math.round(Math.min(curW, maxW)) : null;
+        const nextH = prevSize ? Math.round(Math.min(curH, maxH)) : null;
+        setPos(prevPos => {
+          if (!prevPos) return null;
+          const clamped = clampBlueprintRect(prevPos.x, prevPos.y, nextW ?? BP_DEFAULT_W, nextH ?? BP_DEFAULT_H, rect.width, rect.height);
+          return clamped.x === prevPos.x && clamped.y === prevPos.y ? prevPos : {x: clamped.x, y: clamped.y};
+        });
+        if (!prevSize || (nextW === curW && nextH === curH)) return prevSize;
+        return {width: nextW, height: nextH};
+      });
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [stageRef]);
+
+  /** Reset blueprint to default bottom-left docked position and standard size. */
+  const handleReset = useCallback(() => {
+    customPosRef.current = false;
+    setExpanded(false);
+    setSize(null);
+    setPos(null);
+  }, []);
+
+  /** Toggle smoothly between standard card size and large overview size while clamping inside stage bounds. */
+  const handleToggleExpand = useCallback(() => {
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    const stageW = stageRect?.width || 960;
+    const stageH = stageRect?.height || 640;
+    if (!expanded) {
+      const targetW = Math.round(Math.max(BP_DEFAULT_W, Math.min(640, stageW - 36)));
+      const targetH = Math.round(Math.max(BP_DEFAULT_H, Math.min(330, stageH - 110)));
+      const curX = pos ? pos.x : BP_EDGE;
+      const curY = pos ? pos.y : Math.max(BP_TOP_SAFE, stageH - BP_DOCK_BOTTOM - targetH);
+      const clamped = clampBlueprintRect(curX, curY, targetW, targetH, stageW, stageH);
+      setPos({x: clamped.x, y: clamped.y});
+      setSize({width: clamped.width, height: clamped.height});
+      setExpanded(true);
+    } else {
+      setExpanded(false);
+      setSize(null);
+      if (!customPosRef.current) {
+        setPos(null);
+      } else if (pos) {
+        const clamped = clampBlueprintRect(pos.x, pos.y, BP_DEFAULT_W, BP_DEFAULT_H, stageW, stageH);
+        setPos({x: clamped.x, y: clamped.y});
+      }
+    }
+  }, [expanded, pos, stageRef]);
+
+  /** Begin pointer-captured drag within the flow stage. @param {React.PointerEvent} event */
+  function handleDragStart(event) {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    const boxRect = boxRef.current?.getBoundingClientRect();
+    if (!stageRect || !boxRect) return;
+    event.stopPropagation();
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      startX: boxRect.left - stageRect.left,
+      startY: boxRect.top - stageRect.top,
+      width: boxRect.width,
+      height: boxRect.height,
+    };
+    setInteracting("drag");
+  }
+
+  /** Update floating blueprint coordinates during drag while clamping inside stage bounds. @param {React.PointerEvent} event */
+  function handleDragMove(event) {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    if (!stageRect) return;
+    event.stopPropagation();
+    const dx = event.clientX - state.clientX;
+    const dy = event.clientY - state.clientY;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) customPosRef.current = true;
+    const clamped = clampBlueprintRect(
+      state.startX + dx,
+      state.startY + dy,
+      state.width,
+      state.height,
+      stageRect.width,
+      stageRect.height,
+    );
+    setPos({x: clamped.x, y: clamped.y});
+  }
+
+  /** Complete drag gesture and release pointer capture. @param {React.PointerEvent} event */
+  function handleDragEnd(event) {
+    if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragRef.current = null;
+    setInteracting(null);
+  }
+
+  /** Begin pointer-captured bottom-right resize gesture. @param {React.PointerEvent} event */
+  function handleResizeStart(event) {
+    if (event.button !== 0) return;
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    const boxRect = boxRef.current?.getBoundingClientRect();
+    if (!stageRect || !boxRect) return;
+    event.stopPropagation();
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startX = Math.round(boxRect.left - stageRect.left);
+    const startY = Math.round(boxRect.top - stageRect.top);
+    resizeRef.current = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      startX,
+      startY,
+      startW: boxRect.width,
+      startH: boxRect.height,
+    };
+    setPos({x: startX, y: startY});
+    setInteracting("resize");
+  }
+
+  /** Resize floating blueprint continuously while clamping both dimensions and stage containment. @param {React.PointerEvent} event */
+  function handleResizeMove(event) {
+    const state = resizeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    if (!stageRect) return;
+    event.stopPropagation();
+    const dx = event.clientX - state.clientX;
+    const dy = event.clientY - state.clientY;
+    const clamped = clampBlueprintRect(
+      state.startX,
+      state.startY,
+      state.startW + dx,
+      state.startH + dy,
+      stageRect.width,
+      stageRect.height,
+    );
+    setPos({x: clamped.x, y: clamped.y});
+    setSize({width: clamped.width, height: clamped.height});
+    setExpanded(clamped.width >= 460 || clamped.height >= 240);
+  }
+
+  /** Complete resize gesture and release pointer capture. @param {React.PointerEvent} event */
+  function handleResizeEnd(event) {
+    if (!resizeRef.current || resizeRef.current.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    resizeRef.current = null;
+    setInteracting(null);
+  }
+
+  const isModified = Boolean(pos || size || expanded);
+  const inlineStyle = {
+    ...(pos ? {left: `${pos.x}px`, top: `${pos.y}px`, bottom: "auto", right: "auto"} : {}),
+    ...(size ? {width: `${size.width}px`, height: `${size.height}px`} : {}),
+  };
+  const embeddedContent = React.isValidElement(children)
+    ? React.cloneElement(children, {embedded: true, expanded})
+    : children;
+  const zoomLabel = expanded ? "还原标准尺寸" : "一键放大蓝图";
+
+  return (
+    <div
+      ref={boxRef}
+      className={`wf-floating-blueprint nodrag nopan nowheel ${expanded ? "is-expanded" : ""} ${interacting === "drag" ? "is-dragging" : ""} ${interacting === "resize" ? "is-resizing" : ""}`}
+      data-testid="canvas-floating-blueprint"
+      data-expanded={String(expanded)}
+      style={inlineStyle}
+      onPointerDown={event => event.stopPropagation()}
+      onMouseDown={event => event.stopPropagation()}
+    >
+      <div
+        className="wf-bp-header"
+        data-blueprint-drag-handle=""
+        onPointerDown={handleDragStart}
+        onPointerMove={handleDragMove}
+        onPointerUp={handleDragEnd}
+        onPointerCancel={handleDragEnd}
+        onDoubleClick={handleReset}
+      >
+        <GripHorizontal size={14} className="wf-bp-grip" aria-hidden="true"/>
+        <span className="wf-bp-title">机身工程蓝图</span>
+        <div className="wf-bp-actions" onPointerDown={event => event.stopPropagation()}>
+          {isModified && (
+            <AppTooltip label="复位位置与尺寸" side="top">
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                type="button"
+                className="wf-bp-btn"
+                data-blueprint-reset=""
+                aria-label="复位位置与尺寸"
+                onClick={handleReset}
+              >
+                <RotateCcw size={12}/>
+              </Button>
+            </AppTooltip>
+          )}
+          <AppTooltip label={zoomLabel} side="top">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              type="button"
+              className="wf-bp-btn"
+              data-blueprint-zoom-toggle=""
+              aria-label={zoomLabel}
+              aria-pressed={expanded}
+              onClick={handleToggleExpand}
+            >
+              {expanded ? <Minimize2 size={12}/> : <Maximize2 size={12}/>}
+            </Button>
+          </AppTooltip>
+        </div>
+      </div>
+      <div className="wf-bp-body">{embeddedContent}</div>
+      <div
+        className="wf-bp-resize-handle"
+        role="separator"
+        aria-label="拖拽缩放蓝图尺寸"
+        data-blueprint-resize-handle=""
+        onPointerDown={handleResizeStart}
+        onPointerMove={handleResizeMove}
+        onPointerUp={handleResizeEnd}
+        onPointerCancel={handleResizeEnd}
+      />
+    </div>
+  );
+}
 
 /** Honor motion settings for imperative camera transitions too. @param {number} duration */
 function motion(duration) {
@@ -56,19 +343,22 @@ export function Canvas(props) {
 }
 
 /** Maintain local drag frames separately from immutable, undoable document commits. @param {object} props */
-function Editor({project, projection, moduleIcon, generic, scenarioSetId, compare, serializePayload, draft, core, catalog, current, traces, selected, selectedPort,
+function Editor({navigation, actions: workbenchActions, project, projection, moduleIcon, generic, scenarioSetId, compare, serializePayload, draft, core, catalog, current, traces, selected, selectedPort,
   select, open, commit, commitProject, history, undo, redo, active, modal, locked, busy, stale, getTrace, notify, issues, tracked,
   canEditTopology, customized, enterDeveloper, highlightedNodeIds, modifiedNodeIds, pendingCount = 0, recalculate, blueprint,
-  onHoverNode, onNavigateParamGroup}) {
+  onHoverNode, onNavigateParamGroup, isBranchOff}) {
   const flow = useReactFlow();
+  const viewportFit = blueprint ? fitWithBlueprint : fit;
   const root = useRef(null);
   const [showAllSteps, setShowAllSteps] = useState(false);
   const [modulePositions, setModulePositions] = useState({});
   const [quickStrategy, setQuickStrategy] = useState(null);
   const visible = useMemo(() => visibleGraph(draft, {showAllSteps: canEditTopology && showAllSteps, issues,
     selected: canEditTopology ? selected : null, tracked}), [draft, canEditTopology, showAllSteps, issues, selected, tracked]);
-  const projected = useMemo(() => canEditTopology ? projectGraph(visible) : projectModularGraph(draft, catalog, modulePositions, projection),
+  const projected = useMemo(() => canEditTopology ? projectGraph(visible, projection?.model_dependencies) : projectModularGraph(draft, catalog, modulePositions, projection),
     [canEditTopology, visible, draft, catalog, modulePositions, projection]);
+  const linkedView = useMemo(() => projected.modelLinks?.length
+    ? {...visible, edges: [...visible.edges, ...projected.modelLinks]} : visible, [visible, projected.modelLinks]);
   const moduleTotals = useMemo(() => generic ? {} : moduleContributions(current, draft), [current, draft, generic]);
   const [nodes, setNodes, onNodesChange] = useNodesState(projected.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(projected.edges);
@@ -78,6 +368,8 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
   const [menu, setMenu] = useState(null);
   const [hover, setHover] = useState(null);
   const [popover, setPopover] = useState(null);
+  const popoverAnchorRef = useRef(null);
+  popoverAnchorRef.current = popover?.anchor ?? null;
   const [dragging, setDragging] = useState(false);
   const timer = useRef();
   const [closing, setClosing] = useState(false);
@@ -122,9 +414,9 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
     setEdges(old => modeChanged ? projected.edges : reconcile(projected.edges, old));
     if (tidyPending.current || modeChanged) {
       tidyPending.current = false;
-      requestAnimationFrame(() => flow.fitView({...fit, duration: motion(300)}));
+      requestAnimationFrame(() => flow.fitView({...viewportFit, duration: motion(300)}));
     }
-  }, [projected, canEditTopology, flow, setNodes, setEdges]);
+  }, [projected, canEditTopology, flow, setNodes, setEdges, viewportFit]);
   const selectedModuleId = useMemo(() => {
     if (!selected || canEditTopology) return "";
     const hit = projected.nodes.find(item => item.data?.module?.nodeIds?.includes(selected));
@@ -164,16 +456,16 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
       if (!focus || !projected.nodes.some(node => node.id === focus)) return null;
       return lineage(modularEdges, focus);
     }
-    if (highlightedNodeIds.size) return downstream(visible, highlightedNodeIds);
+    if (highlightedNodeIds.size) return downstream(linkedView, highlightedNodeIds);
     if (!focus || !visible.nodes.some(node => node.id === focus)) return null;
     if (!hover && selectedPort && focus === selected) {
       const upstream = new Set([focus]), downstreamNodes = new Set([focus]), links = new Set();
       for (const id of upstream) {
-        for (const edge of visible.edges) {
+        for (const edge of linkedView.edges) {
           if (endpoint(edge.to).id === id) { links.add(edge.id); upstream.add(endpoint(edge.from).id); }
         }
       }
-      for (const edge of visible.edges) {
+      for (const edge of linkedView.edges) {
         const src = endpoint(edge.from);
         if (src.id === focus && src.port === selectedPort) {
           links.add(edge.id);
@@ -182,14 +474,14 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
       }
       for (const id of downstreamNodes) {
         if (id === focus) continue;
-        for (const edge of visible.edges) {
+        for (const edge of linkedView.edges) {
           if (endpoint(edge.from).id === id) { links.add(edge.id); downstreamNodes.add(endpoint(edge.to).id); }
         }
       }
       return {nodes: new Set([...upstream, ...downstreamNodes]), links};
     }
-    return lineage(visible.edges, focus);
-  }, [canEditTopology, projected.nodes, modularEdges, visible, highlightedNodeIds, focus, hover, selected, selectedPort]);
+    return lineage(linkedView.edges, focus);
+  }, [canEditTopology, projected.nodes, modularEdges, visible, linkedView, highlightedNodeIds, focus, hover, selected, selectedPort]);
   const visibleNodes = useMemo(() => !path ? nodes : nodes.map(node => {
     const id = node.parentId || node.id;
     const hasIssue = canEditTopology ? !!issues[id] : node.data?.module?.nodeIds?.some(nid => issues[nid]);
@@ -235,7 +527,7 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
     resetHover();
     tidyPending.current = true;
     setModulePositions({});
-    requestAnimationFrame(() => flow.fitView({...fit, duration: motion(260)}));
+    requestAnimationFrame(() => flow.fitView({...viewportFit, duration: motion(260)}));
   }
 
   /** Clear only deletable instances and selected calculation edges. @param {string[]} ids @param {string[]} edgeIds */
@@ -291,12 +583,13 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
     if (!canEditTopology || locked) return;
     setMenu(null);
     tidyPending.current = true;
-    commit(arrangeVisible(draft, visible));
+    commit(arrangeVisible(draft, linkedView));
   }
 
   /** Start the hover preview after inadvertent pointer crossings have settled. @param {MouseEvent} event @param {object} node */
   function enter(event, node) {
-    if (draggingNow.current || creator || modal || busy || quickStrategy) return;
+    if (draggingNow.current || creator || modal || busy || quickStrategy ||
+      event.target.closest(".wf-node-status, .wf-node-tools, .workflow-handle, .wf-equip-pill")) return;
     resetHover();
     const isMod = node.type === "module";
     const targetNodeId = isMod ? node.data?.primary?.id : (node.parentId || node.id);
@@ -361,22 +654,32 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
     open: (...args) => callbacks.current.open(...args),
     act: (...args) => callbacks.current.act(...args),
     remove: (...args) => callbacks.current.remove(...args),
-    openQuickStrategy, quickStrategy, compare, project, moduleIcon,
+    openQuickStrategy, quickStrategy, compare, project, moduleIcon, isBranchOff,
     create: setCreator, core, draft, selected, current, stale, locked, scale, issues, heatByNode, moduleTotals,
-    canEditTopology, highlightedNodeIds, modifiedNodeIds,
-  }), [openQuickStrategy, quickStrategy, compare, project, moduleIcon, core, draft, selected, current, stale, locked, scale, issues, heatByNode, moduleTotals, canEditTopology, highlightedNodeIds, modifiedNodeIds]);
-  const buttons = [
-    ["fit", "适应画布", Scan, () => flow.fitView({...fit, duration: motion(260)})],
-    ...(!canEditTopology ? [["reset-layout", "恢复模块排布", LayoutDashboard, resetModularLayout, !Object.keys(modulePositions).length]] : []),
-    ["zoom-in", "放大", Plus, () => flow.zoomIn({duration: motion(160)})],
-    ["zoom-out", "缩小", Minus, () => flow.zoomOut({duration: motion(160)})],
-    ["undo", "撤销", Undo2, () => { resetHover(); undo(); }, !history.past.length || locked],
-    ["redo", "重做", Redo2, () => { resetHover(); redo(); }, !history.future.length || locked],
-    ["minimap", "小地图", MapIcon, () => setMap(value => !value)],
-  ];
+    canEditTopology, highlightedNodeIds, modifiedNodeIds, resetHover,
+  }), [openQuickStrategy, quickStrategy, compare, project, moduleIcon, isBranchOff, core, draft, selected, current, stale, locked, scale, issues, heatByNode, moduleTotals, canEditTopology, highlightedNodeIds, modifiedNodeIds, resetHover]);
+  /** Suspend hover previews during both single and group drags. */
+  function startDrag() {
+    draggingNow.current = true;
+    setDragging(true);
+    resetHover();
+    setQuickStrategy(null);
+  }
+
+  /** Preserve one focus target for enabled and disabled canvas controls.
+   * @param {string} key @param {string} label @param {React.ElementType} Icon @param {Function} fn
+   * @param {boolean} [disabled] @param {string} [shortcut] @returns {React.JSX.Element} */
+  function control(key, label, Icon, fn, disabled = false, shortcut) {
+    return <AppTooltip label={label} shortcut={shortcut} side="top">
+      <Button variant="ghost" size="sm" type="button" aria-label={label} data-canvas-action={key} onClick={fn}
+        disabled={disabled} aria-pressed={key === "minimap" ? map : undefined}><Icon size={15}/></Button>
+    </AppTooltip>;
+  }
+  const stepsLabel = showAllSteps ? "仅显示主流程" : "显示全部步骤";
   return <div className={`workflow-canvas ${busy ? "is-running" : ""} ${dragging ? "is-dragging" : ""}`}
     data-testid="workflow-canvas" data-topology-editable={canEditTopology} style={{"--wf-tool-scale": scale}}>
-    {blueprint}
+    {navigation}
+    {workbenchActions}
     <div className="wf-flow-stage" ref={root}
       onDragOver={event => {
         if (canEditTopology && !locked && event.dataTransfer.types.includes(NODE_MIME)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; }
@@ -388,6 +691,7 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
         event.preventDefault();
         add(spec, {...creator, exact: true, position: flow.screenToFlowPosition({x: event.clientX, y: event.clientY})});
       }}>
+    {blueprint && <FloatingBlueprintHost stageRef={root}>{blueprint}</FloatingBlueprintHost>}
     <Actions.Provider value={actions}>
       <ReactFlow nodes={visibleNodes} edges={visibleEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onNodesChange={changes => {
@@ -397,8 +701,9 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
             if (nudges.length) savePositions(nudges);
           }
         }} onEdgesChange={onEdgesChange}
-        onNodeDragStart={() => { draggingNow.current = true; setDragging(true); resetHover(); setQuickStrategy(null); }}
+        onNodeDragStart={startDrag}
         onNodeDragStop={(_, node, moved) => savePositions(moved.length ? moved : [node])}
+        onSelectionDragStart={startDrag}
         onSelectionDragStop={(_, moved) => savePositions(moved)}
         onNodeClick={(event, node) => {
           if (node.parentId || event.shiftKey || event.ctrlKey || event.metaKey) return;
@@ -423,20 +728,20 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
         onInit={instance => setZoom(instance.getZoom())} onMoveStart={() => { resetHover(); setQuickStrategy(null); }} onMoveEnd={(_, vp) => setZoom(vp.zoom)}
         nodesConnectable={canEditTopology && !locked} nodesDraggable={!locked} connectionRadius={20} nodeDragThreshold={4}
         deleteKeyCode={null} selectionKeyCode="Shift" selectionMode={SelectionMode.Partial} snapToGrid snapGrid={GRID}
-        minZoom={.12} maxZoom={2.4} fitView fitViewOptions={fit} zoomOnDoubleClick={false} proOptions={options}>
+        minZoom={.12} maxZoom={2.4} fitView fitViewOptions={viewportFit} zoomOnDoubleClick={false} proOptions={options}>
         <Background gap={20} size={1.15} color="#c7d7d7"/>
-        {map && <MiniMap pannable zoomable nodeColor={n => n.parentId ? "#aad0ca" : "#387a77"}
+        {map && <MiniMap position="bottom-right" pannable zoomable nodeColor={n => n.parentId ? "#aad0ca" : "#387a77"}
           maskColor="#eaf3f388" style={{width: 166, height: 105}}/>}
       </ReactFlow>
     </Actions.Provider>
     {canEditTopology && <div className="wf-hud wf-top">
-      <Button variant="ghost" size="sm" type="button" data-canvas-action="add" disabled={locked} onClick={() => setCreator({})}><Plus size={16}/>添加节点</Button>
-      <Button variant="ghost" size="sm" type="button" data-canvas-action="tidy" disabled={locked} onClick={tidy}><LayoutDashboard size={15}/>一键整理</Button>
-      <Button variant="ghost" size="sm" type="button" data-canvas-action="toggle-steps" aria-pressed={showAllSteps}
-        title={showAllSteps ? "仅显示主流程" : "显示全部步骤"} aria-label={showAllSteps ? "仅显示主流程" : "显示全部步骤"}
+      <AppTooltip label="添加节点"><Button variant="ghost" size="sm" type="button" data-canvas-action="add" disabled={locked} onClick={() => setCreator({})}><Plus size={16}/>添加节点</Button></AppTooltip>
+      <AppTooltip label="一键整理"><Button variant="ghost" size="sm" type="button" data-canvas-action="tidy" disabled={locked} onClick={tidy}><LayoutDashboard size={15}/>一键整理</Button></AppTooltip>
+      <AppTooltip label={stepsLabel}><Button variant="ghost" size="sm" type="button" data-canvas-action="toggle-steps" aria-pressed={showAllSteps}
+        aria-label={stepsLabel}
         onClick={() => { resetHover(); tidyPending.current = true; setShowAllSteps(value => !value); }}>
         <Layers3 size={15}/>{showAllSteps ? "全部步骤" : "主流程"} ({visible.nodes.length})
-      </Button>
+      </Button></AppTooltip>
     </div>}
     {!canEditTopology && customized && <div className="wf-flow-summary" data-testid="workflow-flow-summary">
       <LockKeyhole size={13}/>
@@ -450,20 +755,32 @@ function Editor({project, projection, moduleIcon, generic, scenarioSetId, compar
       {busy ? "计算中…" : stale ? "重新计算" : "开始计算"}
       {!busy && stale && pendingCount > 0 && <span className="wf-run-badge">{pendingCount}</span>}
     </Button>
-    <div className="wf-hud wf-bottom">{buttons.map(([key, label, Icon, fn, disabled]) =>
-      <React.Fragment key={key}>{key === "undo" && <span>{Math.round(zoom * 100)}%</span>}
-        <Button variant="ghost" size="sm" type="button" title={label} aria-label={label} data-canvas-action={key} onClick={fn}
-          disabled={disabled} aria-pressed={key === "minimap" ? map : undefined}><Icon size={16}/></Button>
-      </React.Fragment>)}</div>
+    {active && <div className="wf-hud wf-bottom" role="toolbar" aria-label="画布操作">
+      <div>
+        {control("fit", "适应画布", Scan, () => flow.fitView({...viewportFit, duration: motion(260)}))}
+        {control("reset-layout", "恢复模块排布", LayoutDashboard, canEditTopology ? tidy : resetModularLayout,
+          canEditTopology ? locked : !Object.keys(modulePositions).length)}
+      </div>
+      <div>
+        {control("zoom-out", "缩小", Minus, () => flow.zoomOut({duration: motion(160)}))}
+        <output aria-label="画布缩放">{Math.round(zoom * 100)}%</output>
+        {control("zoom-in", "放大", Plus, () => flow.zoomIn({duration: motion(160)}))}
+      </div>
+      <div>
+        {control("undo", "撤销", Undo2, () => { resetHover(); undo(); }, !history.past.length || locked, "Ctrl+Z")}
+        {control("redo", "重做", Redo2, () => { resetHover(); redo(); }, !history.future.length || locked, "Ctrl+Y")}
+      </div>
+      <div>{control("minimap", "小地图", MapIcon, () => setMap(value => !value))}</div>
+    </div>}
     {canEditTopology && !locked && menu && <div className="wf-hud wf-menu" style={menu}>
       <Button variant="ghost" size="sm" type="button" disabled={locked} onClick={() => { setCreator({}); setMenu(null); }}><Plus size={15}/>添加节点</Button>
       <Button variant="ghost" size="sm" type="button" disabled={locked} onClick={tidy}><LayoutDashboard size={15}/>一键整理</Button>
     </div>}
     {canEditTopology && creator && !locked && <NodeCreatorPanel intent={creator} draft={draft} catalog={catalog} onChoose={add} onClose={() => setCreator(null)}/>}
     {popNode && !modal && !quickStrategy && <Popover open onOpenChange={open => { if (!open) resetHover(); }}>
-      <PopoverAnchor virtualRef={{current: popover.anchor}}/>
+      <PopoverAnchor virtualRef={popoverAnchorRef}/>
       <PopoverContent side="right" collisionPadding={12} sideOffset={10} role="tooltip"
-        className={closing ? "wf-popover is-closing" : "wf-popover"} data-testid="formula-hover"
+        className={closing ? "wf-popover ds-hover-card is-closing" : "wf-popover ds-hover-card"} data-testid="formula-hover"
         onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
         onMouseEnter={keepPreview} onMouseLeave={leavePreview}>
         <header><b>{displayText(nameOf(popNode))}</b>{stale && <span>上次结果</span>}</header>

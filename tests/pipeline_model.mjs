@@ -14,7 +14,7 @@ const catalog = catalogFor(data.node_catalog);
 const draft = data.presets[0].workflow;
 const initial = structuredClone(draft);
 const stages = projectModules(draft, catalog);
-assert.deepEqual(stages.map(s => s.modules.length), [1, 1, 4, 1]);
+assert.deepEqual(stages.map(s => s.modules.length), [2, 4, 1]);
 const modules = stages.flatMap(s => s.modules);
 assert.deepEqual(modules.flatMap(m => m.nodeIds).sort(), draft.nodes.map(n => n.id).sort());
 assert.equal(PARAMETER_CATEGORIES.length, 5);
@@ -67,7 +67,7 @@ assert.deepEqual(removeSteps(changed.next, [changed.id], catalog), raw);
 assert.ok(choices.find(c => c.type === blocked.type).reason.includes("kg"));
 const meter = insertBranch(draft, choices.find(c => c.type === plugin.type), {bindings: {measurement: "n17.skin_temperature"}});
 assert.equal(meter.next.edges.at(-1).to, meter.id + ".measurement");
-const menu = projectModules(meter.next, runtime)[2].modules.at(-1);
+const menu = projectModules(meter.next, runtime)[1].modules.at(-1);
 assert.equal(strategySlotsForModule(menu, meter.next, runtime)[0].strategies[0].id, "v1");
 for (const option of choices.filter(o => !o.plugin)) {
   assert.ok(!option.reason, option.label);
@@ -92,10 +92,10 @@ const legacy = {nodes: [...draft.nodes.filter(n => n.type !== "loads.ua").map(n 
 const before = structuredClone(legacy);
 const projected = projectModules(legacy, runtime);
 assert.deepEqual(projected.flatMap(s => s.modules.flatMap(m => m.nodeIds)).sort(), legacy.nodes.map(n => n.id).sort());
-assert.equal(projected[3].modules[0].steps.find(s => s.type === "loads.ua").available, false);
+assert.equal(projected[2].modules[0].steps.find(s => s.type === "loads.ua").available, false);
 assert.equal(nodeForBlueprintPart("partition-b4", legacy).nodeId, "legacy.n18");
 assert.equal(nodeForBlueprintPart("floor", {nodes: []}), null);
-const dynamic = projected[2].modules.filter(m => m.dynamic);
+const dynamic = projected[1].modules.filter(m => m.dynamic);
 assert.deepEqual(dynamic.map(m => m.nodeId), extra.map(n => n.id));
 assert.ok(!JSON.stringify(dynamic).includes("private label"));
 const sources = ["skin_band", "frame_stringer", "floor", "endwall", "glazing", "solar", "personnel", "equipment"]
@@ -105,7 +105,7 @@ sources.push({id: "structural", node_id: "legacy.n13", total_w: 1000000},
   {id: "relay", category: "custom", node_id: "relay", total_w: -6, cockpit_w: -4, cabin_w: -2});
 const balance = {total_w: -11, cockpit_w: 31, cabin_w: -42, ua_total_w_k: null};
 const watts = moduleContributions({...balance, sankey: {sources}}, legacy);
-for (const [index, module] of projected[2].modules.slice(0, 4).entries()) {
+for (const [index, module] of projected[1].modules.slice(0, 4).entries()) {
   assert.deepEqual(watts[module.id], {total_w: 4 * index - 9, cockpit_w: 4 * index + 1, cabin_w: -10});
 }
 assert.deepEqual(watts.mod_balance, balance);
@@ -118,4 +118,4 @@ assert.equal(skipped[dynamic[3].id].offset_k, 0);
 assert.equal(moduleContributions(null, draft).mod_wall.total_w, null);
 assert.deepEqual(draft, initial);
 assert.deepEqual(legacy, before);
-console.log("Pipeline model checks passed (4 stages, 12 groups, 9 interfaces, plugins, signed loads and reversible branches).");
+console.log("Pipeline model checks passed (3 stages, 7 modules, 9 interfaces, plugins, signed loads and reversible branches).");

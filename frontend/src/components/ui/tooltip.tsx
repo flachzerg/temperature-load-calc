@@ -4,16 +4,24 @@ import * as React from "react"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 import { cn } from "@/lib/utils"
 
+const HasTooltipProvider = React.createContext(false)
+
+/** Standalone editors can supply a provider without overriding the workbench's shared delay. */
 function TooltipProvider({
   delayDuration = 200,
+  disableHoverableContent = true,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+  if (React.useContext(HasTooltipProvider)) return <>{props.children}</>
   return (
-    <TooltipPrimitive.Provider
-      data-slot="tooltip-provider"
-      delayDuration={delayDuration}
-      {...props}
-    />
+    <HasTooltipProvider.Provider value={true}>
+      <TooltipPrimitive.Provider
+        data-slot="tooltip-provider"
+        delayDuration={delayDuration}
+        disableHoverableContent={disableHoverableContent}
+        {...props}
+      />
+    </HasTooltipProvider.Provider>
   )
 }
 
@@ -32,6 +40,7 @@ function TooltipTrigger({
 function TooltipContent({
   className,
   sideOffset = 6,
+  collisionPadding = 8,
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
@@ -40,8 +49,9 @@ function TooltipContent({
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
         className={cn(
-          "z-[2800] w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) rounded-md bg-[#192c33] px-2.5 py-1.5 text-xs text-white shadow-md animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+          "pointer-events-none z-[2900] w-fit max-w-[240px] origin-(--radix-tooltip-content-transform-origin) rounded-[6px] px-2.5 py-1.5 text-[11.5px] leading-[1.4] bg-[#172d34] text-white border border-white/12 shadow-md",
           className
         )}
         {...props}

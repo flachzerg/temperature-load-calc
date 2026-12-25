@@ -1,10 +1,15 @@
+import {AppTooltip} from "../workbench/ui/AppTooltip";
+import {TooltipProvider} from "@/components/ui/tooltip";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {Checkbox} from "@/components/ui/checkbox";
 import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
 import React, {Fragment, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {Columns3, ExternalLink, Maximize2, Minimize2, Redo2, Search, Trash2, Undo2} from "lucide-react";
+import {
+  Columns3, ExternalLink, Maximize2, Minimize2, PanelRightClose, PanelRightOpen,
+  Redo2, Search, SlidersHorizontal, Table2, Trash2, Undo2,
+} from "lucide-react";
 import {formatValue} from "./values";
 import {Envelope3D} from "./Envelope3D";
 import {WorkflowSelect} from "./Select";
@@ -27,6 +32,11 @@ const columns = [
   ["custom_applied_w", "调整", "W"], ["cockpit_w", "驾驶舱", "W"], ["cabin_w", "客舱", "W"],
   ["total_w", "总载荷", "W"], ["ua_total_w_k", "UA", "W/K"], ["status", "状态"],
 ];
+const parametricColumns = [
+  ["label", "工况"], ["altitude_m", "海拔", "m"], ["ambient_c", "环境", "°C"], ["t_skin_c", "蒙皮", "°C"],
+  ["wall_w", "外壁与框桁", "W"], ["floor_bulkhead_w", "地板与隔板", "W"], ["glazing_solar_w", "透明面与太阳", "W"],
+  ["internal_w", "内部热载荷", "W"], ["total_w", "总载荷", "W"], ["status", "状态"],
+];
 const fixed = new Set(["label", "total_w", "ua_total_w_k", "status"]);
 const matrixMemory = new WeakMap();
 
@@ -35,9 +45,19 @@ function signed(value, digits = 1) {
   return (value > 0 ? "+" : "") + formatValue(value, digits);
 }
 
+/** Present scenario identifiers without exposing backend separators in visible labels. @param {object} item @returns {string} */
+function scenarioDisplayLabel(item) {
+  return envelopeText(item?.label || item?.weather || String(item?.scenario_id || "").replace(/_/g, " ")) || "暂无工况";
+}
+
+/** Remove backend separators from visible envelope text. @param {unknown} value @returns {unknown} */
+function envelopeText(value) {
+  return typeof value === "string" ? value.replace(/[\u00b7_]|\s+[|/]\s+/g, " ") : value;
+}
+
 /** Display the reported UA, with a distinct undefined state at zero temperature difference. @param {object} item */
 function uaValue(item) {
-  return !item.zero_delta_t && Number.isFinite(item.ua_total_w_k) ? formatValue(item.ua_total_w_k, 2) : "/";
+  return !item.zero_delta_t && Number.isFinite(item.ua_total_w_k) ? formatValue(item.ua_total_w_k, 2) : "—";
 }
 
 /** Render the physical numerator without substituting post-adjustment contributions. @param {object} props */
@@ -69,15 +89,17 @@ function envelopeSortValue(row, key) {
 const MatrixCell = React.memo(function MatrixCell({item, column, expanded}) {
   const [key, , unit] = column;
   const value = item[key];
-  if (key === "label") return <b>{item.label || item.weather}</b>;
-  if (key === "weather") return value || "—";
+  if (key === "label") return <b>{scenarioDisplayLabel(item)}</b>;
+  if (key === "weather") return envelopeText(value) || "—";
   if (item.pending) return key === "status" || key === "total_w" ? "待计算" : "—";
-  if (key === "status") return <span className="em-status" data-ok={value === "passed"}>
-    {value === "passed" ? "已收敛" : "未收敛"}</span>;
+  if (key === "status") {
+    const ok = value === "passed" || value === "solved" || (!value && Number.isFinite(item.total_w));
+    return <span className="em-status" data-ok={ok}>{ok ? "已收敛" : "未收敛"}</span>;
+  }
   if (key === "ua_total_w_k") return <>{uaValue(item)}
     {item.zero_delta_t ? <span className="em-zero">零温差</span> : item.small_delta_t &&
       <Button variant="ghost" size="sm" type="button" className="em-small" aria-expanded={expanded}>小温差</Button>}</>;
-  if (key === "total_w") return <strong style={{color: value < 0 ? "#0e7490" : value > 0 ? "#b45309" : undefined}}>{signed(value)}</strong>;
+  if (key === "total_w") return <strong style={{color: value < 0 ? "var(--ds-cold)" : value > 0 ? "var(--ds-hot)" : undefined}}>{signed(value)}</strong>;
   if (unit === "W") return signed(value);
   return key === "delta_t_k" ? signed(value, 2) : formatValue(value, 2);
 });
@@ -97,7 +119,7 @@ function InputCell({item, column, disabled, update, onError}) {
   if (key === "mach" && item.mode === "ground") return "—";
   const [min, max] = ranges[key] ?? [];
   return <Input {...common} type={key === "weather" ? "text" : "number"} min={min} max={max}
-    step={key === "weather" ? undefined : "any"} value={draft ?? value ?? ""} title={String(value ?? "")}
+    step={key === "weather" ? undefined : "any"} value={draft ?? value ?? ""}
     onChange={event => setDraft(event.target.value)}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing) return;
@@ -129,43 +151,72 @@ function downloadScenarios(scenarios) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-/** Keep results and editable scenarios aligned by ID across recalculation, import and history. @param {object} props */
-export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCameraChange, stale, busy,
-  onCommitScenarios, onRecalculate, onPivot, onUndo, onRedo}) {
+/** Render the three governing design-envelope KPI buttons. @param {object} props */
+function EnvelopeExtremes({winners, currentCaseId, onPivot}) {
+  return <div className="ev-extremes" role="group" aria-label="设计控制包络">
+    {Object.entries(extremeLabels).map(([key, label]) => {
+      const item = winners[key];
+      return <Button variant="ghost" size="sm" type="button" key={key} data-extreme={key} className="envelope-kpi"
+        disabled={!item} aria-current={!!item && item.scenario_id === currentCaseId} onClick={() => onPivot(item.scenario_id)}>
+        <span>{label}</span>
+        <strong>{item ? signed(item.total_w) + " W" : "—"}</strong>
+        <small>{scenarioDisplayLabel(item)}</small>
+      </Button>;
+    })}
+  </div>;
+}
+
+/** Share envelope state, hover sync, sorting, filtering and editing between the 3D stage and right matrix sidebar.
+ * @param {object} options @returns {object} */
+export function useEnvelopeController({scenarioSet, result, priorInputs = null, currentCaseId, camera, onCameraChange, stale, busy,
+  onCommitScenarios, onRecalculate, onPivot, onUndo, onRedo, showUndoRedo = false, full: controlledFull, onFullChange}) {
   const inputs = scenarioSet?.scenarios;
   const sameSet = !scenarioSet?.id || !result?.scenario_set_id || scenarioSet.id === result.scenario_set_id;
-  const cases = useMemo(() => joinScenarios(inputs, sameSet ? result?.cases ?? [] : []), [inputs, result, sameSet]);
+  const cases = useMemo(() => joinScenarios(inputs, sameSet ? result?.cases ?? [] : [], priorInputs), [inputs, result, sameSet, priorInputs]);
   const winners = useMemo(() => envelopeExtremes(cases), [cases]);
-  const ids = new Set(Object.values(winners).map(row => row?.scenario_id));
+  const ids = useMemo(() => new Set(Object.values(winners).map(row => row?.scenario_id)), [winners]);
+  const isParametric = useMemo(() => cases.some(row => !row.pending && Number.isFinite(row.wall_w) && !Number.isFinite(row.cockpit_w))
+    || (Boolean(priorInputs) && !cases.some(row => row.weather)), [cases, priorInputs]);
   const scroll = useRef(null), file = useRef(null), added = useRef(null);
+  const scrollPos = useRef({top: 0, left: 0});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [hover, setHover] = useState(null);
   const [view, setView] = useState(() => matrixMemory.get(result)?.view ?? {
     editing: !!inputs, full: false, query: "", scope: "all", weather: "", sort: [], hidden: [], expanded: null,
   });
-  const {query, scope, weather, sort, hidden, expanded, full} = view;
+  const full = controlledFull ?? view.full;
+  const {query, scope, weather, sort, hidden, expanded} = view;
   const editing = view.editing && !!inputs;
   const disabled = busy || loading || !onCommitScenarios;
-  const visible = editing ? inputColumns : columns.filter(([key]) => !hidden.includes(key));
-  const passed = cases.filter(row => !row.pending && row.status === "passed").length;
+  const hasWeather = useMemo(() => cases.some(row => Boolean(row.weather)), [cases]);
+  const activeResultColumns = isParametric ? parametricColumns : columns;
+  const activeInputColumns = isParametric && !hasWeather ? inputColumns.filter(([key]) => key !== "weather") : inputColumns;
+  const visible = editing ? activeInputColumns : activeResultColumns.filter(([key]) => !hidden.includes(key));
+  const passed = cases.filter(row => !row.pending && (row.status === "passed" || row.status === "solved" || (!row.status && Number.isFinite(row.total_w)))).length;
+  const converged = cases.length > 0 && passed === cases.length && !stale && !busy;
+  const convergence = busy ? "计算中" : stale ? "待更新" : converged ? "全部收敛" : passed + " 已收敛";
   const fullLabel = full ? "返回图表" : "全宽表格";
-  const Expand = full ? Minimize2 : Maximize2;
+
   useLayoutEffect(() => {
     const saved = matrixMemory.get(result);
     if (saved) {
-      scroll.current.scrollTop = saved.top;
-      scroll.current.scrollLeft = saved.left;
+      scrollPos.current = {top: saved.top, left: saved.left};
+      if (scroll.current) {
+        scroll.current.scrollTop = saved.top;
+        scroll.current.scrollLeft = saved.left;
+      }
     }
   }, [result]);
   useLayoutEffect(() => {
     const element = scroll.current;
     return () => {
-      if (result) matrixMemory.set(result, {view, top: element.scrollTop, left: element.scrollLeft});
+      if (element) scrollPos.current = {top: element.scrollTop, left: element.scrollLeft};
+      if (result) matrixMemory.set(result, {view: {...view, full}, ...scrollPos.current});
     };
-  }, [result, view]);
+  }, [result, view, full]);
   useLayoutEffect(() => {
-    if (added.current) {
+    if (added.current && scroll.current) {
       const cell = scroll.current.querySelector("tbody tr:last-child input");
       cell?.scrollIntoView({block: "nearest", inline: "nearest"});
       cell?.focus({preventScroll: true});
@@ -173,12 +224,27 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
     }
   }, [inputs]);
 
+  /** Update full-width table state for both controlled workbench panes and standalone EnvelopeView. @param {boolean} next */
+  function setFull(next) {
+    if (scroll.current) scrollPos.current = {top: scroll.current.scrollTop, left: scroll.current.scrollLeft};
+    if (onFullChange) onFullChange(next);
+    setView(old => old.full === next ? old : {...old, full: next});
+  }
+
+  /** Toggle between split 3D + sidebar mode and full-width matrix mode. */
+  function toggleFull() {
+    setFull(!full);
+  }
+
   /** Reset the visible range when changing queries or tabs. @param {object} patch */
   function filter(patch) {
-    scroll.current.scrollTop = 0;
-    if ("editing" in patch) scroll.current.scrollLeft = 0;
+    if (scroll.current) {
+      scroll.current.scrollTop = 0;
+      if ("editing" in patch) scroll.current.scrollLeft = 0;
+    }
+    scrollPos.current = {top: 0, left: "editing" in patch ? 0 : scrollPos.current.left};
     setHover(null);
-    setView({...view, ...patch});
+    setView(old => ({...old, ...patch}));
   }
 
   /** Cycle asc -> desc -> none; Shift-click appends secondary sort keys. @param {string} key @param {boolean} multiple */
@@ -193,11 +259,12 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
     setHover(id);
     if (id === null) return;
     const pane = scroll.current;
+    if (!pane) return;
     const row = [...pane.querySelectorAll("tr[data-scenario-id]")].find(node => node.dataset.scenarioId === id);
     if (!row) return;
     const {top, bottom} = row.getBoundingClientRect();
     const bounds = pane.getBoundingClientRect();
-    const edge = bounds.top + pane.querySelector("thead").offsetHeight;
+    const edge = bounds.top + (pane.querySelector("thead")?.offsetHeight || 0);
     if (top < edge) pane.scrollTop += top - edge;
     else if (bottom > bounds.bottom) pane.scrollTop += bottom - bounds.bottom;
   }
@@ -212,14 +279,40 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
 
   /** Replace only the changed input, preserving unmodeled project fields. @param {string} id @param {string} key @param {unknown} value */
   function update(id, key, value) {
-    commit(inputs.map(row => row.id === id ? editScenario(row, {[key]: value}) : row));
+    commit(inputs.map(row => {
+      if (row.id !== id) return row;
+      const next = editScenario(row, {[key]: value});
+      if (isParametric && next.mode === "ground") next.mach = 0;
+      if (isParametric && key === "ambient_c" && "skin_c" in row && row.mode === "ground") {
+        delete next.skin_c;
+      }
+      return next;
+    }));
   }
 
   /** Append an immediately editable, valid operating point with an independent ID. */
   function add() {
-    const row = {id: crypto.randomUUID(), mode: "ground", weather: "自定义", ambient_c: 15,
-      altitude_m: 0, cabin_c: 24, mach: null, cold: false};
-    row.label = scenarioLabel(row);
+    let row;
+    if (isParametric) {
+      const template = inputs?.[0] ?? {};
+      row = {
+        id: crypto.randomUUID(),
+        label: "自定义工况 " + ((inputs?.length ?? 0) + 1),
+        mode: "ground",
+        ambient_c: 15,
+        altitude_m: 0,
+        cabin_c: Number.isFinite(template.cabin_c) ? template.cabin_c : 24,
+        mach: 0,
+        cold: false,
+        solar_irradiance_w_m2: Number.isFinite(template.solar_irradiance_w_m2) ? template.solar_irradiance_w_m2 : 350,
+        cabin_pressure_pa: 101325,
+        ground_wind_speed_m_s: 1.5,
+      };
+    } else {
+      row = {id: crypto.randomUUID(), mode: "ground", weather: "自定义", ambient_c: 15,
+        altitude_m: 0, cabin_c: 24, mach: null, cold: false};
+      row.label = scenarioLabel(row);
+    }
     added.current = row.id;
     filter({editing: true, scope: "all", query: "", weather: "", sort: [], expanded: null});
     commit([...inputs, row]);
@@ -248,122 +341,254 @@ export function EnvelopeView({scenarioSet, result, currentCaseId, camera, onCame
   const selectedWeather = weathers.includes(weather) ? weather : "";
   const matches = cases.filter(item => (!selectedWeather || item.weather === selectedWeather) &&
     [item.label, item.weather, item.altitude_m, item.scenario_id].join(" ").toLowerCase().includes(term));
-  const scopes = [
+  const allScopes = [
     ["all", "全部", matches], ["ground", "地面", matches.filter(item => item.mode === "ground")],
     ["flight", "空中", matches.filter(item => item.mode === "flight")],
     ["extreme", "极值", matches.filter(item => ids.has(item.scenario_id))],
     ["opposite", "冷热相反", matches.filter(item => item.opposite_sign_zones)],
     ["small-delta", "小温差 UA", matches.filter(item => item.small_delta_t)],
-    ["unconverged", "未收敛", matches.filter(item => !item.pending && item.status !== "passed")],
+    ["unconverged", "未收敛", matches.filter(item => !item.pending && item.status !== "passed" && item.status !== "solved" && !(item.status == null && Number.isFinite(item.total_w)))],
   ];
+  const scopes = isParametric
+    ? allScopes.filter(([id, , items]) => !["opposite", "small-delta"].includes(id) || items.length > 0)
+    : allScopes;
   const activeKeys = new Set(visible.map(([colKey]) => colKey));
   const activeSort = sort.filter(entry => activeKeys.has(entry.key));
-  const rawRows = scopes.find(([id]) => id === scope)[2];
+  const rawRows = (scopes.find(([id]) => id === scope) ?? scopes[0])[2];
   const rows = activeSort.length ? sortRows(rawRows, activeSort, envelopeSortValue) : rawRows;
 
-  return <div className="workflow-envelope envelope-analysis" data-testid="workflow-envelope">
-    <div className="envelope-kpis">
-      <h3>设计控制包络</h3>
-      {Object.entries(extremeLabels).map(([key, label]) => {
-        const item = winners[key];
-        return <Button variant="ghost" size="sm" type="button" key={key} data-extreme={key} className="envelope-kpi"
-          disabled={!item} aria-current={!!item && item.scenario_id === currentCaseId} onClick={() => onPivot(item.scenario_id)}>
-          <span>{label}<small title={item?.label}>{item?.label || "暂无工况"}</small></span>
-          <strong>{item ? signed(item.total_w) + " W" : "—"}</strong>
-        </Button>;
-      })}
-      <span>共 {cases.length} 工况　{passed === cases.length && passed ? "全部收敛" : passed + " 已收敛"}</span>
-    </div>
-    <div className="ev-workspace" data-full={full}>
-      <div className="ev-chart" hidden={full}>
-        <Envelope3D {...{winners, currentCaseId, camera, onCameraChange, hover, onPivot}} rows={cases} onHover={hoverPoint}/>
+  return {
+    inputs, cases, winners, currentCaseId, camera, onCameraChange, stale, busy,
+    onRecalculate, onPivot, onUndo, onRedo, showUndoRedo, isParametric, activeResultColumns,
+    scroll, scrollPos, file, error, setError, loading, hover, setHover,
+    view, setView, query, scope, weather, sort, hidden, expanded, full, fullLabel,
+    editing, disabled, visible, converged, convergence,
+    weathers, selectedWeather, scopes, activeSort, rows,
+    filter, toggleSort, toggleFull, setFull, hoverPoint, commit, update, add, importFile,
+  };
+}
+
+/** Render the scenario matrix inside either the resizable workbench right pane or full-width stage. @param {object} props */
+export function EnvelopeMatrix({controller, inSidebar = false, collapsed = false, onToggleCollapse, onExpandAndFull}) {
+  const {
+    inputs, cases, currentCaseId, stale, busy, onRecalculate, onPivot, onUndo, onRedo, showUndoRedo,
+    isParametric, activeResultColumns,
+    scroll, scrollPos, file, error, setError, loading, hover, setHover,
+    setView, query, scope, sort, hidden, expanded, full, fullLabel,
+    editing, disabled, visible, weathers, selectedWeather, scopes, activeSort, rows,
+    filter, toggleSort, toggleFull, commit, update, add, importFile,
+  } = controller;
+  const Expand = full ? Minimize2 : Maximize2;
+
+  useLayoutEffect(() => {
+    const pane = scroll.current;
+    if (!pane || collapsed) return;
+    pane.scrollTop = scrollPos.current.top;
+    pane.scrollLeft = scrollPos.current.left;
+    return () => {
+      scrollPos.current = {top: pane.scrollTop, left: pane.scrollLeft};
+    };
+  }, [scroll, scrollPos, collapsed, inSidebar, full]);
+
+  if (inSidebar && collapsed) {
+    return <aside id="workflow-sidebar-pane" className="envelope-analysis envelope-matrix-pane"
+      data-testid="envelope-sidebar" data-expanded={false} aria-label="工况矩阵">
+      <div className="dock-rail">
+        <AppTooltip label="展开右侧工况栏" shortcut="]" side="left">
+          <Button variant="ghost" size="sm" type="button" className="dock-rail-toggle" data-testid="toggle-envelope-sidebar"
+            aria-expanded={false} aria-label="展开右侧工况栏" onClick={onToggleCollapse}>
+            <PanelRightOpen size={16}/>
+          </Button>
+        </AppTooltip>
+        <div className="dock-rail-tabs">
+          {inputs && <AppTooltip label="编辑工况输入" side="left">
+            <Button variant="ghost" size="sm" type="button" aria-label="编辑工况输入"
+              onClick={() => { filter({editing: true}); onToggleCollapse?.(); }}>
+              <SlidersHorizontal size={16}/>
+            </Button>
+          </AppTooltip>}
+          <AppTooltip label="结果明细" side="left">
+            <Button variant="ghost" size="sm" type="button" aria-label="结果明细"
+              onClick={() => { filter({editing: false}); onToggleCollapse?.(); }}>
+              <Table2 size={16}/>
+            </Button>
+          </AppTooltip>
+          <AppTooltip label="全宽表格" side="left">
+            <Button variant="ghost" size="sm" type="button" aria-label="全宽表格"
+              onClick={() => { if (onExpandAndFull) onExpandAndFull(); else { onToggleCollapse?.(); toggleFull(); } }}>
+              <Maximize2 size={16}/>
+            </Button>
+          </AppTooltip>
+        </div>
       </div>
-      <section className="matrix-card" aria-label="工况矩阵">
-        <header className="matrix-header">
-          {inputs && <SlidingTabContainer activeKey={editing ? "edit" : "results"} variant="pill" className="ev-segments">
-            <Button variant="ghost" size="sm" type="button" aria-pressed={editing} onClick={() => filter({editing: true})}>编辑工况输入</Button>
-            <Button variant="ghost" size="sm" type="button" aria-pressed={!editing} onClick={() => filter({editing: false})}>结果明细</Button>
-          </SlidingTabContainer>}
-          <Label className="matrix-search"><Search size={14}/><Input type="search" value={query}
-            onChange={event => filter({query: event.target.value})} placeholder="筛选工况" aria-label="筛选工况"/></Label>
-          <Button variant="ghost" size="sm" type="button" title={fullLabel} aria-label={fullLabel} aria-pressed={full} onClick={() => setView({...view, full: !full})}>
-            <Expand size={14}/>{fullLabel}</Button>
-        </header>
-        {inputs && <div className="ev-actions">
-          <Button variant="ghost" size="sm" type="button" disabled={disabled} onClick={add}>+ 新增工况</Button>
-          <Button variant="ghost" size="sm" type="button" disabled={disabled} onClick={() => file.current.click()}>导入 CSV</Button>
-          <Input hidden type="file" accept=".csv,text/csv" ref={file} aria-label="工况 CSV 文件"
-            onChange={e => {const selected = e.target.files[0]; e.target.value = ""; importFile(selected);}}/>
-          <Button variant="ghost" size="sm" type="button" disabled={!inputs.length} onClick={() => downloadScenarios(inputs)}>导出 CSV</Button>
-          <span className="ev-spacer"/>
-          <Button variant="ghost" size="sm" type="button" disabled={disabled || !onUndo} aria-label="撤销" title="撤销" onClick={() => onUndo()}><Undo2 size={14}/></Button>
-          <Button variant="ghost" size="sm" type="button" disabled={disabled || !onRedo} aria-label="重做" title="重做" onClick={() => onRedo()}><Redo2 size={14}/></Button>
-        </div>}
-        <div className="ev-filter-row">
-          <div className="em-filters" role="group" aria-label="工况范围">
-            {scopes.map(([id, label, items]) => <Button variant="ghost" size="sm" type="button" key={id} data-scope={id}
-              aria-pressed={scope === id} onClick={() => filter({scope: id, ...(id === "small-delta" ? {editing: false} : {})})}>
-              {label} <b>{items.length}</b></Button>)}
-          </div>
-          <WorkflowSelect aria-label="天气" compact align="right" className="ev-weather-select"
-            value={selectedWeather}
-            options={[{value: "", label: "全部天气"}, ...weathers.map(name => ({value: name, label: name}))]}
-            onChange={val => filter({weather: val})}/>
-        {!editing && <Popover>
-          <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button"><Columns3 size={14}/>列配置</Button></PopoverTrigger>
-          <PopoverContent className="grid w-48 gap-2">{columns.filter(([key]) => !fixed.has(key)).map(([key, label]) =>
-            <Label key={key}><Checkbox checked={!hidden.includes(key)} onCheckedChange={checked =>
-              setView({...view, hidden: checked ? hidden.filter(id => id !== key) : [...hidden, key],
-                sort: sort.filter(entry => entry.key !== key)})}/>{label}</Label>)}</PopoverContent>
-        </Popover>}
+    </aside>;
+  }
+
+  const card = <section className="matrix-card" aria-label="工况矩阵">
+    <header className="matrix-header">
+      {inputs && <SlidingTabContainer activeKey={editing ? "edit" : "results"} variant="pill" className="ev-segments">
+        <Button variant="ghost" size="sm" type="button" aria-pressed={editing} onClick={() => filter({editing: true})}>编辑工况输入</Button>
+        <Button variant="ghost" size="sm" type="button" aria-pressed={!editing} onClick={() => filter({editing: false})}>结果明细</Button>
+      </SlidingTabContainer>}
+      <Label className="matrix-search"><Search size={14}/><Input type="search" value={query}
+        onChange={event => filter({query: event.target.value})} placeholder="筛选工况" aria-label="筛选工况"/></Label>
+      <AppTooltip label={fullLabel}>
+        <Button variant="ghost" size="sm" type="button" aria-label={fullLabel} aria-pressed={full} onClick={toggleFull}>
+          <Expand size={14}/><span>{fullLabel}</span></Button>
+      </AppTooltip>
+      {inSidebar && onToggleCollapse && <AppTooltip label="收起右侧工况栏" shortcut="]">
+        <Button variant="ghost" size="sm" type="button" className="dock-collapse" data-testid="toggle-envelope-sidebar"
+          aria-expanded={true} aria-label="收起右侧工况栏" onClick={onToggleCollapse}>
+          <PanelRightClose size={16}/>
+        </Button>
+      </AppTooltip>}
+    </header>
+    {inputs && <div className="ev-actions">
+      <Button variant="secondary" size="sm" type="button" disabled={disabled} onClick={add}>+ 新增工况</Button>
+      {!isParametric && <>
+        <Button variant="outline" size="sm" type="button" disabled={disabled} onClick={() => file.current.click()}>导入 CSV</Button>
+        <Input hidden type="file" accept=".csv,text/csv" ref={file} aria-label="工况 CSV 文件"
+          onChange={e => {const selected = e.target.files[0]; e.target.value = ""; importFile(selected);}}/>
+        <Button variant="outline" size="sm" type="button" disabled={!inputs.length} onClick={() => downloadScenarios(inputs)}>导出 CSV</Button>
+      </>}
+      <span className="ev-spacer"/>
+      {showUndoRedo && <>
+        <AppTooltip label="撤销" shortcut="Ctrl+Z">
+          <Button variant="ghost" size="icon-sm" type="button" disabled={disabled || !onUndo} aria-label="撤销" onClick={onUndo}><Undo2 size={14}/></Button>
+        </AppTooltip>
+        <AppTooltip label="重做" shortcut="Ctrl+Y">
+          <Button variant="ghost" size="icon-sm" type="button" disabled={disabled || !onRedo} aria-label="重做" onClick={onRedo}><Redo2 size={14}/></Button>
+        </AppTooltip>
+      </>}
+    </div>}
+    <div className="ev-filter-row">
+      <div className="em-filters" role="group" aria-label="工况范围">
+        {scopes.map(([id, label, items]) => <Button variant="ghost" size="sm" type="button" key={id} data-scope={id}
+          aria-pressed={scope === id} onClick={() => filter({scope: id, ...(id === "small-delta" ? {editing: false} : {})})}>
+          {label} <b>{items.length}</b></Button>)}
+      </div>
+      {weathers.length > 0 && <WorkflowSelect aria-label="天气" compact align="right" className="ev-weather-select"
+        value={selectedWeather}
+        options={[{value: "", label: "全部天气"}, ...weathers.map(name => ({value: name, label: envelopeText(name)}))]}
+        onChange={val => filter({weather: val})}/>}
+      {!editing && <Popover>
+        <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button"><Columns3 size={14}/>列配置</Button></PopoverTrigger>
+        <PopoverContent className="ev-columns" align="end" aria-label="列配置">{activeResultColumns.filter(([key]) => !fixed.has(key)).map(([key, label]) =>
+          <Label key={key}><Checkbox checked={!hidden.includes(key)} onCheckedChange={checked =>
+            setView(old => ({...old, hidden: checked ? old.hidden.filter(id => id !== key) : [...old.hidden, key],
+              sort: old.sort.filter(entry => entry.key !== key)}))}/>{label}</Label>)}</PopoverContent>
+      </Popover>}
+    </div>
+    {error && <div role="alert" className="ev-error">{error}<Button variant="ghost" size="sm" type="button" onClick={() => setError("")}>关闭</Button></div>}
+    <div className="matrix-scroll" ref={scroll}>
+      <table className="envelope-table" data-editing={editing}>
+        <thead><tr>{visible.map(([key, label, unit]) => {
+          const index = activeSort.findIndex(entry => entry.key === key);
+          const direction = activeSort[index]?.direction;
+          const align = key === "label" ? "left" : key === "cold" ? "center" : "right";
+          const sortHint = "排序（升序、降序、恢复），按住 Shift 追加多列排序";
+          return <th key={key} data-column={key} scope="col" aria-sort={ariaSort(direction)}>
+            <SortButton direction={direction} align={align} order={activeSort.length > 1 && index >= 0 ? index + 1 : 0}
+              data-sort={key} tooltip={sortHint} aria-label={`${label}${unit ? " " + unit : ""} ${sortHint}`}
+              onClick={event => toggleSort(key, event.shiftKey)}>
+              {label}{unit && " " + unit}
+            </SortButton>
+          </th>;
+        })}<th scope="col" data-column="action">操作</th></tr></thead>
+        <tbody>{rows.map(item => {
+          const id = item.scenario_id;
+          const open = !editing && expanded === id && item.small_delta_t;
+          return <Fragment key={id}>
+            <tr data-scenario-id={id} aria-current={id === currentCaseId} data-small-delta={item.small_delta_t}
+              data-hover={hover === id} onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
+              onClick={() => {if (!editing && item.small_delta_t) setView(old => ({...old, expanded: open ? null : id}));}}>
+              {visible.map(column => <td key={column[0]} data-column={column[0]}>
+                {editing ? <InputCell {...{item, column, disabled, update}} onError={setError}/>
+                  : <MatrixCell item={item} column={column} expanded={!!open}/>}
+              </td>)}
+              <td data-column="action"><div>
+                <AppTooltip label="进入主流程" side="left">
+                  <Button variant="ghost" size="sm" type="button" className="table-action" aria-label={"进入主流程 " + item.label}
+                    onClick={event => {event.stopPropagation(); onPivot(id);}}><ExternalLink size={14}/></Button>
+                </AppTooltip>
+                {editing && <AppTooltip label="删除工况" side="left">
+                  <Button variant="ghost" size="sm" type="button" data-scenario-action="delete" aria-label={"删除工况 " + item.label}
+                    disabled={disabled || inputs.length <= 1} onClick={() => commit(inputs.filter(row => row.id !== id))}>
+                    <Trash2 size={14}/></Button>
+                </AppTooltip>}
+              </div></td>
+            </tr>
+            {open && <tr><td colSpan={visible.length + 1}><Numerator item={item}/></td></tr>}
+          </Fragment>;
+        })}</tbody>
+      </table>
+      {!rows.length && <p className="empty-state">没有匹配的工况</p>}
+    </div>
+    <footer className="ev-status" data-stale={!!stale} role="status">
+      <span className="ev-tally"><span>显示 </span>{rows.length} <span>个工况，</span>共 {cases.length} 个</span>
+      {(loading || busy || stale) && <span>{loading ? "正在校验 CSV" : busy ? "计算中" : <><span>输入已修改，</span>结果待更新</>}</span>}
+      {stale && <Button size="sm" type="button" data-workflow-action="recalculate-envelope" disabled={busy || loading || !onRecalculate}
+        onClick={() => onRecalculate()}>重新计算包线</Button>}
+    </footer>
+  </section>;
+
+  if (!inSidebar) return card;
+  return <aside id="workflow-sidebar-pane" className="envelope-analysis envelope-matrix-pane"
+    data-testid="envelope-sidebar" data-expanded={true} aria-label="工况矩阵">
+    {card}
+  </aside>;
+}
+
+/** Render the center 3D envelope stage (or full-width matrix) beneath the shared workbench floating HUD. @param {object} props */
+export function EnvelopeStage({controller, packPicker, hudInStage = true}) {
+  const {cases, winners, currentCaseId, camera, onCameraChange, hover, hoverPoint, onPivot, converged, convergence, full} = controller;
+  return <div className="workflow-envelope envelope-analysis" data-testid="workflow-envelope"
+    data-hud={hudInStage ? "stage" : undefined} data-full={full}>
+    <div className="ev-stage-body">
+      <div className="ev-top-strip" data-compact={full}>
+        <div className="ev-pack-meta">
+          {packPicker}
+          <span className="ev-count">{cases.length} 工况</span>
+          <span className="ev-convergence" data-ok={converged}>{convergence}</span>
         </div>
-        {error && <div role="alert" className="ev-error">{error}<Button variant="ghost" size="sm" type="button" onClick={() => setError("")}>关闭</Button></div>}
-        <div className="matrix-scroll" ref={scroll}>
-          <table className="envelope-table" data-editing={editing}>
-            <thead><tr>{visible.map(([key, label, unit]) => {
-              const index = activeSort.findIndex(entry => entry.key === key);
-              const direction = activeSort[index]?.direction;
-              const align = key === "label" ? "left" : key === "cold" ? "center" : "right";
-              return <th key={key} data-column={key} scope="col" aria-sort={ariaSort(direction)}>
-                <SortButton direction={direction} align={align} order={activeSort.length > 1 && index >= 0 ? index + 1 : 0}
-                  data-sort={key} title="点击排序（升序 / 降序 / 恢复），按住 Shift 追加多列排序"
-                  onClick={event => toggleSort(key, event.shiftKey)}>
-                  {label}{unit && " " + unit}
-                </SortButton>
-              </th>;
-            })}<th scope="col" data-column="action">操作</th></tr></thead>
-            <tbody>{rows.map(item => {
-              const id = item.scenario_id;
-              const open = !editing && expanded === id && item.small_delta_t;
-              return <Fragment key={id}>
-                <tr data-scenario-id={id} aria-current={id === currentCaseId} data-small-delta={item.small_delta_t}
-                  data-hover={hover === id} onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
-                  onClick={() => {if (!editing && item.small_delta_t) setView({...view, expanded: open ? null : id});}}>
-                  {visible.map(column => <td key={column[0]} data-column={column[0]} title={column[0] === "label" ? item.label : undefined}>
-                    {editing ? <InputCell {...{item, column, disabled, update}} onError={setError}/>
-                      : <MatrixCell item={item} column={column} expanded={!!open}/>}
-                  </td>)}
-                  <td data-column="action"><div>
-                    <Button variant="ghost" size="sm" type="button" className="table-action" title="进入主流程" aria-label={"进入主流程 " + item.label}
-                      onClick={event => {event.stopPropagation(); onPivot(id);}}><ExternalLink size={14}/></Button>
-                    {editing && <Button variant="ghost" size="sm" type="button" title="删除工况" aria-label={"删除工况 " + item.label}
-                      disabled={disabled || inputs.length <= 1} onClick={() => commit(inputs.filter(row => row.id !== id))}>
-                      <Trash2 size={14}/></Button>}
-                  </div></td>
-                </tr>
-                {open && <tr><td colSpan={visible.length + 1}><Numerator item={item}/></td></tr>}
-              </Fragment>;
-            })}</tbody>
-          </table>
-          {!rows.length && <p className="empty-state">没有匹配的工况</p>}
+        {!full && <EnvelopeExtremes {...{winners, currentCaseId, onPivot}}/>}
+      </div>
+      {full ? (
+        <div className="ev-full-matrix">
+          <EnvelopeMatrix controller={controller}/>
         </div>
-        <footer className="ev-status" data-stale={!!stale} role="status">
-          <span>{rows.length} / {cases.length} 工况</span>
-          {loading ? "正在校验 CSV" : busy ? "计算中" : stale ? "输入已修改，结果待更新" : editing ? "回车或离开单元格提交" : "按住 Shift 追加排序列"}
-          {stale && <Button variant="ghost" size="sm" type="button" data-workflow-action="recalculate-envelope" disabled={busy || loading || !onRecalculate}
-            onClick={() => onRecalculate()}>重新计算包线</Button>}
-        </footer>
-      </section>
+      ) : (
+        <div className="ev-chart">
+          <Envelope3D {...{winners, currentCaseId, camera, onCameraChange, hover, onPivot}} rows={cases} onHover={hoverPoint}/>
+        </div>
+      )}
     </div>
   </div>;
+}
+
+/** Keep results and editable scenarios aligned by ID across recalculation, import and history. @param {object} props */
+export function EnvelopeView({navigation, actions, packPicker, ...rest}) {
+  const controller = useEnvelopeController({...rest, showUndoRedo: Boolean(navigation || rest.onUndo || rest.onRedo)});
+  const {cases, winners, currentCaseId, camera, onCameraChange, hover, hoverPoint, onPivot, converged, convergence, full} = controller;
+  return <TooltipProvider>
+    <div className="workflow-envelope envelope-analysis" data-testid="workflow-envelope">
+      {(navigation || actions || packPicker) && <header className="workflow-envelope-controls">
+        {navigation}
+        <div className="workflow-envelope-middle">
+          {packPicker}
+          <span className="ev-count">{cases.length} 工况</span>
+          <span className="ev-convergence" data-ok={converged}>{convergence}</span>
+        </div>
+        {actions}
+      </header>}
+      <div className="ev-workspace" data-full={full}>
+        <div className="ev-chart" hidden={full}>
+          <Envelope3D {...{winners, currentCaseId, camera, onCameraChange, hover, onPivot}} rows={cases} onHover={hoverPoint}>
+            <EnvelopeExtremes {...{winners, currentCaseId, onPivot}}/>
+          </Envelope3D>
+        </div>
+        <EnvelopeMatrix controller={controller}/>
+      </div>
+    </div>
+  </TooltipProvider>;
 }

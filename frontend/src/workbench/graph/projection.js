@@ -14,9 +14,9 @@ export function projectStages(draft, view) {
         members.push(match);
       }
     }
-    if (!members.length) continue;
+    if (!members.length && !spec.fallback_metric) continue;
     const primary = members.find(n => n.type === spec.primary) ?? members[0];
-    byStage.get(spec.stage).modules.push({...spec, nodeId: primary.id, nodeIds: members.map(n => n.id)});
+    byStage.get(spec.stage).modules.push({...spec, nodeId: primary?.id ?? null, nodeIds: members.map(n => n.id)});
   }
   for (const n of remaining.values()) {
     const stage = stages.at(-2) ?? stages[0];
@@ -53,10 +53,11 @@ export function projectGraph(draft, view, catalog = [], positions = {}) {
   const rows = Math.max(...stages.map(s => s.modules.length));
   stages.forEach((stage, column) => stage.modules.forEach((mod, row) => {
     const members = mod.nodeIds.map(id => byId.get(id));
-    const primary = byId.get(mod.nodeId);
+    const primary = byId.get(mod.nodeId) ?? {type: mod.node_types[0], title: mod.title};
     const slots = collectSlots(members);
     const position = {x: 24 + column * 396, y: 16 + (row + (rows - stage.modules.length) / 2) * 204};
-    const data = {module: mod, primary, slots, nodes: members, metrics: view.metrics || [],
+    const data = {module: mod, primary, slots, nodes: members,
+      ordinal: view.module_edges && !mod.dynamic ? String(nodes.length + 1).padStart(2, "0") : null, metrics: view.metrics || [],
       last: column === stages.length - 1, incoming: false, outgoing: false};
     for (const id of mod.nodeIds) owners.set(id, data);
     nodes.push({id: mod.id, type: "module", position, width: slots.length ? 312 : 264,
@@ -64,26 +65,52 @@ export function projectGraph(draft, view, catalog = [], positions = {}) {
       deletable: false, style: {"--wf-order": nodes.length}, data});
   }));
   const seen = new Set();
-  for (const edge of draft.edges || []) {
-    const from = owners.get(edge.from.replace(/\.[^.]+$/, "")), to = owners.get(edge.to.replace(/\.[^.]+$/, ""));
-    if (!from || !to || from === to) continue;
-    const source = from.module.id, target = to.module.id;
+  const moduleById = new Map(nodes.map(card => [card.id, card]));
+  const markerEnd = {type: "arrowclosed", width: 13, height: 13, color: "#659692"};
+  /** Add one module edge while keeping endpoint flags and pair deduplication stable. @param {string} source @param {string} target @param {object} data */
+  function addModuleEdge(source, target, data) {
+    if (!moduleById.has(source) || !moduleById.has(target) || source === target) return;
     const id = "me:" + source + "->" + target;
-    if (seen.has(id)) continue;
+    if (seen.has(id)) return;
     seen.add(id);
-    from.outgoing = true;
-    to.incoming = true;
-    edges.push({id, source, target, type: "moduleEdge", markerEnd: {type: "arrowclosed", width: 13, height: 13, color: "#659692"},
-      data: {sourceMod: source, targetMod: target, loadMod: source}});
+    const from = moduleById.get(source), to = moduleById.get(target);
+    from.data.outgoing = true;
+    to.data.incoming = true;
+    edges.push({id, source, target, type: "moduleEdge", markerEnd,
+      ariaLabel: `${from.data.module.title || "上游模块"} 至 ${to.data.module.title || "下游模块"}`,
+      data: {sourceMod: source, targetMod: target, loadMod: source, sourceTitle: from.data.module.title,
+        metricKey: from.data.module.metric_key ?? from.data.primary.outputs?.[0]?.name, ...data}});
+  }
+  /** Resolve a draft endpoint to its owning manifest module. @param {unknown} endpoint @returns {string|null} */
+  function ownerId(endpoint) {
+    const nodeId = String(endpoint ?? "").replace(/\.[^.]+$/, "");
+    return owners.get(nodeId)?.module.id ?? null;
+  }
+  /** Normalize a declared module reference from string or record form. @param {unknown} value @returns {string} */
+  function moduleRef(value) {
+    if (value && typeof value === "object") return String(value.id ?? value.module_id ?? value.module ?? "");
+    return String(value ?? "");
+  }
+  const draftLinks = (draft.edges ?? []).map(edge => ({
+    source: ownerId(edge.from), target: ownerId(edge.to), edge,
+  })).filter(({source, target}) => source && target && source !== target);
+  const physical = Array.isArray(view?.module_edges) ? view.module_edges : null;
+  for (const edge of physical ?? []) {
+    const source = edge.source ?? edge.from ?? edge.sourceMod ?? edge.source_module ?? edge.source_mod;
+    const target = edge.target ?? edge.to ?? edge.targetMod ?? edge.target_module ?? edge.target_mod;
+    addModuleEdge(moduleRef(source), moduleRef(target), {synthetic: true, physical: edge.physical !== false});
+  }
+  for (const {source, target, edge} of draftLinks) {
+    if (physical && !edge.dynamic && !moduleById.get(source).data.module.dynamic && !moduleById.get(target).data.module.dynamic) continue;
+    addModuleEdge(source, target, {...edge, synthetic: false, physical: edge.physical !== false});
   }
   // Align a single consumer with its source when sibling branches bypass its column.
-  const cards = new Map(nodes.map(card => [card.id, card]));
   for (const stage of stages) {
     if (stage.modules.length !== 1) continue;
-    const card = cards.get(stage.modules[0].id);
+    const card = moduleById.get(stage.modules[0].id);
     const inputs = edges.filter(edge => edge.target === card.id);
     if (inputs.length !== 1) continue;
-    const source = cards.get(inputs[0].source);
+    const source = moduleById.get(inputs[0].source);
     const siblings = stages.find(group => group.id === source.data.module.stage)?.modules;
     if (siblings?.length > 1) card.position.y = source.position.y + (source.height - card.height) / 2;
   }
@@ -94,8 +121,17 @@ export function projectGraph(draft, view, catalog = [], positions = {}) {
   return {nodes, edges, stages};
 }
 
+/** Keep the legacy projection API independent of the canvas renderer.
+ * @param {object[]} _nodes @param {object[]} edges @returns {object[]} */
+export function routeModuleEdges(_nodes, edges) {
+  return edges;
+}
+
 /** Prefer explicit overlay labels, then matching output metrics and numeric trace values. @param {object} data @param {object} current */
 export function metricForModule({module, primary, metrics, last}, current) {
+  if (!primary.id && module.fallback_metric) {
+    return {...module.fallback_metric, value: current?.[module.fallback_metric.key]};
+  }
   const overlay = current?.graph_overlay?.nodes?.[primary.id];
   const text = overlay?.badge_value ?? overlay?.hover_card?.value_text;
   if (text != null) return {text};

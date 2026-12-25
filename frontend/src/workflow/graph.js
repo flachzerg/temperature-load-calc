@@ -21,7 +21,7 @@ export const REFERENCE_NODE_TYPES = new Set([
 /** Preserve every wired, selected or diagnosed step in the canvas projection. @param {Workflow} draft @param {object} options */
 export function visibleGraph(draft, {showAllSteps = false, issues = {}, selected, tracked} = {}) {
   if (showAllSteps) return draft;
-  const exposed = new Set([selected, tracked]);
+  const exposed = new Set([selected, ...(typeof tracked === "string" ? [tracked] : tracked || [])]);
   for (const edge of draft.edges) {
     exposed.add(endpoint(edge.from).id);
     exposed.add(endpoint(edge.to).id);
@@ -218,7 +218,7 @@ export function arrange(draft) {
 
 /** Keep collapsed references below all visible steps without changing document order. @param {Workflow} draft @param {Workflow} visible */
 export function arrangeVisible(draft, visible) {
-  if (draft.nodes.length === visible.nodes.length) return arrange(draft);
+  if (draft.nodes.length === visible.nodes.length) return {...draft, nodes: arrange(visible).nodes};
   const {nodes} = arrange(visible);
   const positions = new Map(nodes.map(n => [n.id, n.position]));
   const bottom = Math.max(0, ...nodes.map(n => n.position.y + boxHeight(n)));

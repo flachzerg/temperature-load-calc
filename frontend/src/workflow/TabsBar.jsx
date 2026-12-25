@@ -11,7 +11,11 @@ import "./tabs-bar.css";
 export function useSlidingIndicator(containerRef, activeKey) {
   const [box, setBox] = useState(null);
   const [animated, setAnimated] = useState(false);
-  const initialized = useRef(false);
+
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => setAnimated(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -19,34 +23,23 @@ export function useSlidingIndicator(containerRef, activeKey) {
 
     /** Read the active tab's offset inside its positioned parent. */
     function measure() {
-      const target = container.querySelector('[aria-selected="true"], [aria-pressed="true"]');
+      const target = container.querySelector(':scope > :is([aria-selected="true"], [aria-pressed="true"], [data-state="active"])');
       if (!target) {
         setBox(null);
         return;
       }
-      setBox({
-        left: target.offsetLeft,
-        top: target.offsetTop,
-        width: target.offsetWidth,
-        height: target.offsetHeight,
-      });
+      const {offsetLeft: left, offsetWidth: width} = target;
+      setBox(previous => previous?.left === left && previous.width === width ? previous : {left, width});
     }
 
     measure();
-    if (!initialized.current) {
-      initialized.current = true;
-      const frame = requestAnimationFrame(() => setAnimated(true));
-      const observer = new ResizeObserver(measure);
-      observer.observe(container);
-      return () => {
-        cancelAnimationFrame(frame);
-        observer.disconnect();
-      };
-    }
-
+    let disposed = false;
     const observer = new ResizeObserver(measure);
     observer.observe(container);
-    return () => observer.disconnect();
+    // A label or count change can move the active tab without resizing the bar.
+    for (const tab of container.querySelectorAll(":scope > :not(.wf-sliding-indicator)")) observer.observe(tab);
+    document.fonts?.ready?.then(() => { if (!disposed) measure(); });
+    return () => { disposed = true; observer.disconnect(); };
   }, [containerRef, activeKey]);
 
   const style = box

@@ -9,7 +9,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {build, createServer} from "vite";
 import {writeBinding} from "../forms/bindings.js";
 import {activeSet, appendEntity, primaryField, stepProps} from "./productionModel.js";
-import {filterFleet, fleetBreakdown, fleetDomains, fleetItems, fleetTopology, metricCoverage} from "./fleetModel.js";
+import {defaultCaseCount, filterFleet, fleetBreakdown, fleetDomains, fleetEnvelope, fleetItems, fleetSpecs} from "./fleetModel.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -40,38 +40,49 @@ test("opened variants keep the selection key and use their own graph, counts and
   assert.deepEqual(filterFleet(items, domains, "test_group", " c "), [items[2]]);
   assert.deepEqual(filterFleet(items, domains, "", "标定"), [items[0], items[2]]);
   assert.deepEqual(filterFleet(items, domains, "other_group", "标定"), []);
-  assert.deepEqual(fleetTopology(items[2]), [
-    {label: "节点", value: 1}, {label: "实体表", value: 2}, {label: "工况", value: 2},
-  ]);
-  assert.deepEqual(fleetTopology({workflow: {nodes: []}, model: {a: [], b: 1}, scenarios: []})
-    .map(row => row.value), [0, 1, 0]);
+  assert.deepEqual(fleetSpecs(items[2]), ["1 工况"]);
+  assert.equal(defaultCaseCount(items[2]), 1);
+  assert.deepEqual(fleetSpecs({model: {devices: [{power_w: 50}, {power_w: 70}], layers: [{}, {}]}, scenarios: [{}, {}]}),
+    ["2 台设备", "2 层壁面", "2 工况"]);
 });
 
-test("fallback shows topology before a run, then every projected reading, sign, unit and freshness", () => {
-  assert.deepEqual(fleetBreakdown(sample).rows, fleetTopology(sample));
-  const metrics = [...catalog.view_projection.metrics, {key: "net", label: "净值", unit: "W"},
-    {key: "offset", label: "偏差", unit: "W"}, {key: "zero", unit: "A"}];
-  const item = {...sample, view_projection: {metrics}};
-  const summary = {current: {...current, net: 412.5, offset: -8, zero: 0}, badgeText: "+413 W"};
-  const breakdown = fleetBreakdown(item, summary);
-  assert.equal(breakdown.headline, "+413 W");
-  assert.deepEqual(breakdown.rows.map(row => row.value), ["12.5 V", "+412.5 W", "-8 W", "0 A"]);
-  assert.equal(breakdown.rows[2].tone, "cyan");
-  assert.equal(breakdown.footer.value, "已计算");
-  assert.equal(fleetBreakdown(item, {...summary, stale: true}).footer.value, "待重算");
-  assert.equal(metricCoverage(metrics, summary), 1);
-  assert.equal(metricCoverage(metrics, {current}), .25);
-  assert.equal(metricCoverage(metrics, {...summary, stale: true}), 0);
+test("fallback shows engineering profile and 3-state envelope range without developer jargon", () => {
+  const bayItem = {
+    title: "测试设备舱",
+    subtitle: "一维稳态热阻",
+    default_project: {
+      model: {area_m2: 2.5, layers: [{}, {}], devices: [{power_w: 60}, {power_w: 40}]},
+      scenario_sets: [{id: "s1", scenarios: [{id: "c1"}, {id: "c2"}]}],
+    },
+  };
+  const empty = fleetBreakdown(bayItem);
+  assert.deepEqual(empty.rows.map(row => row.label), ["壁面面积", "壁面分层", "内部设备", "额定功率", "默认工况"]);
+  assert.equal(empty.envelope.state, "empty");
+  assert.equal(empty.envelope.expected, 2);
+  const summary = {
+    stale: false,
+    expectedCount: 2,
+    envelopeRange: {
+      cold: {total_w: -420, short_label: "低温"},
+      hot: {total_w: 680, short_label: "高温"},
+      count: 2,
+    },
+  };
+  const live = fleetBreakdown(bayItem, summary);
+  assert.equal(live.envelope.state, "current");
+  assert.equal(live.envelope.rows[0].tone, "cyan");
+  assert.equal(live.envelope.rows[1].tone, "amber");
+  assert.equal(fleetEnvelope({...summary, stale: true}, 2).state, "stale");
 });
 
-test("production remains domain independent and free of native selectors, middle dots and legacy glow", () => {
+test("production remains domain independent and free of native selectors, middle dots and legacy dark hover", () => {
   const directory = new URL("./", import.meta.url);
   const source = readdirSync(directory).filter(name => /\.(jsx?|css)$/.test(name))
     .map(name => readFileSync(new URL(name, directory), "utf8")).join("\n");
   assert.doesNotMatch(source, /<\s*select\b|<\s*input\b[^>]*type\s*=\s*["']checkbox["']|\u00b7|#(?:28d7b8|07141a|061218)/i);
   assert.doesNotMatch(source, /\u5ea7\u8231|\u98de\u673a|\u9a7e\u9a76\u8231|\u5ba2\u8231|\u673a\u8eab|\u9694\u6846/u);
   assert.doesNotMatch(source, /(?:from|import)\s+["'][^"']*domains\/|preset:|\b(?:air\x63raft|ca\x62in|cock\x70it|fuse\x6cage)\b/i);
-  for (const color of ["#ffffff", "#dce5e5", "#155b60", "#0d2230", "#142329", "#2d4a54"]) {
+  for (const color of ["#ffffff", "#dce5e5", "#155b60", "#0d2230"]) {
     assert.ok(source.includes(color), color);
   }
   assert.match(source, /prefers-reduced-motion: reduce/);
@@ -112,37 +123,42 @@ test("ESM barrel, registered UI components and both rail modes render together",
   try {
     const ui = await server.ssrLoadModule("/src/workbench/production/index.js");
     const {TooltipProvider} = await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
-    const summary = {current, badgeText: "+413 W", chips: ["实测值"]};
+    const summary = {
+      current,
+      stale: false,
+      expectedCount: 2,
+      envelopeRange: {cold: {total_w: -120, short_label: "冷"}, hot: {total_w: 413, short_label: "热"}, count: 2},
+    };
     const fleetContent = element(ui.FleetRail, {presets, files, selectedId: "first",
-      sessionSummaries: new Map([["draft", summary]]), activeOverview: element("span", {}, "Live view"),
+      sessionSummaries: new Map([["draft", summary]]),
       getSilhouette: item => item.key === "second" ? "Custom view" : null,
       getBreakdown: (item, state) => {
         if (item.key === "variant") assert.equal(state, summary);
         return null;
       }});
     const props = {cases: [current], current, view: catalog.view_projection, generic: true, fleetContent,
+      activeTitle: "样本 A",
       casesContent: "Case list", productionContent: "Legacy list"};
     for (const [collapsed, railTab] of [[false, "lines"], [false, "cases"], [true, "lines"], [true, "cases"]]) {
       const html = renderToStaticMarkup(element(TooltipProvider, {}, element(ui.TnoProductionRail, {...props, collapsed, railTab})));
       assert.ok(!html.includes("tno-fleet-catalog-trigger"));
-      assert.ok(html.includes("机型方案"));
       assert.equal(html.includes("Case list"), true);
-      assert.equal(html.includes('class="tno-lines-scroll" hidden=""'), collapsed || railTab !== "lines");
+      assert.equal(html.includes('class="tno-fleet-pane" hidden=""'), collapsed || railTab !== "lines");
       assert.equal(html.includes('class="tno-cases-pane" hidden=""'), collapsed || railTab !== "cases");
       assert.equal(html.includes("12.5 V"), !collapsed && railTab === "lines");
       assert.equal(html.match(/data-fleet-item=/g)?.length, 3);
+      assert.equal(html.match(/data-enter-cases=/g)?.length ?? 0, 0);
       assert.equal(html.match(/data-slot="hover-card-trigger"/g)?.length, 3);
-      assert.equal(html.match(/data-lit=/g)?.length, 10);
+      assert.equal(html.match(/data-lit=/g)?.length ?? 0, 0);
       assert.match(html, /data-fleet-item="first"[^>]*data-active="true"/);
-      assert.match(html, /tno-cad-inset is-live"><span>Live view/);
+      assert.doesNotMatch(html, /left-rail-blueprint/);
       assert.match(html, /Custom view/);
       assert.match(html, /tno-chassis/);
       assert.match(html, /non-scaling-stroke/);
-      assert.match(html, /实测值/);
-      assert.match(html, /\+413 W/);
-      assert.match(html, />v2</);
-      assert.match(html, /data-testid="fleet-add-card"/);
-      assert.doesNotMatch(html, /Legacy list|data-tno-step|tno-add-entity-card/);
+      assert.doesNotMatch(html, /fleet-chips/);
+      assert.match(html, /data-testid="fleet-create-btn"/);
+      assert.match(html, /data-testid="fleet-import-btn"/);
+      assert.doesNotMatch(html, /Legacy list|data-tno-step|tno-add-entity-card|fleet-add-card|实体表/);
     }
     const legacy = renderToStaticMarkup(element(TooltipProvider, {}, element(ui.TnoProductionRail,
       {...props, fleetContent: null, productionContent: element(ui.GenericProductionLines, {project, current, catalog})})));
@@ -180,12 +196,14 @@ if (process.env.PLAYWRIGHT_CORE_PATH) test("mounted 300px fleet, live drawing, h
           const [collapsed, setCollapsed] = useState(false);
           const record = value => window.actions.push(value);
           const fleetContent = h(FleetRail, {...fixture, selectedId: "first", disabled, onSelect: record,
+            onEnterCases: id => { record("enter:" + id); onRailTabChange("cases"); },
             onClone: actions ? () => record("clone") : undefined, onOpenFile: actions ? () => record("open") : undefined,
-            sessionSummaries: {first: {current: fixture.current, badgeText: "+413 W"}},
-            activeOverview: h("div", {style: {height: 116}, onClick: () => record("live")}, "CAD"),
+            sessionSummaries: {first: {current: fixture.current, stale: false, expectedCount: 2,
+              envelopeRange: {cold: {total_w: -210, short_label: "低温"}, hot: {total_w: 413, short_label: "高温"}, count: 2}}},
             getBreakdown: item => item.key === "second" ? {title: "自定义分解", rows: [{label: "信号", value: "3 V"}]} : null});
           return h("div", {className: "workflow-workbench", style: {display: "flex", height: "100vh"}},
             h(TnoProductionRail, {fleetContent, railTab, onRailTabChange, collapsed, onToggle: () => setCollapsed(!collapsed),
+              activeTitle: "样本 A",
               current: fixture.current, cases: [fixture.current], casesContent: h("input", {"aria-label": "测试工况"}),
               extremes: {hot: {scenario_id: "max"}, cold: {scenario_id: "min"}}, onChooseCase: record}));
         }
@@ -220,20 +238,24 @@ if (process.env.PLAYWRIGHT_CORE_PATH) test("mounted 300px fleet, live drawing, h
     assert.equal(await page.locator(".tno-cad-inset").first().evaluate(el => getComputedStyle(el).backgroundColor), "rgb(13, 34, 48)");
     await cards.first().hover();
     await hover.waitFor();
-    assert.match(await hover.innerText(), /12.5 V/);
-    assert.equal(await hover.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(20, 35, 41)");
-    await page.locator(".is-live").click();
+    assert.match(await hover.innerText(), /413 W/);
+    assert.equal(await hover.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
     await cards.nth(1).hover();
     await hover.filter({hasText: "自定义分解"}).waitFor();
     await cards.nth(1).locator(".tno-cad-inset").click();
-    await cards.last().locator("button").press("Enter");
+    assert.equal(await rail.getAttribute("data-workbench-page"), "detail");
+    await page.locator("[data-rail-back=lines]").click();
+    await cards.last().locator("button.tno-line-title").press("Enter");
+    assert.equal(await rail.getAttribute("data-workbench-page"), "detail");
+    await page.locator("[data-rail-back=lines]").click();
     await page.locator("[data-tno-extreme=cold]").click();
     await page.locator("[data-tno-extreme=hot]").click();
     await page.locator("[data-fleet-domain=test_group]").click();
     assert.equal(await cards.count(), 2);
     await search.fill("对比");
     assert.equal(await cards.count(), 1);
-    await page.locator("[data-rail-tab=cases]").click();
+    await cards.first().click();
+    assert.equal(await rail.getAttribute("data-workbench-page"), "detail");
     await page.getByLabel("测试工况").fill("kept");
     await toggle.click();
     assert.equal((await rail.boundingBox()).width, 36);
@@ -242,21 +264,15 @@ if (process.env.PLAYWRIGHT_CORE_PATH) test("mounted 300px fleet, live drawing, h
     assert.equal(await search.inputValue(), "对比");
     assert.equal(await page.getByLabel("测试工况").inputValue(), "kept");
     assert.equal(await page.locator("[data-fleet-domain=test_group]").getAttribute("aria-pressed"), "true");
-    for (const action of ["clone", "open"]) {
-      await page.getByTestId("fleet-add-card").click();
-      await page.locator("[data-fleet-action=" + action + "]").click();
-      await page.locator(".tno-add-popover").waitFor({state: "hidden"});
-    }
+    await page.getByTestId("fleet-create-btn").click();
+    await page.getByTestId("fleet-import-btn").click();
     await page.evaluate(() => window.mount(false, false));
-    await page.getByTestId("fleet-add-card").click();
-    assert.equal(await page.locator(".tno-add-popover").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
-    assert.equal(await page.locator("[data-fleet-action=clone]").isDisabled(), true);
-    assert.equal(await page.locator("[data-fleet-action=open]").isDisabled(), true);
-    await page.keyboard.press("Escape");
+    assert.equal(await page.getByTestId("fleet-create-btn").isDisabled(), true);
+    assert.equal(await page.getByTestId("fleet-import-btn").isDisabled(), true);
     await page.evaluate(() => window.mount(true, false));
     await page.locator("[data-fleet-item][data-disabled]").waitFor();
     await cards.first().locator(".tno-cad-inset").click();
-    assert.deepEqual(await page.evaluate(() => window.actions), ["live", "second", "variant", "min", "max", "clone", "open"]);
+    assert.deepEqual(await page.evaluate(() => window.actions), ["enter:second", "enter:variant", "min", "max", "enter:variant", "clone", "open"]);
     await page.locator("[data-fleet-domain='']").click();
     await search.fill("");
     await page.evaluate(() => {

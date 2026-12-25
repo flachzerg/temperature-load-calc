@@ -1,31 +1,35 @@
-import React from "react";
-import {ArrowDownToLine, ArrowUpToLine, Layers, ListTree, PanelLeftClose, PanelLeftOpen, Snowflake, Sun, ThermometerSun} from "lucide-react";
+import React, {useEffect, useRef} from "react";
+import {ArrowDownToLine, ArrowLeft, ArrowUpToLine, ChevronRight, Layers, ListTree, PanelLeftClose, PanelLeftOpen, Pencil, Snowflake, Sun, ThermometerSun} from "lucide-react";
 import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
-import {Tooltip, TooltipContent, TooltipTrigger} from "@/components/ui/tooltip";
+import {AppTooltip} from "../ui/AppTooltip";
 import {formatValue, formatWatts, measure} from "../../workflow/values";
+import {displayLabel} from "./fleetModel";
+
+/** Share the host's server-selected extrema with the embedded case list. */
+export const RailCaseContext = React.createContext({});
 
 /** Attach a keyboard-readable label and tooltip to an icon action. @param {object} props */
-function Shortcut({label, children, ...props}) {
-  return <Tooltip><TooltipTrigger asChild>
+function Shortcut({label, children, shortcut, ...props}) {
+  return <AppTooltip label={label} shortcut={shortcut}>
     <Button type="button" variant="ghost" size="icon-xs" aria-label={label} {...props}>{children}</Button>
-  </TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>;
+  </AppTooltip>;
 }
 
 /** Summarize the current scenario and jump to server or host supplied extremes. @param {object} props */
 function ActiveCase({current, view, generic, stale, busy, extremes, extremeLabels, onChooseCase, onRailTabChange}) {
   const metric = view?.metrics?.[0];
-  const name = current?.short_label || current?.label || current?.scenario_id || "工况";
+  const name = displayLabel(current?.short_label || current?.label || "当前工况");
   const rawVal = metric ? current?.[metric.key] : current?.total_w;
   const isLoad = (!metric || metric.unit === "W") && Number.isFinite(rawVal) && !current?.pending;
   const value = Number.isFinite(rawVal)
     ? (!metric || metric.unit === "W" ? formatWatts(rawVal) : formatValue(rawVal, 2) + (metric.unit ? " " + metric.unit : ""))
     : metric && current?.[metric.key] != null ? measure({...metric, value: current[metric.key]}) : "—";
   return <div className="tno-active-case" data-testid="tno-active-case-bar" data-stale={stale || undefined}>
-    <Button type="button" variant="ghost" size="xs" title={name} onClick={() => onRailTabChange?.("cases")}>
+    <Button type="button" variant="ghost" size="xs" aria-label={"查看工况 " + name} onClick={() => onRailTabChange?.("cases")}>
       <span>{name}</span><strong data-low={isLoad ? rawVal < 0 : undefined}>
         {current?.pending ? "待算" : (stale ? "上次 " : "") + value}
-      </strong>
+      </strong><ChevronRight aria-hidden="true"/>
     </Button>
     {Object.entries(extremes ?? {}).map(([id, item]) => {
       if (!item?.scenario_id) return null;
@@ -33,36 +37,64 @@ function ActiveCase({current, view, generic, stale, busy, extremes, extremeLabel
       const low = spec?.op === "min" || id.includes("cold");
       const Icon = generic ? (low ? ArrowDownToLine : ArrowUpToLine)
         : low ? Snowflake : id.includes("ground") ? Sun : ThermometerSun;
-      return <Shortcut key={id} label={extremeLabels?.[id] || spec?.label || item.label || id}
+      return <Shortcut key={id} label={displayLabel(extremeLabels?.[id] || spec?.label || item.label || (low ? "最冷极值" : "最热极值"))}
         data-tno-extreme={id} data-low={low} disabled={busy || (stale && generic)}
         onClick={() => onChooseCase?.(item.scenario_id)}><Icon/></Shortcut>;
     })}
   </div>;
 }
 
-/** Switch between two mounted panes while the host controls width, tab and active case. @param {object} props */
-export function TnoProductionRail({collapsed = false, onToggle, railTab = "lines", onRailTabChange, cases = [], current, view, generic,
-  stale, busy, onChooseCase, extremes, extremeLabels, fleetContent, casesContent, productionContent}) {
-  const primaryContent = fleetContent ?? productionContent;
-  const tabs = [["lines", "机型方案", Layers], ["cases", "工况", ListTree]];
-  const Toggle = collapsed ? PanelLeftOpen : PanelLeftClose;
-  return <aside className="workflow-case-list tno-rail" data-testid="tno-production-rail" data-collapsed={collapsed}
-    data-rail-mode={railTab} aria-label="机型方案与工况">
+/** Keep the fleet and case lists mounted so drilling down preserves filters, folds and scroll.
+ * @param {object} props @returns {React.JSX.Element} */
+export function TnoProductionRail({collapsed = false, onToggle, railTab = "lines", onRailTabChange, current, view, generic,
+  stale, busy, onChooseCase, extremes, extremeLabels, fleetContent, casesContent, productionContent,
+  fleetCount, activeTitle, activeId = fleetContent?.props?.selectedId, onEditAircraft = fleetContent?.props?.onEditAircraft,
+  showActiveCaseBar = true}) {
+  const detail = railTab === "cases";
+  const rail = useRef(null);
+  const previous = useRef(railTab);
+  const title = displayLabel(activeTitle || "当前机型");
+  const count = fleetCount ?? (fleetContent?.props?.presets?.length ?? 0) + Object.keys(fleetContent?.props?.files ?? {}).length;
+  useEffect(() => {
+    if (!collapsed && previous.current !== railTab && document.body === document.activeElement) {
+      const target = detail ? "[data-rail-back]" : "[data-fleet-item][data-active] .tno-line-title";
+      const control = rail.current?.querySelector(target) ?? rail.current?.querySelector(".tno-active-case button");
+      control?.focus({preventScroll: true});
+    }
+    previous.current = railTab;
+  }, [collapsed, railTab, detail]);
+  const toggle = <Shortcut shortcut="[" label={collapsed ? "展开左栏" : "收起左栏"} data-testid="toggle-case-rail"
+    aria-expanded={!collapsed} onClick={onToggle}>{collapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}</Shortcut>;
+  return <aside id="workflow-left-pane" ref={rail} className="workflow-case-list tno-rail" data-testid="tno-production-rail" data-collapsed={collapsed}
+    data-rail-mode={railTab} data-workbench-page={detail ? "detail" : "fleet"} aria-label="机型与工况">
     <div className="tno-rail-top">
-      <div className="tno-rail-tabs" role="group" aria-label="切换左栏">
-        {tabs.map(([id, label, Icon]) => collapsed
-          ? <Shortcut label={label} key={id} data-rail-tab={id} aria-pressed={railTab === id}
-            onClick={() => { onRailTabChange?.(id); onToggle?.(); }}><Icon/></Shortcut>
-          : <Button type="button" variant="ghost" size="xs" key={id} data-rail-tab={id} aria-pressed={railTab === id}
-            onClick={() => onRailTabChange?.(id)}>{label}
-            {id === "cases" && <Badge variant="outline">{cases.length}</Badge>}
-          </Button>)}
-      </div>
-      <Shortcut label={collapsed ? "展开工况栏" : "收起工况栏"} data-testid="toggle-case-rail"
-        aria-expanded={!collapsed} onClick={onToggle}><Toggle/></Shortcut>
+      {collapsed ? <>
+        {toggle}
+        <Shortcut label="机型" data-rail-tab="lines" aria-pressed={!detail}
+          onClick={() => { onRailTabChange?.("lines"); onToggle?.(); }}><Layers/></Shortcut>
+        <Shortcut label="当前工况" data-rail-tab="cases" aria-pressed={detail}
+          onClick={() => { onRailTabChange?.("cases"); onToggle?.(); }}><ListTree/></Shortcut>
+      </> : <>
+        {detail ? <>
+          <Button type="button" variant="ghost" size="xs" data-rail-back="lines"
+            onClick={() => onRailTabChange?.("lines")}><ArrowLeft/>机型</Button>
+          <AppTooltip label={title}><b className="tno-active-title">{title}</b></AppTooltip>
+          {onEditAircraft && <Shortcut label="编辑机型" data-rail-edit="active" disabled={busy || fleetContent?.props?.disabled}
+            onClick={() => onEditAircraft(activeId)}><Pencil/></Shortcut>}
+        </> : <>
+          <b>机型</b><Badge variant="outline">{count}</Badge>
+        </>}
+        {toggle}
+      </>}
     </div>
-    {!collapsed && railTab === "lines" && <ActiveCase {...{current, view, generic, stale, busy, onChooseCase, extremes, extremeLabels, onRailTabChange}}/>}
-    <div className="tno-lines-scroll" hidden={collapsed || railTab !== "lines"}>{primaryContent}</div>
-    <div className="tno-cases-pane" hidden={collapsed || railTab !== "cases"}>{casesContent}</div>
+    <div className="tno-fleet-pane" hidden={collapsed || detail}>
+      {!collapsed && !detail && showActiveCaseBar && <ActiveCase {...{current, view, generic, stale, busy, onChooseCase, extremes, extremeLabels, onRailTabChange}}/>}
+      <div className="tno-lines-scroll">{fleetContent ?? productionContent}</div>
+    </div>
+    <div className="tno-cases-pane" hidden={collapsed || !detail}>
+      <RailCaseContext.Provider value={{extremes, stale, visible: detail && !collapsed}}>
+        {casesContent}
+      </RailCaseContext.Provider>
+    </div>
   </aside>;
 }

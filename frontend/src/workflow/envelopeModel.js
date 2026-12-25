@@ -4,6 +4,14 @@ export const zAxes = {
   total_w: "整机热载荷 (W)", cockpit_w: "驾驶舱载荷 (W)",
   cabin_w: "客舱载荷 (W)", ua_total_w_k: "等效热导 UA (W/K)",
 };
+export const parametricZAxes = {
+  total_w: "整机热载荷 (W)",
+  wall_w: "外壁与框桁 (W)",
+  floor_bulkhead_w: "地板与隔板 (W)",
+  glazing_solar_w: "透明面与太阳 (W)",
+  internal_w: "内部热载荷 (W)",
+};
+export const allZAxes = {...zAxes, ...parametricZAxes};
 export const extremeLabels = {ground_hot: "地面制冷极值", air_hot: "空中制冷极值", cold_extreme: "冷天制热极值"};
 export const defaultCamera = {view: "3d", yaw: 39, pitch: 19, zoom: 1};
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -15,17 +23,38 @@ export function uaNumerator(row) {
   return parts.wall_w + parts.floor_w + parts.partition_w;
 }
 
-/** Keep unsolved inputs distinct, including a replacement reusing an old ID. @param {object[]} inputs @param {object[]} cases */
-export function joinScenarios(inputs, cases) {
+/** Keep unsolved inputs distinct, including a replacement reusing an old ID.
+ * Supports both legacy v2 handoff rows and v3 parametric cabin scenario rows.
+ * @param {object[]} inputs @param {object[]} cases @param {object[]|null} [priorInputs] */
+export function joinScenarios(inputs, cases, priorInputs = null) {
   if (!inputs) return cases;
   const byId = new Map(cases.map(row => [row.scenario_id, row]));
+  const priorById = priorInputs ? new Map(priorInputs.map(row => [row.id, JSON.stringify(row)])) : null;
   return inputs.map(input => {
     const match = byId.get(input.id);
-    const changed = !match || ["mode", "weather", "altitude_m", "ambient_c", "cabin_c", "mach", "cold"].some(key => {
-      const previous = key === "cabin_c" ? match.t_cabin_c ?? match.cabin_c : match[key];
-      return previous !== undefined && input[key] !== undefined && previous !== input[key];
-    });
-    return {...(changed ? {} : match), ...input, scenario_id: input.id, pending: changed};
+    const changed = !match || (priorById
+      ? priorById.get(input.id) !== JSON.stringify(input)
+      : ["mode", "weather", "altitude_m", "ambient_c", "cabin_c", "mach", "cold"].some(key => {
+        const previous = key === "cabin_c" ? match.t_cabin_c ?? match.cabin_c : match[key];
+        return previous !== undefined && input[key] !== undefined && previous !== input[key];
+      }));
+    const merged = {...(changed ? {} : match), ...input, scenario_id: input.id, pending: changed};
+    if (merged.mode == null) {
+      merged.mode = Number(merged.mach) > 0 || Number(merged.altitude_m) > 0 ? "flight" : "ground";
+    }
+    if (!Number.isFinite(merged.altitude_m)) merged.altitude_m = 0;
+    if (!Number.isFinite(merged.ambient_c)) {
+      if (Number.isFinite(merged.outer_temp_c)) merged.ambient_c = merged.outer_temp_c;
+      else if (Number.isFinite(merged.skin_c)) merged.ambient_c = merged.skin_c;
+    }
+    if (!Number.isFinite(merged.t_skin_c)) {
+      if (Number.isFinite(merged.outer_temp_c)) merged.t_skin_c = merged.outer_temp_c;
+      else if (Number.isFinite(merged.skin_c)) merged.t_skin_c = merged.skin_c;
+    }
+    if (!Number.isFinite(merged.cabin_c) && Number.isFinite(merged.t_cabin_c)) {
+      merged.cabin_c = merged.t_cabin_c;
+    }
+    return merged;
   });
 }
 
@@ -146,7 +175,7 @@ export function envelopeModel(rows, {x = "ambient_c", z = "total_w", robust = tr
   }
   const crosses = values.some(v => v <= 0) && values.some(v => v >= 0);
   return {bounds, points: [...points.values()], ...mesh(rows, points), unit: ua ? "W/K" : "W",
-    zero: crosses ? fraction(0, bounds[2]) : null, axes: [xAxes[x], "海拔高度 (m)", zAxes[z]]};
+    zero: crosses ? fraction(0, bounds[2]) : null, axes: [xAxes[x], "海拔高度 (m)", allZAxes[z] ?? zAxes[z] ?? z]};
 }
 
 /** Restrict interactive angles while allowing exact orthographic presets. @param {object} camera */

@@ -7,8 +7,10 @@ import {Badge} from "@/components/ui/badge";
 import {Separator} from "@/components/ui/separator";
 import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs";
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/components/ui/table";
-import {WorkflowSelect} from "../../workflow/Select";
 import {TraceDetail} from "../../workflow/Formula";
+import {displayLabel} from "../production/fleetModel";
+import {UnifiedCaseList} from "./UnifiedCaseList";
+import {safeCaseLabel} from "./normalizeCaseModel";
 import {formatValue, measure, records} from "../../workflow/values";
 import {Hint, SchemaForm} from "../forms/SchemaForm";
 import {EntityTable} from "../forms/EntityTable";
@@ -26,22 +28,15 @@ export function joinResults(inputs, prior, results) {
   });
 }
 
-/** Format only finite numeric metrics and leave categorical data as text. @param {unknown} value */
+/** Format only finite numeric metrics and preserve user/domain categorical values verbatim. @param {unknown} value */
 function display(value) {
-  return typeof value === "number" ? formatValue(value, 3) : String(value ?? "—");
+  return typeof value === "number" ? formatValue(value, 3) : String(value ?? "—").replace(/\u00b7/g, " ");
 }
 
-/** Select an operating point independently of its display name. @param {object} props */
-export function GenericCases({cases, current, collapsed, onChoose, onToggle, view, project, scenarioSetId, onSwitch, busy, blueprint, embedded = false}) {
-  const metric = view.metrics[0];
-  const list = !collapsed && <div className="case-scroll wb-case-list">
-    {project.scenario_sets.length > 1 && <WorkflowSelect value={scenarioSetId} disabled={busy} aria-label="工况集"
-      options={project.scenario_sets.map(set => ({value: set.id, label: set.name || set.id}))} onChange={onSwitch}/>}
-    {cases.map(row => <Button key={row.scenario_id} variant="ghost" data-case-id={row.scenario_id}
-      aria-pressed={row === current} onClick={() => onChoose(row.scenario_id)}>
-      <span>{display(row.label || row.scenario_id)}</span><b>{row.pending ? "待计算" : metric && display(row[metric.key]) + " " + metric.unit}</b>
-    </Button>)}
-  </div>;
+/** Preserve the standalone rail entry point while sharing the table renderer. @param {object} props */
+export function GenericCases(props) {
+  const {embedded = false, collapsed, onToggle, cases} = props;
+  const list = <UnifiedCaseList {...props} embedded={embedded}/>;
   if (embedded) return list;
   return <aside className="workflow-case-list" aria-label="工况记录">
     <header>{!collapsed && <><b>工况</b><Badge variant="secondary">{cases.length}</Badge></>}
@@ -50,7 +45,6 @@ export function GenericCases({cases, current, collapsed, onChoose, onToggle, vie
         {collapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}
       </Button>
     </header>
-    {!collapsed && blueprint && <div className="left-rail-blueprint">{blueprint}</div>}
     {list}
   </aside>;
 }
@@ -59,7 +53,7 @@ export function GenericCases({cases, current, collapsed, onChoose, onToggle, vie
 function Metrics({view, current, stale}) {
   return <div className="wb-metrics" data-stale={stale}>
     {view.metrics.map(({key, label, unit}) => <div key={key} data-metric={key}>
-      <small>{label}</small><strong>{display(current?.[key])} <small>{unit}</small></strong>
+      <small>{displayLabel(label)}</small><strong>{display(current?.[key])} <small>{unit}</small></strong>
     </div>)}
   </div>;
 }
@@ -70,7 +64,7 @@ function NodeTrace({trace, traceError, selectedNode}) {
   return <section id="workflow-formula-trace">
     <h3>{display(selectedNode.title || selectedNode.type)}</h3>
     {records(trace?.inputs).map((item, i) => <div className="wb-field" key={i}>
-      <span>{display(item.label || item.name)}</span><b>{measure(item)}</b>
+      <span>{display(item.label || item.name)}</span><b>{displayLabel(measure(item))}</b>
     </div>)}
     <TraceDetail trace={trace} error={traceError} pending={!trace && !traceError} formatText={display}/>
   </section>;
@@ -81,7 +75,7 @@ export function GenericDomainPanels({project, catalog, resolved, current, scenar
   editors = {}, tab, setTab, lastTab, trace, traceError, selectedNode, run}) {
   const view = catalog.view_projection;
   const custom = Object.keys(editors).filter(key => editors[key]);
-  const tabs = custom.length ? custom.map(key => [key, editorLabels[key] || key, editorIcons[key] || SlidersHorizontal])
+  const tabs = custom.length ? custom.map(key => [key, editorLabels[key] || displayLabel(key), editorIcons[key] || SlidersHorizontal])
     : [["params", "参数", SlidersHorizontal]];
   tabs.push(["trace", "公式追踪", BookOpen], ["breakdown", "结果", ChartNoAxesCombined]);
   const active = tabs.some(([id]) => id === tab) ? tab : tabs[0][0];
@@ -118,11 +112,11 @@ export function GenericDomainPanels({project, catalog, resolved, current, scenar
       })}
       <TabsContent value="trace" className="wb-tab-content"><NodeTrace {...{trace, traceError, selectedNode}}/></TabsContent>
       <TabsContent value="breakdown" className="wb-tab-content">
-        {view.case_columns.map(col => <div className="wb-field" key={col.key}>
-          <span>{col.label}</span><strong>{display(current?.[col.key])} {col.unit}</strong>
+        {view.case_columns.filter(col => col.key !== "scenario_id").map(col => <div className="wb-field" key={col.key}>
+          <span>{displayLabel(col.label)}</span><strong>{display(current?.[col.key])} {col.unit}</strong>
         </div>)}
-        {comparison && <section><h3>A/B</h3>{[comparison.strategy_a, comparison.strategy_b].map(method =>
-          <div className="wb-field" key={method.id}><span>{method.title}</span>
+        {comparison && <section><h3>方案对比</h3>{[comparison.strategy_a, comparison.strategy_b].map(method =>
+          <div className="wb-field" key={method.id}><span>{displayLabel(method.title)}</span>
             <strong>{display(method[view.metrics[0]?.key])} {view.metrics[0]?.unit}</strong></div>)}</section>}
       </TabsContent>
     </Tabs>}
@@ -130,25 +124,58 @@ export function GenericDomainPanels({project, catalog, resolved, current, scenar
 }
 
 /** Present all projected columns and server-selected extrema without local domain equations. @param {object} props */
-export function GenericEnvelope({cases, current, run, view, onPivot, onRecalculate, busy, stale}) {
+export function GenericEnvelope({navigation, actions, packPicker, hudInStage = false, cases, current, run, view, onPivot, onRecalculate, busy, stale}) {
   const extremes = run?.envelope_summary?.extremes;
-  return <section className="wb-envelope" data-testid="generic-envelope">
-    <header><h2>包线分析</h2><Button disabled={busy} onClick={onRecalculate}><Play/>重新计算包线</Button></header>
+  const columns = view.case_columns.filter(col => col.key !== "scenario_id");
+  const isNumericCol = col => Boolean(col.unit) || cases.some(row => typeof row?.[col.key] === "number");
+  return <section className="wb-envelope" data-testid="generic-envelope" data-hud={hudInStage ? "stage" : undefined}>
+    {hudInStage ? (
+      <div className="wb-envelope-toolbar">
+        {packPicker}
+        <span className="wb-envelope-count">{cases.length} 工况</span>
+        <Button size="sm" type="button" className="wb-recalc-btn" disabled={busy} onClick={onRecalculate}>
+          <Play size={14}/><span>重新计算包线</span>
+        </Button>
+      </div>
+    ) : (
+      <header className="workflow-envelope-controls">
+        {navigation ?? <h2>包线分析</h2>}
+        <div className="workflow-envelope-middle">{packPicker}
+          <Button size="sm" type="button" className="wb-recalc-btn" disabled={busy} onClick={onRecalculate}>
+            <Play size={14}/><span>重新计算包线</span>
+          </Button>
+        </div>
+        {actions}
+      </header>
+    )}
     <div className="wb-extremes">{view.extremes.map(item => {
       const row = extremes?.[item.id];
       if (!row) return null;
       const metric = view.metrics.find(m => m.key === item.key);
-      return <Card key={item.id}><CardContent>
-        <small>{item.label}</small><strong>{display(row[item.key])} {metric?.unit}</strong>
-        <Button variant="link" disabled={stale} onClick={() => onPivot(row.scenario_id)}>{display(row.label || row.scenario_id)}</Button>
+      return <Card key={item.id} className="wb-extreme-card"><CardContent className="wb-extreme-content">
+        <div className="wb-extreme-meta">
+          <small>{displayLabel(item.label)}</small>
+          <strong>{display(row[item.key])}<span>{metric?.unit}</span></strong>
+        </div>
+        <Button variant="ghost" size="sm" type="button" className="wb-extreme-pivot" disabled={stale}
+          onClick={() => onPivot(row.scenario_id)}>{safeCaseLabel(row)}</Button>
       </CardContent></Card>;
     })}</div>
-    <Table><TableHeader><TableRow><TableHead>工况</TableHead>
-      {view.case_columns.map(col => <TableHead key={col.key}>{col.label} {col.unit}</TableHead>)}
-    </TableRow></TableHeader>
-    <TableBody>{cases.map(row => <TableRow key={row.scenario_id} data-state={current === row ? "selected" : undefined}>
-      <TableCell><Button size="xs" variant="outline" onClick={() => onPivot(row.scenario_id)}>查看</Button></TableCell>
-      {view.case_columns.map(col => <TableCell key={col.key}>{display(row[col.key])}</TableCell>)}
-    </TableRow>)}</TableBody></Table>
+    <div className="wb-envelope-table-wrap">
+      <Table className="wb-envelope-table"><TableHeader><TableRow>
+        <TableHead className="wb-col-action">操作</TableHead>
+        {columns.map(col => <TableHead key={col.key} data-numeric={isNumericCol(col) || undefined}>
+          {displayLabel(col.label)}{col.unit ? " " + col.unit : ""}
+        </TableHead>)}
+      </TableRow></TableHeader>
+      <TableBody>{cases.map(row => <TableRow key={row.scenario_id} data-state={current === row ? "selected" : undefined}>
+        <TableCell className="wb-col-action">
+          <Button size="xs" variant="outline" type="button" className="wb-pivot-btn" onClick={() => onPivot(row.scenario_id)}>查看</Button>
+        </TableCell>
+        {columns.map(col => <TableCell key={col.key} data-numeric={isNumericCol(col) || undefined}>
+          {display(row[col.key])}
+        </TableCell>)}
+      </TableRow>)}</TableBody></Table>
+    </div>
   </section>;
 }

@@ -1,5 +1,7 @@
 import "./blueprint.css";
 import React, {useId} from "react";
+import {cleanDisplayLabel} from "./MathSymbol";
+import {AppTooltip} from "../workbench/ui/AppTooltip";
 
 /** Map signed, into-cabin-positive heat to the drawing palette. @param {number|null} heat */
 function flowTone(heat) {
@@ -21,6 +23,8 @@ function HeatPath({heat, x, y, length, angle = 0, muted = false}) {
 function MiniDrawing({type, heat}) {
   switch (type) {
     case "structure.skin_band":
+    case "parametric.wall":
+    case "bay.wall":
       return <>
         <path className="bp-metal" d="M7 4h3v24H7zM32 4h3v24h-3z"/>
         <path d="M10 5h13v22H10M10 12l7-7m-7 14L23 6M10 26l13-13m-7 14 7-7"/>
@@ -34,6 +38,7 @@ function MiniDrawing({type, heat}) {
         <HeatPath heat={heat} x={32} y={4} length={24} angle={90}/>
       </>;
     case "floor.solve":
+    case "parametric.floor_bulkhead":
     case "floor.boundary":
     case "floor.fin_geometry":
     case "branch.floor_gate":
@@ -43,6 +48,7 @@ function MiniDrawing({type, heat}) {
         <HeatPath heat={heat} x={31} y={28} length={24} angle={-90}/>
       </>;
     case "glazing.solve":
+    case "parametric.glazing_solar":
     case "glazing.inventory":
       return <>
         <path className="bp-glass" d="M18 4h3l-4 24h-3zM27 4h3l-4 24h-3z"/>
@@ -56,12 +62,15 @@ function MiniDrawing({type, heat}) {
         <HeatPath heat={heat} x={4} y={16} length={36}/>
       </>;
     case "environment.skin_solar":
+    case "parametric.boundary":
+    case "bay.scenario":
       return <>
         <circle cx="30" cy="9" r="4"/>
         <path d="M30 2v1m-7 6h1m12 0h2m-8 6v2m-5-13 1 1m8 8 1 1m0-10-1 1m-8 8-1 1M4 9h14l-3-3m3 3-3 3M4 15h9M4 21q13-4 36 0M4 24q13-4 36 0"/>
         <HeatPath heat={heat} x={21} y={12} length={16} angle={90}/>
       </>;
     case "geometry.layout":
+    case "parametric.geometry":
     case "surface.inventory":
     case "surface.net_area":
     case "structure.band_map":
@@ -84,9 +93,13 @@ function MiniSymbol({type}) {
     case "loads.personnel":
       return <><circle cx="15" cy="9" r="4"/><path d="M6 26v-4a9 7 0 0 1 18 0v4zM23 7q5 3 0 6m2-9q7 6 0 12"/></>;
     case "loads.equipment":
+    case "bay.power":
       return <path d="M7 6h19v20H7zM12 3v3m5-3v3m5-3v3M12 26v3m5-3v3m5-3v3M18 9l-6 8h5l-2 6 7-9h-6z"/>;
     case "loads.structure":
     case "loads.total_balance":
+    case "parametric.balance":
+    case "thermal.parametric":
+    case "bay.balance":
       return <><path d="M4 6h6l7 10-7 10H4M4 16h13m10 0h2"/><circle cx="22" cy="16" r="5"/><path d="M19 16h6m-3-3v6"/></>;
     case "loads.ua":
       return <path d="M5 23a11 11 0 1 1 22 0H5zM16 19l6-8m-6-3v3m-8 1 2 2m-4 4h3m14 0h3"/>;
@@ -153,9 +166,9 @@ function SkinSection({section: s}) {
     <rect x={lining} y="30" width="7" height="50" className="bp-metal"/>
     <rect x="113" y="24" width={nominal * scale} height="62" className="bp-nominal"/>
     <path className="bp-dim" d={`M113 89v8m0-4H${extent}m0-4v8M81 20l11 4h21`}/>
-    <text x="10" y="46">外蒙皮 T_skin</text>
+    <text x="10" y="46">外蒙皮 T skin</text>
     <text x="10" y="65" className="bp-value">{number(s.skin_temperature_c)} °C</text>
-    <text x="390" y="46" textAnchor="end">内衬 T_cabin</text>
+    <text x="390" y="46" textAnchor="end">内衬 T cabin</text>
     <text x="390" y="65" textAnchor="end" className="bp-value">{number(s.cabin_temperature_c)} °C</text>
     <HeatPath heat={s.heat_w} x={97} y={55} length={206}/>
     <text x="10" y="110">净空 {mm(clearance)}</text>
@@ -168,7 +181,7 @@ function FloorSection({section: s}) {
   const excluded = s.fin_included === false;
   const fin = Array.isArray(s.paths) && s.paths.find(path => path.id === "fin");
   return <>
-    <text x="10" y="15">T_cabin {number(s.cabin_c)} °C</text>
+    <text x="10" y="15">T cabin {number(s.cabin_c)} °C</text>
     <Watts x={390} y={15} label="地板热流" heat={s.floor_heat_w}/>
     <path className="bp-metal" d="M11 24H389v6H11zM11 55H389v4H11zM11 84H389v5H11z"/>
     <path className="bp-metal" d="M77 30h8v16h12v5H65v-5h12z"/>
@@ -176,11 +189,11 @@ function FloorSection({section: s}) {
     <text x="20" y="45">梁</text>
     <HeatPath heat={excluded ? null : fin?.heat_w ?? s.floor_heat_w} x={81} y={50} length={29} angle={-90} muted={excluded}/>
     {[43, 72].map((y, i) => <g key={y} transform={`translate(0 ${y})`}>
-      <text x="202" y="4" textAnchor="middle">{i === 0 ? "上" : "下"}空腔  对流 / 辐射</text>
+      <text x="202" y="4" textAnchor="middle">{i === 0 ? "上" : "下"}空腔  对流与辐射</text>
       <path className="bp-dim" d="M276 4a7 7 0 1 1 10 1m-4-1 4 1 1-4M301 8q-5-4 0-8t0-8m7 16q-5-4 0-8t0-8"/>
     </g>)}
     <HeatPath heat={s.floor_heat_w} x={355} y={93} length={74} angle={-90}/>
-    <text x="10" y="109">T_amb {number(s.ambient_c)} °C</text>
+    <text x="10" y="109">T amb {number(s.ambient_c)} °C</text>
     {excluded ? <text x="390" y="109" textAnchor="end" className="bp-note">肋片热流未计入</text>
       : fin ? <Watts x={390} y={109} label="肋片热流" heat={fin.heat_w}/>
         : <text x="390" y="109" textAnchor="end">计入肋片热流</text>}
@@ -191,20 +204,20 @@ function FloorSection({section: s}) {
 function GlazingSection({section: s}) {
   const angles = s.direction;
   const direction = s.strategy_id === "side_independent" ? "两舱独立入射"
-    : Array.isArray(angles) ? `方位 ${number(angles[0])}° / 高度 ${number(angles[1])}°` : "入射方向待定";
+    : Array.isArray(angles) ? `方位 ${number(angles[0])}°  高度 ${number(angles[1])}°` : "入射方向待定";
   return <>
-    <text x="10" y="15">q_solar {number(s.q_solar_w_m2)} W/m²</text>
+    <text x="10" y="15">q solar {number(s.q_solar_w_m2)} W/m²</text>
     <text x="390" y="15" textAnchor="end">有效面积 {number(s.solar_effective_area_m2, 4)} m²</text>
     <path className="bp-glass" d="M173 23h10v70h-10zM198 23h10v70h-10zM223 23h10v70h-10z"/>
     <path className="bp-dim" d="M173 23h60m-60 70h60M174 35l8-8m17 8 8-8m17 8 8-8M174 89l8-8m17 8 8-8m17 8 8-8"/>
     <path className="bp-ray" d="M19 25l154 17-8-5m8 5-9 3M19 36l154 17-8-5m8 5-9 3"/>
     <HeatPath heat={s.solar_heat_w} x={174} y={42} length={81} angle={6}/>
-    <Watts x={390} y={48} label="Φ_sol" heat={s.solar_heat_w}/>
-    <text x="10" y="79">T_skin {number(s.skin_temperature_c)} °C</text>
+    <Watts x={390} y={48} label="Φ sol" heat={s.solar_heat_w}/>
+    <text x="10" y="79">T skin {number(s.skin_temperature_c)} °C</text>
     <HeatPath heat={s.glazing_heat_w} x={144} y={75} length={111}/>
-    <text x="390" y="79" textAnchor="end">T_cabin {number(s.cabin_temperature_c)} °C</text>
+    <text x="390" y="79" textAnchor="end">T cabin {number(s.cabin_temperature_c)} °C</text>
     <text x="10" y="110">{direction}</text>
-    <Watts x={390} y={110} label="Φ_glaze" heat={s.glazing_heat_w}/>
+    <Watts x={390} y={110} label="Φ glaze" heat={s.glazing_heat_w}/>
   </>;
 }
 
@@ -233,12 +246,12 @@ export function BlueprintSection({node, trace, strategies, pending}) {
   const s = hasSection(node.type, trace?.section) ? trace.section : null;
   const slot = node.strategy_slots?.find(item => item.interface_id === slotId);
   const strategyId = s?.strategy_id ?? strategies?.[slotId] ?? slot?.default_strategy_id;
-  const strategy = slot?.strategies?.find(item => item.id === strategyId)?.title || strategyId;
+  const strategy = cleanDisplayLabel(slot?.strategies?.find(item => item.id === strategyId)?.title || strategyId);
   const caption = s && Drawing === SkinSection
-    ? `段 ${s.segment_id} | ${s.band_label || s.band_id}` : title;
+    ? `段 ${s.segment_id}  ${cleanDisplayLabel(s.band_label || s.band_id)}` : title;
   return <details className="blueprint-section" data-section={node.type} open>
     <summary><strong>{Drawing === SkinSection && s ? "代表分带 " : ""}{caption}</strong>
-      {s && <span title={strategy}>{strategy}</span>}</summary>
+      {s && <AppTooltip label={strategy} side="top"><span>{strategy}</span></AppTooltip>}</summary>
     <div className="bp-sheet" aria-busy={!!pending}>
       {s ? <svg viewBox="0 0 400 116" role="img" aria-label={`${caption} 工程剖面`}>
         <Drawing section={s}/>

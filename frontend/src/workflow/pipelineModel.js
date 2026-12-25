@@ -19,39 +19,39 @@ const PARTS = {
 
 // Each tuple describes a physical step, its drawing parts and, where needed, the exact output.
 const CORE = [
-  {stage: 1, id: "mod_boundary", title: "边界与工况", primary: "environment.skin_solar", steps: [
-    ["scenario.resolve", "工况解析", PARTS.solver],
-    ["environment.skin_solar", "蒙皮温度与太阳辐照", ["skin", "solar"]],
-  ]},
-  {stage: 2, id: "mod_geometry", title: "舱段与净面积", primary: "surface.net_area", steps: [
+  {stage: 1, id: "mod_geometry", title: "飞机本体与几何闭合", primary: "surface.net_area", steps: [
     ["geometry.layout", "舱段布局", PARTS.segments],
     ["surface.inventory", "蒙皮与透明面面积", ["skin", ...WINDOWS]],
     ["geometry.frame_stringer", "逐框与长桁几何", PARTS.frames],
     ["surface.net_area", "净蒙皮面积", ["skin", "ribs"]],
   ]},
-  {stage: 3, id: "mod_wall", title: "围护壁面与框桁", primary: "structure.skin_band", steps: [
+  {stage: 1, id: "mod_boundary", title: "环境工况与边界推导", primary: "environment.skin_solar", steps: [
+    ["scenario.resolve", "工况解析", PARTS.solver],
+    ["environment.skin_solar", "蒙皮温度与太阳辐照", ["skin", "solar"]],
+  ]},
+  {stage: 2, id: "mod_wall", title: "围护壁面与框桁", primary: "structure.skin_band", steps: [
     ["boundary.materials", "物性与边界", PARTS.wall],
     ["structure.band_map", "结构分带", PARTS.wall],
     ["structure.skin_band", "净蒙皮分带", PARTS.wall],
     ["structure.fin_region", "框桁肋片", PARTS.frames],
   ]},
-  {stage: 3, id: "mod_floor_endwall", title: "气密地板与端隔板", primary: "floor.solve", steps: [
+  {stage: 2, id: "mod_floor_endwall", title: "气密地板与隔板", primary: "floor.solve", steps: [
     ["branch.floor_gate", "气密地板判定", PARTS.floor],
     ["floor.boundary", "地板边界", PARTS.floor],
     ["floor.fin_geometry", "地板肋片几何", PARTS.floor],
     ["floor.solve", "双空腔地板", PARTS.floor],
     ["partition.endwall", "端隔板", PARTS.bulkheads],
   ]},
-  {stage: 3, id: "mod_glazing_solar", title: "透明面与太阳辐射", primary: "glazing.solve", steps: [
+  {stage: 2, id: "mod_glazing_solar", title: "透明面与太阳辐射", primary: "glazing.solve", steps: [
     ["glazing.inventory", "透明面输入", WINDOWS],
     ["glazing.solve", "透明面导热", WINDOWS, "glazing_heat"],
     ["glazing.solve", "太阳辐射透射", PARTS.glazing_optical, "solar_heat"],
   ]},
-  {stage: 3, id: "mod_internal", title: "舱内人员与设备", primary: "loads.personnel", steps: [
+  {stage: 2, id: "mod_internal", title: "舱内人员与设备", primary: "loads.personnel", steps: [
     ["loads.personnel", "人员显热", PARTS.personnel],
     ["loads.equipment", "电子设备", PARTS.equipment],
   ]},
-  {stage: 4, id: "mod_balance", title: "分舱热平衡与 UA", primary: "loads.total_balance", steps: [
+  {stage: 3, id: "mod_balance", title: "分舱热平衡与 UA", primary: "loads.total_balance", steps: [
     ["loads.structure", "结构热载荷汇总", ["skin", "ribs", "floor", ...PARTS.bulkheads, ...WINDOWS]],
     ["loads.total_balance", "总热平衡", PARTS.solver],
     ["loads.ua", "逐工况等效热导", PARTS.solver],
@@ -137,9 +137,9 @@ export function projectModules(workflow, catalog) {
   for (const node of extra) {
     const title = branchTitle({...specs.get(node.type), ...node});
     const step = {title, type: node.type, nodeId: node.id, port: "", available: true, parts: blueprintPartsForNode(node.type)};
-    modules.push({id: "branch:" + node.id, title, stage: 3, dynamic: true, nodeId: node.id, nodeIds: [node.id], steps: [step]});
+    modules.push({id: "branch:" + node.id, title, stage: 2, dynamic: true, nodeId: node.id, nodeIds: [node.id], steps: [step]});
   }
-  return ["边界与工况", "舱段与净面积", "并行热载荷模块组", "分舱热平衡与 UA"].map((title, i) =>
+  return ["飞机本体与环境工况", "并行热载荷模块组", "分舱热平衡与 UA"].map((title, i) =>
     ({stage: i + 1, title, modules: modules.filter(m => m.stage === i + 1)}));
 }
 
@@ -172,7 +172,7 @@ const SOURCE_MODULE = {skin_band: "mod_wall", frame_stringer: "mod_wall", floor:
 export function moduleContributions(caseResult, workflow) {
   const rows = caseResult?.sankey?.sources;
   const result = {}, dynamic = new Map();
-  for (const module of projectModules(workflow)[2].modules) {
+  for (const module of projectModules(workflow)[1].modules) {
     if (module.dynamic) dynamic.set(module.nodeId, module.id);
     const type = module.steps[0].type;
     if (type === "transform.temperature_bias" || type === "transform.heat_scale") {
@@ -212,7 +212,7 @@ function pluginInputs(draft, spec) {
       for (const port of node.outputs ?? []) {
         const from = node.id + "." + port.name;
         if (portsFor(draft, {...spec, inputs: [input]}, {from})) {
-          sources.push({from, label: branchTitle(node) + " / " + port.name + " (" + port.unit + ")"});
+          sources.push({from, label: branchTitle(node) + " " + port.name.replaceAll("_", " ") + " (" + port.unit + ")"});
         }
       }
     }

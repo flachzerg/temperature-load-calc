@@ -1,12 +1,12 @@
 /** Resolve catalog and file identities independently of the host's draft keys. */
-import {measure} from "../../workflow/values.js";
+import {formatValue} from "../../workflow/values.js";
 
 /** Prefer opened documents over their source manifests. @param {object[]} presets @param {object} files */
 export function fleetItems(presets, files) {
   const opened = Object.entries(files).map(([key, file]) => {
     const preset = file.preset ?? file;
     const project = file.project ?? preset.default_project;
-    const title = file.label || file.title || project?.name || preset.title || key;
+    const title = file.label || file.title || project?.name || preset.title || "本地工程";
     const version = project?.schema_version ?? file.schema_version ?? preset.schema_version;
     return {...preset, ...file, key, sessionKey: file.key, default_project: project,
       title: version != null ? title.replace(/\s*\|\s*v\d+$/i, "") : title,
@@ -21,7 +21,7 @@ export function fleetDomains(items) {
   const domains = new Map();
   for (const item of items) {
     const id = item.domain_id;
-    if (id) domains.set(id, item.domain_title || item.domain_label || domains.get(id) || id.replaceAll("_", " "));
+    if (id) domains.set(id, displayLabel(item.domain_title || item.domain_label || domains.get(id) || id));
   }
   return domains;
 }
@@ -35,49 +35,70 @@ export function filterFleet(items, domains, filter, query) {
       .join(" ").toLowerCase().includes(needle));
 }
 
-/** Count actual graph nodes, declared tables and scenarios across all sets. @param {object} item */
-export function fleetTopology(item) {
-  const project = item.default_project ?? item;
-  const nodes = project.workflow?.nodes ?? item.workflow?.nodes ?? item.node_catalog;
-  const tables = item.entity_schemas ?? project.entity_schemas;
-  const model = project.model ?? item.model;
-  const sets = project.scenario_sets ?? item.scenario_sets;
-  const cases = sets?.reduce((count, set) => count + (set.scenarios?.length ?? 0), 0)
-    ?? project.scenarios?.length ?? item.scenarios?.length ?? item.case_count;
+/** Keep internal field separators out of display text. @param {unknown} text @returns {string} */
+export function displayLabel(text) {
+  return String(text ?? "").replace(/[_\u00b7|~]+|\s+\/\s+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Count the default package only, even if other packages are available.
+ * @param {object} item @returns {number|undefined} */
+export function defaultCaseCount(item) {
+  const project = item.project ?? item.default_project ?? item;
+  const sets = project.scenario_sets ?? item.scenario_sets ?? [];
+  const id = project.default_scenario_set_id ?? item.default_scenario_set_id;
+  const pack = sets.find(set => set.id === id) ?? sets[0];
+  return pack?.scenarios?.length ?? project.scenarios?.length ?? item.scenarios?.length ?? item.case_count;
+}
+
+/** Read physical collections from the document without depending on a preset or graph.
+ * @param {object} item @returns {string[]} */
+export function fleetSpecs(item) {
+  const model = (item.project ?? item.default_project ?? item).model ?? {};
+  const count = defaultCaseCount(item);
   return [
-    {label: "节点", value: nodes?.length ?? item.node_count},
-    {label: "实体表", value: tables?.length ?? item.entity_table_count ?? (model && Object.values(model).filter(Array.isArray).length)},
-    {label: "工况", value: cases},
-  ].filter(row => row.value != null);
+    Array.isArray(model.devices) && model.devices.length + " 台设备",
+    Array.isArray(model.layers) && model.layers.length + " 层壁面",
+    count != null && count + " 工况",
+  ].filter(Boolean);
 }
 
-/** Color signed readings by direction, retaining a neutral treatment for missing data. @param {unknown} value */
-export function readingTone(value) {
-  if (value == null || value === "") return "neutral";
-  if (/^[-−]/.test(String(value).trim())) return "cyan";
-  return /^\+?\d/.test(String(value).trim()) ? "amber" : "emerald";
+/** Project a complete pair of envelope extrema, never a single selected reading.
+ * @param {object} [summary] @param {number} [expectedCount] @returns {object} */
+export function fleetEnvelope(summary, expectedCount) {
+  const range = summary?.envelopeRange;
+  const expected = summary?.expectedCount ?? expectedCount;
+  if (!Number.isFinite(range?.cold?.total_w) || !Number.isFinite(range?.hot?.total_w)) {
+    return {state: "empty", expected};
+  }
+  return {
+    state: summary.stale ? "stale" : "current",
+    count: range.count,
+    rows: [range.cold, range.hot].map((row, index) => ({
+      label: index ? "最热" : "最冷", tone: index ? "amber" : "cyan",
+      detail: displayLabel(row.short_label || row.label),
+      value: (row.total_w < 0 ? "−" : "+") + formatValue(Math.abs(row.total_w) / 1000, 2) + " kW",
+    })),
+  };
 }
 
-/** Show only the share of declared readings present in a fresh result. @param {object[]} metrics @param {object} [summary] */
-export function metricCoverage(metrics, summary) {
-  if (!summary?.current || summary.stale || summary.current.pending) return 0;
-  if (!metrics.length) return 1;
-  return metrics.filter(({key}) => summary.current[key] != null && summary.current[key] !== "").length / metrics.length;
-}
-
-/** Use only manifest measurements or document counts, never inferred contributions.
- * @param {object} item @param {object} [summary] @param {object[]} [topology] */
-export function fleetBreakdown(item, summary, topology = fleetTopology(item)) {
-  const title = item.title || item.label || item.key;
-  const current = summary?.current;
-  if (!current) return {title, subtitle: "模型结构", rows: topology};
-  const rows = (item.view_projection?.metrics ?? []).map(metric => {
-    const raw = current[metric.key];
-    const signed = metric.unit === "W" && raw > 0 ? "+" : "";
-    return {label: metric.label || metric.key, value: signed + measure({...metric, value: raw}), tone: readingTone(raw)};
-  });
-  const status = current.pending ? "待计算" : summary.stale ? "待重算" : current.status || summary.status || "已计算";
-  return {title, subtitle: current.short_label || current.label || current.scenario_id,
-    headline: summary.badgeText, headlineTone: readingTone(summary.badgeText), rows,
-    footer: {label: "状态", value: status, tone: current.pending || summary.stale ? "amber" : "emerald"}};
+/** Describe the wall and installed nameplate power independently of the selected case.
+ * @param {object} item @param {object} [summary] @returns {object} */
+export function fleetBreakdown(item, summary) {
+  const model = (item.project ?? item.default_project ?? item).model ?? {};
+  const {devices, layers, area_m2: area} = model;
+  const count = defaultCaseCount(item);
+  const rows = [];
+  if (Number.isFinite(area)) rows.push({label: "壁面面积", value: formatValue(area, 3) + " m²"});
+  if (Array.isArray(layers)) rows.push({label: "壁面分层", value: layers.length + " 层"});
+  if (Array.isArray(devices)) {
+    const rated = devices.length && devices.every(device => Number.isFinite(device.power_w))
+      ? devices.reduce((sum, device) => sum + device.power_w, 0) : undefined;
+    rows.push({label: "内部设备", value: devices.length + " 台"});
+    if (rated != null) rows.push({label: "额定功率", value: formatValue(rated, 2) + " W"});
+  }
+  if (count != null) rows.push({label: "默认工况", value: count + " 个"});
+  return {
+    title: displayLabel(item.title || item.label || model.name || "机型方案"),
+    rows, envelope: fleetEnvelope(summary, count),
+  };
 }
