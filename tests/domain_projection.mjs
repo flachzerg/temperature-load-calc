@@ -41,15 +41,15 @@ const server = await createServer({root,configFile:false,resolve:{alias:{"@":roo
 const label = "B4 / B26 / n12";
 try {
   const {GenericCases,GenericEnvelope} = await server.ssrLoadModule("/src/workbench/views/GenericDomainPanels.jsx");
+  const {TooltipProvider} = await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
   const props = {project:bay.default_project,cases:[{scenario_id:"item",label,code:label}],
     view:{metrics:[],extremes:[],case_columns:[{key:"code",label:"Code"}]}};
   for (const panel of [GenericCases, GenericEnvelope]) {
-    const html = renderToStaticMarkup(createElement(panel,props));
+    const html = renderToStaticMarkup(createElement(TooltipProvider,null,createElement(panel,props)));
     assert.ok(html.includes(label),panel.name);
     assert.doesNotMatch(html,/隔板/);
   }
   const {StrategySection} = await server.ssrLoadModule("/src/workflow/strategy/StrategySection.jsx");
-  const {TooltipProvider} = await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
   const shared = {name:"size",label:"Size",binding:{scope:"model",field:"size"}};
   const alternate = {...shared,binding:{scope:"workflow_solver",field:"size"}};
   const section = createElement(StrategySection,{slot:{interface_id:"config",label,strategies:[
@@ -97,6 +97,7 @@ async function checkProjectHistory(url) {
       if (preset) await page.locator('.workflow-workbench[data-active="true"] #status:is([data-state="ok"],[data-state="dirty"])').waitFor();
     }
     await choose(cabin);
+    await page.getByTestId("header-active-case").click();
     const rail = page.getByTestId("aircraft-blueprint");
     const model = cabin.default_project.model;
     const axis = [...model.frames].sort((a,b) => a.order-b.order);
@@ -135,24 +136,29 @@ async function checkProjectHistory(url) {
     await choose(bay);
     assert.equal(await undo.isDisabled(),true);
     await choose(cabin);
+    await page.locator('[data-entity-editor="geometry"]').click();
     assert.equal(await name.inputValue(),edited);
     assert.equal(await page.locator(".workflow-workbench #status").getAttribute("data-state"),"dirty");
     await undo.click();
     assert.equal(await name.inputValue(),original);
     await choose(bay);
     await choose(cabin);
+    await page.locator('[data-entity-editor="geometry"]').click();
     await toolbar.getByRole("button",{name:"重做",exact:true}).click();
     assert.equal(await name.inputValue(),edited);
     await choose(null);
     await page.locator('[data-testid="project-switcher"][data-value="v1"]').waitFor();
     await choose(cabin);
+    await page.locator('[data-entity-editor="geometry"]').click();
     assert.equal(await name.inputValue(),edited);
     await page.locator("#project-file").setInputFiles({name:"sample.json",mimeType:"application/json",
       buffer:Buffer.from(JSON.stringify(cabin.default_project))});
     await page.waitForFunction(value => document.querySelector('[data-testid="project-switcher"]').dataset.value !== value,
       [cabin.domain_id,cabin.workflow_id,cabin.version,cabin.id].join("/"));
+    await page.locator('[data-entity-editor="geometry"]').click();
     assert.equal(await name.inputValue(),original);
     await choose(cabin);
+    await page.locator('[data-entity-editor="geometry"]').click();
     assert.equal(await name.inputValue(),edited);
     assert.deepEqual(errors,[]);
     console.log("CAD positions and clicks, wall preview, project draft, undo, redo, classic switch and open-file isolation passed");

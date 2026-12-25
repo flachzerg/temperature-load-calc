@@ -145,6 +145,8 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
   const server = await createServer({...config,server:{middlewareMode:true,watch:null,hmr:false}});
   try {
     const {registerThermalCabinUI} = await server.ssrLoadModule("/src/domains/thermal_cabin/index.js");
+    const {TooltipProvider} = await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
+    const render = node => renderToStaticMarkup(React.createElement(TooltipProvider, null, node));
     let plugin;
     registerThermalCabinUI((id, ui) => { assert.equal(id,"thermal_cabin"); plugin=ui; });
     assert.deepEqual(Object.keys(plugin.entityEditors).sort(),["floor","geometry","layer_stack"]);
@@ -152,34 +154,23 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
     const current = {final_totals:{by_segment:{s:-123},by_zone:{q:-127}}};
     const item = {title:"试验机",default_project:{...project,scenario_sets:[{scenarios:[{},{}]}]}};
     assert.equal(typeof plugin.catalogBreakdown,"function");
+    assert.equal(typeof plugin.catalogSpecChips,"function");
+    assert.deepEqual(plugin.catalogSpecChips(item),["3 框","1 舱段","2 工况"]);
     const summary = plugin.catalogBreakdown(item);
-    assert.deepEqual(summary.rows.map(row => row.value),["3 框","1.5 m","1 舱段","1 温区","0 层栈","2 工况"]);
-    assert.doesNotMatch(JSON.stringify(summary),/ W/);
+    assert.deepEqual(summary.rows.map(row => row.value),["3 框","1.5 m","1 个","1 段","2 个","1 组","有"]);
+    assert.equal(summary.title,"试验机");
+    assert.equal(summary.envelope.state,"empty");
+    assert.equal(summary.envelope.expected,2);
     assert.deepEqual(plugin.catalogBreakdown(item,{current:{pending:true}}),summary);
-    const sources = ["skin_band","frame_stringer","floor","endwall","glazing","solar","personnel"]
-      .map((id,i) => ({id,total_w:i+1}));
-    const handoff = plugin.catalogBreakdown({default_project:{aircraft:{}}},{stale:true,current:{
-      total_w:36,sankey:{sources},equipment_applied_w:8,cockpit_w:10,cabin_w:26,ua_total_w_k:0.25}});
-    assert.deepEqual(handoff.rows.map(row => row.value),["+3 W","+7 W","+11 W","+15 W","+10 W","+26 W"]);
-    assert.equal(handoff.headline,"+36 W");
-    assert.match(handoff.subtitle,/上次/);
-    assert.equal(handoff.footer.value,"0.25 W/K");
-    const parametric = plugin.catalogBreakdown(item,{current:{...current,total_w:-127,wall_w:-123,
-      floor_bulkhead_w:0,glazing_solar_w:-4}});
-    assert.deepEqual(parametric.rows.map(row => row.value),["−123 W","+0 W","−4 W","−127 W"]);
-    assert.equal(parametric.rows.at(-1).label,"热区");
-    const older = plugin.catalogBreakdown(item,{current:{...current,applied_contributions:[
-      {kind:"floor",heat_w:1},{kind:"bulkhead",heat_w:-2},{kind:"window",heat_w:-3}]}});
-    assert.deepEqual(older.rows.map(row => row.value),["−123 W","−1 W","−3 W","−127 W"]);
-    assert.equal(older.headline,"−127 W");
-    const zones = ["驾驶舱","客舱","前货舱","后货舱"].map((name,id) => ({id:"z"+id,name}));
-    const multiZone = plugin.catalogBreakdown({default_project:{model:{...model,zones}}},{current:{
-      final_totals:{by_zone:{z0:20,z1:2,z2:-3,z3:4},by_segment:{s:20}},
-      physical_outputs:{floors_by_id:{f:{status:"solved",heat_w:2}},partitions_by_id:{p:{heat_w:5,contributions:{z0:-5,z1:5}}},
-        windows_by_id:{w:{heat_w:1,solar_w:2}}}}});
-    assert.equal(multiZone.headline,"+23 W");
-    assert.deepEqual(multiZone.rows.slice(0,3).map(row => row.value),["+20 W","+2 W","+1 W"]);
-    assert.deepEqual(multiZone.rows.slice(3).map(row => row.label),zones.map(z => z.name));
+    const live = plugin.catalogBreakdown({default_project:{aircraft:{frame_range:{first:4,last:26}}}},{
+      stale:false,
+      expectedCount:82,
+      envelopeRange:{cold:{total_w:-6542,short_label:"空中冷天"},hot:{total_w:6947,short_label:"地面热天"},count:82},
+    });
+    assert.equal(live.envelope.state,"current");
+    assert.equal(live.envelope.rows[0].tone,"cyan");
+    assert.equal(live.envelope.rows[1].tone,"amber");
+    assert.equal(plugin.catalogBreakdown(item,{stale:true,envelopeRange:{cold:{total_w:-127,short_label:"冷"},hot:{total_w:20,short_label:"热"},count:2}}).envelope.state,"stale");
     const legacy = {default_project:{aircraft:{frame_range:{first:4,last:26},
       segments:[{id:"s",frame_range:[4,26],aggregate:"cabin"}]}},
       parameter_catalog:{table_schemas:{segments:{rows:[{id:"s",items:[{column:"length_m",default:9.9}]}]},
@@ -197,15 +188,15 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
       assert.match(drawing,/stroke-dasharray="12 3 2 3"/);
       assert.match(drawing,/vector-effect="non-scaling-stroke"/);
       assert.doesNotMatch(drawing,/NaN|Infinity/);
-      const active = renderToStaticMarkup(React.createElement(plugin.overview,{project:plane}));
+      const active = render(React.createElement(plugin.overview,{project:plane}));
       assert.equal(active.match(/data-cad-frame=/g).length,count);
       assert.match(active,/data-cad-frame="5a"/);
       assert.match(active,/data-cad-layout="horizontal"/);
-      assert.match(active,/aria-expanded="false"/);
+      assert.match(active,/aria-expanded="true"/);
     }
-    const markup = renderToStaticMarkup(React.createElement(plugin.overview,{project,current}));
+    const markup = render(React.createElement(plugin.overview,{project,current}));
     for (const label of ["4A","后隔板","机舱","123","127"]) assert.ok(markup.includes(label),label);
-    const overview = data => renderToStaticMarkup(React.createElement(plugin.overview,{project:data}));
+    const overview = data => render(React.createElement(plugin.overview,{project:data}));
     for (const data of [{workflow:{nodes:[]}}, {aircraft:{segments:[]},workflow:{nodes:[]}},
       ...[{}, {frames}, {segments:[segment]}, {...model,frames:frames.map(f => ({...f,spacing_to_next_m:0}))}]
         .map(model => ({...project,model}))]) {
@@ -233,7 +224,7 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
       assert.ok(bounds(left)[1] <= bounds(right)[0]);
       assert.ok(bounds(first)[1] <= bounds(second)[0]);
     }
-    const section = renderToStaticMarkup(React.createElement(plugin.entityEditors.layer_stack,
+    const section = render(React.createElement(plugin.entityEditors.layer_stack,
       {project:{...project,model:{...model,segments:[{...segment,layer_stack_id:"stack"}],
         layer_stacks:[{id:"stack",net_clearance_m:0.072,layers:wallLayers}]}}}));
     assert.match(section,/不占净空/);
@@ -244,9 +235,8 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
     assert.match(section,/data-hatch="BATTING"[^>]*C/);
     assert.match(section,/data-material="air_gap"[^>]*fill="none"/);
     const {StackSection} = await server.ssrLoadModule("/src/domains/thermal_cabin/layers/StackSection.jsx");
-    const {TooltipProvider} = await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
-    const rib = renderToStaticMarkup(React.createElement(TooltipProvider,null,React.createElement(StackSection,
-      {preview:previewStack({H:0.06,layers:[{kind:"fin",thickness_mode:"derived"},wallLayers[3]]},0.04)})));
+    const rib = render(React.createElement(StackSection,
+      {preview:previewStack({H:0.06,layers:[{kind:"fin",thickness_mode:"derived"},wallLayers[3]]},0.04)}));
     assert.match(rib,/h 40 mm/);
     assert.match(rib,/data-nominal/);
     assert.match(rib,/data-material="fin"/);
@@ -256,14 +246,14 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
       const sections = cells.map((z,i) => ({id:"sec"+i,name:"舱段"+i,zone_id:z.id,
         start_frame_id:axis[i].id,end_frame_id:axis[i+1].id}));
       const multi = {frames:axis,segments:sections,zones:cells};
-      const svg = renderToStaticMarkup(React.createElement(plugin.overview,{project:{...project,model:multi}}));
+      const svg = render(React.createElement(plugin.overview,{project:{...project,model:multi}}));
       assert.equal(svg.match(/data-cad-frame=/g).length,count);
       assert.equal(svg.match(/class="tc-zone"/g).length,zones);
       assert.doesNotMatch(svg,/NaN|Infinity/);
     }
     for (const panel of [plugin.overview, ...Object.values(plugin.entityEditors)]) {
       for (const data of [model, {}, {...model, layer_stacks:[{id:"custom", layers:[]}]}]) {
-        const html = renderToStaticMarkup(React.createElement(panel,{project:{...project,model:data}}));
+        const html = render(React.createElement(panel,{project:{...project,model:data}}));
         assert.doesNotMatch(html, /NaN|Infinity|\u00b7/);
         // Before mounting, Radix assumes its controls may belong to an HTML form.
         for (const [tag] of html.matchAll(/<(?:select\b|input\b(?=[^>]*type="checkbox"))[^>]*>/g)) {
@@ -285,14 +275,16 @@ test("mounted controls, selections, live compression and floor bypass", {skip:!p
         import React from "react";
         import "@/styles.css";
         import {createRoot} from "react-dom/client";
+        import {TooltipProvider} from "@/components/ui/tooltip";
         import {registerThermalCabinUI} from "@/domains/thermal_cabin/index.js";
         const root = createRoot(document.body.appendChild(document.createElement("main")));
         let plugin;
         registerThermalCabinUI((id,ui) => plugin = ui);
         let project = ${JSON.stringify(fixture)};
-        window.showAircraft = plane => root.render(React.createElement("div",{style:{width:280}},
-          React.createElement(plugin.overview,{project:plane,onSelectNode:(...args) => window.pick=args})));
-        window.showEditor = name => root.render(React.createElement(React.Fragment,null,
+        window.showAircraft = plane => root.render(React.createElement(TooltipProvider,null,
+          React.createElement("div",{style:{width:280}},
+            React.createElement(plugin.overview,{project:plane,onSelectNode:(...args) => window.pick=args}))));
+        window.showEditor = name => root.render(React.createElement(TooltipProvider,null,
           name === "geometry" && React.createElement(plugin.overview,{project,onSelectNode:(...args) => window.pick=args}),
           React.createElement(plugin.entityEditors[name], {
           project, onChangeModel:model => {
@@ -324,17 +316,19 @@ test("mounted controls, selections, live compression and floor bypass", {skip:!p
     await page.waitForFunction(() => !document.querySelector('select, input[type="checkbox"]'));
     await checkDock("geometry");
     const viewport = page.getByTestId("aircraft-blueprint");
-    assert.equal((await viewport.boundingBox()).height,116);
-    await page.getByRole("button",{name:"全高查看蓝图"}).click();
-    await page.getByRole("dialog").getByRole("button",{name:"还原蓝图高度"}).click();
-    await page.getByRole("dialog").waitFor({state:"detached"});
+    assert.equal((await viewport.boundingBox()).height,156);
+    assert.equal(await page.getByRole("button",{name:"全高查看蓝图"}).count(),0);
+    await page.getByTestId("toggle-aircraft-blueprint").click();
+    assert.equal((await viewport.boundingBox()).height,32);
+    await page.getByTestId("toggle-aircraft-blueprint").click();
+    assert.equal((await viewport.boundingBox()).height,156);
     await page.locator('.tc-overview [data-cad-frame="4A"]').hover();
     await page.locator(".tc-cad-readout").filter({hasText:"4A"}).waitFor();
     await page.locator('.tc-overview [data-cad-part="p"]').click();
     await page.locator('[data-entity="p"][data-state="selected"]').waitFor();
     assert.deepEqual(await page.evaluate(() => [window.pick[0],window.pick[2]]),["balance","p"]);
     await page.locator('.tc-editor [data-cad-frame="4A"]').click();
-    await page.getByLabel("4A / 至下一框 m").fill("0.75");
+    await page.getByLabel("4A 至下一框 m").fill("0.75");
     await page.locator('.tc-editor [data-cad-frame="后"][aria-label*="2 m"]').waitFor();
     assert.ok(await page.locator('[data-entity="a"]').getByLabel("删除").isDisabled());
     await page.getByRole("tab",{name:"透明面"}).click();
