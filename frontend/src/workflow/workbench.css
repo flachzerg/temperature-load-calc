@@ -259,31 +259,52 @@
   box-shadow: 0 0 0 1px var(--workflow-brand);
 }
 .workflow-execution {
-  display: grid; grid-template-columns: 224px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  display: grid; grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
   transition: grid-template-columns 180ms var(--ease);
 }
+.workflow-execution[data-has-blueprint=true] { grid-template-columns: 300px minmax(0, 1fr); }
 .workflow-execution[data-collapsed=true] { grid-template-columns: 36px minmax(0, 1fr); }
 .workflow-main {
   grid-column: 2; container: workflow-stage / inline-size; display: flex; flex-direction: column;
   background: #f6f8fa;
 }
 .workflow-main > .workflow-canvas { flex: 1 1 0; min-height: 0; height: 100%; }
-.workflow-canvas > .cad-blueprint { margin: 10px 12px 0; }
+.left-rail-blueprint {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 52%;
+  border-bottom: 1px solid var(--workflow-border);
+  overflow: hidden;
+}
+.workflow-case-list:has([data-cad-expanded=true]) .left-rail-blueprint {
+  flex: 1 1 auto;
+  max-height: none;
+  border-bottom: 0;
+}
+.workflow-case-list:has([data-cad-expanded=true]) > :is(.case-tree, .wb-case-list) {
+  display: none;
+}
+.workflow-case-list:has(.cad-blueprint.is-collapsed) .left-rail-blueprint {
+  flex: 0 0 auto;
+  max-height: none;
+}
 .workflow-case-list {
   display: flex; flex-direction: column; border-right: 1px solid var(--workflow-border); background: white; font-size: 12px;
 }
-.workflow-case-list header { padding: 10px 9px 8px 14px; }
-.workflow-case-list header b { font-size: 15px; }
+.workflow-case-list header { padding: 8px 9px 7px 12px; }
+.workflow-case-list header b { font-size: 14px; }
 .workflow-case-list header span { color: var(--workflow-muted); font: 12px var(--font-mono); }
 .workflow-case-list header button { margin-left: auto; width: 28px; height: 28px; display: grid; place-items: center; color: var(--workflow-brand); border-radius: 5px; }
 .workflow-case-list header button:hover { background: var(--workflow-selected); }
 [data-collapsed=true] .workflow-case-list header { padding-inline: 0; justify-content: center; }
 [data-collapsed=true] .workflow-case-list header button { margin: 0; }
 .case-tree { display: flex; flex-direction: column; min-height: 0; flex: 1; min-width: 210px; }
-.workflow-case-list label { margin: 0 11px 9px; border-radius: 6px; padding: 7px 8px; color: #51656c; background: #f2f5f6; box-shadow: inset 0 1px 2px #142a3009; }
+.workflow-case-list label { margin: 7px 10px 6px; border-radius: 6px; padding: 5px 8px; color: #51656c; background: #f2f5f6; box-shadow: inset 0 1px 2px #142a3009; }
 .workflow-case-list label:focus-within { box-shadow: inset 0 0 0 1px var(--workflow-brand); }
 .workflow-case-list input { width: 100%; min-width: 0; outline: 0; }
-.case-scopes { display: flex; background: #f0f3f5; border-radius: 6px; margin: 0 11px 12px; padding: 2px; }
+.case-scopes { display: flex; background: #f0f3f5; border-radius: 6px; margin: 0 10px 7px; padding: 2px; }
 .case-scopes button { flex: 1; padding-block: 4px; color: #52626c; border-radius: 4px; transition: color 160ms ease; }
 .case-scopes [aria-pressed=true] { color: var(--workflow-text); font-weight: 600; }
 .case-extremes { padding: 7px 11px 10px; border-block: 1px solid var(--workflow-border); }
@@ -441,9 +462,10 @@
   position: absolute; z-index: 14; inset: 0 0 0 auto; width: var(--workflow-sidebar-width);
   grid-column: auto; border-left: 1px solid var(--workflow-border); box-shadow: -8px 0 28px #192c3322;
 }
-@media (max-width: 771px) {
-  .workflow-execution { position: relative; grid-template-columns: 36px minmax(0, 1fr); }
-  .workflow-execution[data-collapsed=false] .workflow-case-list { position: absolute; z-index: 10; inset: 0 auto 0 0; width: 224px; box-shadow: 4px 0 18px #192c3317; }
+@media (max-width: 848px) {
+  .workflow-execution,
+  .workflow-execution[data-has-blueprint=true] { position: relative; grid-template-columns: 36px minmax(0, 1fr); }
+  .workflow-execution[data-collapsed=false] .workflow-case-list { position: absolute; z-index: 10; inset: 0 auto 0 0; width: 300px; box-shadow: 4px 0 18px #192c3317; }
 }
 @media (max-width: 1160px) {
   .project-tools .button span, .workflow-actions #save-project span { display: none; }

@@ -81,16 +81,16 @@ export function InputGroups({trace, current, loading = false, disabled = false})
 }
 
 /** Display symbols, substitutions, outputs and every solver iteration. @param {object} props */
-export function TraceDetail({trace, expression, error, pending}) {
+export function TraceDetail({trace, expression, error, pending, formatText = displayText}) {
   const [symbolSort, setSymbolSort] = useState(null);
   const [stepSort, setStepSort] = useState(null);
   const symbols = records(trace?.symbols);
   const steps = records(trace?.iterations);
   const outputs = records(trace?.outputs);
   const sortedSymbols = sortRows(symbols, symbolSort, {
-    symbol: s => displayText(s.symbol || s.key || s.name),
-    meaning: s => displayText(s.description || s.meaning || s.label || s.value || s.name),
-    unit: s => displayText(s.unit || ""),
+    symbol: s => formatText(s.symbol || s.key || s.name),
+    meaning: s => formatText(s.description || s.meaning || s.label || s.value || s.name),
+    unit: s => formatText(s.unit || ""),
   });
   const sortedSteps = sortRows(steps.map((row, i) => ({...row, _index: i + 1})), stepSort, {
     round: row => row.iteration ?? row.round ?? row._index,
@@ -103,22 +103,22 @@ export function TraceDetail({trace, expression, error, pending}) {
   const stepCols = [["round", "轮次"], ["h_air", "对流系数"], ["h_rad", "辐射系数"], ["residual", "残差"], ["accepted", "状态"]];
   return <div className="trace-detail">
     <Formula source={trace} expression={expression}/>
-    {error && <p role="alert" className="wf-error">{displayText(error)}</p>}
+    {error && <p role="alert" className="wf-error">{formatText(error)}</p>}
     {pending && !trace && <p className="wf-muted">正在计算当前工况…</p>}
     {!pending && !error && !trace && <p className="wf-muted">暂无该节点的计算记录</p>}
     {outputs.length > 0 && <div className="trace-output-grid">{outputs.map((item, i) =>
-      <div key={i}><span>{displayText(item.label || item.name)}</span><b>{displayText(measure(item))}</b></div>)}</div>}
+      <div key={i}><span>{formatText(item.label || item.name)}</span><b>{formatText(measure(item))}</b></div>)}</div>}
     {symbols.length > 0 && <table className="iteration-table"><thead><tr>{symbolCols.map(([key, label]) => {
       const dir = symbolSort?.key === key ? symbolSort.direction : undefined;
       return <th key={key} scope="col" aria-sort={ariaSort(dir)}>
         <SortButton direction={dir} onClick={() => setSymbolSort(prev => nextSingleSort(prev, key))}>{label}</SortButton>
       </th>;
     })}</tr></thead>
-      <tbody>{sortedSymbols.map((s, i) => <tr key={i}><td>{displayText(s.symbol || s.key || s.name)}</td>
-        <td>{displayText(s.description || s.meaning || s.label || s.value || s.name)}</td><td>{displayText(s.unit || "—")}</td></tr>)}</tbody></table>}
+      <tbody>{sortedSymbols.map((s, i) => <tr key={i}><td>{formatText(s.symbol || s.key || s.name)}</td>
+        <td>{formatText(s.description || s.meaning || s.label || s.value || s.name)}</td><td>{formatText(s.unit || "—")}</td></tr>)}</tbody></table>}
     {trace?.substitutions?.length > 0 && <div className="wf-substitutions"><b>数值代入</b>
-      {records(trace.substitutions).map((item, i) => <span key={i}>{displayText(item.name || item.symbol || item.label)}
-        {(item.name || item.symbol || item.label) && " = "}{displayText(measure(item))}</span>)}</div>}
+      {records(trace.substitutions).map((item, i) => <span key={i}>{formatText(item.name || item.symbol || item.label)}
+        {(item.name || item.symbol || item.label) && " = "}{formatText(measure(item))}</span>)}</div>}
     {steps.length > 0 && <table className="iteration-table"><thead><tr>{stepCols.map(([key, label]) => {
       const dir = stepSort?.key === key ? stepSort.direction : undefined;
       return <th key={key} scope="col" aria-sort={ariaSort(dir)}>

@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .compat import legacy_workflow
-from .project_io import DEMO_PATH, InputError, index_by_id, load_project, validate_project
+from .project_io import DEMO_PATH, PROJECT_V3_SCHEMA, InputError, index_by_id, load_project, validate_project, validate_value
+from .workbench.registry import WorkflowRegistry, builtin_workflow_registry
 from .custom_nodes import NodeInputError
 from .workflow_parameters import parameter_catalog, resolve_effective_parameters
 from .workflow import WorkflowError, builtin_node_registry, builtin_strategy_registry, validate_workflow
@@ -49,8 +50,28 @@ def validate_v2_project(project: Any, node_registry: Any | None = None) -> dict[
     return project
 
 
-def effective_workflow(project: dict[str, Any], node_registry: Any | None = None) -> dict[str, Any]:
-    """Return the v2 graph or the read-only adapter for a v1 project."""
+def validate_v3_envelope(project: dict[str, Any]) -> None:
+    """Check shared schema invariants before handing data to a domain."""
+    validate_value(project, PROJECT_V3_SCHEMA, "project")
+    index_by_id(project["workflow"]["nodes"], "workflow.nodes")
+    sets = index_by_id(project["scenario_sets"], "scenario_sets")
+    for key, group in sets.items():
+        index_by_id(group["scenarios"], f"scenario_sets.{key}.scenarios")
+
+
+def validate_v3_project(project: dict[str, Any], workflow_registry: WorkflowRegistry | None = None) -> dict[str, Any]:
+    """Check the versioned envelope and compile without executing a case."""
+    validate_v3_envelope(project)
+    pack = (workflow_registry or builtin_workflow_registry()).resolve_project(project)
+    pack.compile(project, project["workflow"])
+    return project
+
+
+def effective_workflow(project: dict[str, Any], node_registry: Any | None = None,
+                       workflow_registry: WorkflowRegistry | None = None) -> dict[str, Any]:
+    """Return a validated embedded graph or the read-only adapter for v1."""
+    if project.get("schema_version") == 3:
+        return validate_v3_project(project, workflow_registry)["workflow"]
     if project.get("schema_version") == 2:
         validate_v2_project(project, node_registry=node_registry)
         return project["workflow"]

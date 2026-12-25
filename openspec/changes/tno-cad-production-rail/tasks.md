@@ -1,0 +1,21 @@
+# Tasks: TNO CAD Production-Line Left Rail & Fleet Blueprint Catalog
+
+- [x] Generate high-resolution GFlow Nano3 UI mockups (`tmp/tno-rail-designs/01-tno-cad-production-rail.jpg`, `02-tno-fleet-blueprint-catalog.jpg`) and visually verify both designs.
+- [x] Register Radix `HoverCard` in `frontend/src/components/ui/hover-card.tsx` (zero new npm dependencies).
+- [x] Author OpenSpec (`proposal.md`, `design.md`, `spec.md`, `tasks.md`).
+- [x] Track 1 (Generic TNO Production-Line Rail Platform & Fleet Blueprint Catalog in `frontend/src/workbench/production/`):
+  - [x] `TnoSegmentedMeter.jsx`, `TnoSlotGrid.jsx`, `TnoStepControl.jsx`, `TnoHoverBreakdown.jsx`, `TnoLineCard.jsx`.
+  - [x] `TnoFleetCatalog.jsx` with search, dynamic domain filters, and programmatic CAD silhouettes.
+  - [x] `GenericProductionLines.jsx` purely driven by manifest `model_fields`, `entity_schemas`, `view_projection`, and bottom dashed `+` add-entity card.
+  - [x] `TnoProductionRail.jsx` integrating `生产线 | 工况` tabs, `机型图谱` trigger, compact active-case bar, and collapse toggle.
+  - [x] `tno-rail.css` implementing the `#07141a` / `#28d7b8` / `#060d12` visual language with reduced-motion support and zero `U+00B7`.
+- [x] Track 2 (Thermal Cabin Production-Line Plugin & Workbench Shell Wiring):
+  - [x] `frontend/src/domains/thermal_cabin/production/ThermalProductionLines.jsx` supporting both v2 historical handoff and v3 parametric models (78-seat 65-frame airliner, Example 3-1, 4-zone regional, migrated v2) plus programmatic `catalogSilhouette`.
+  - [x] Register `productionLines` and `catalogSilhouette` in `frontend/src/domains/thermal_cabin/index.js`.
+  - [x] Wire `TnoProductionRail` and `fleetCatalog` props cleanly in `frontend/src/main.jsx`, `frontend/src/workflow.jsx`, `frontend/src/workbench/views/GenericDomainPanels.jsx`, and `frontend/src/workflow/workbench.css`.
+- [x] Automated Tests & Chrome Visual Acceptance:
+  - [x] Add `tests/production_rail.mjs` unit tests (generic `equipment_bay`, thermal v2 + v3, hover breakdown formatting, steppers, static scans for zero native controls / zero `U+00B7` / zero cabin leaks).
+  - [x] Build Vite (`pnpm --dir frontend run build`) and verify strictly 3 dist files.
+  - [x] Run all backend tests (`unittest` + `verify-reference`) and all JS test suites.
+  - [x] Extend `scripts/check_web.mjs` to test TNO Production-Line Rail, HOI4 Hover Breakdown, `x1/x5` stepper + undo, `机型图谱` Catalog, 78-seat airliner rail (including quick-add bulkhead/window/floor resolve+recalc!), and `equipment_bay` generic rail; capture and visually inspect all screenshots.
+- [x] Independent cold-start review by Limix Astra, remediate all 1 P0 + 6 P1 + key P2 findings, and commit cleanly on `feat/multidomain-parametric-workbench`.

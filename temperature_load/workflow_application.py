@@ -19,6 +19,7 @@ from .project_io import InputError, validate_project, select_version
 from .workflow import PortSpec, WorkflowError, _resolve_port, builtin_node_registry, builtin_strategy_registry, validate_workflow
 from .workflow import WorkflowDefinition, WorkflowExecutor
 from .workflow_io import effective_workflow
+from .workbench.runtime import trace_result as workflow_trace
 from .workflow_circuit import case_artifact_splits, case_artifacts, circuit
 from .workflow_privacy import redact
 from .workflow_parameters import resolve_effective_parameters
@@ -482,12 +483,31 @@ def _representative(cases: list[dict], fallback: str) -> str:
     return "air-ISA-6000" if any(row["scenario_id"] == "air-ISA-6000" for row in cases) else fallback
 
 
+def snapshot_parameters(run: HandoffRun) -> dict[str, Any]:
+    """Collect the visible effective inputs of a compiled historical run."""
+    parameters = asdict(replace(run.options["parameters"], scenario_sets=()))
+    parameters.pop("scenario_sets")
+    hidden_types = {run.nodes[key]["type"] for key in run.plan["privacy"].private}
+    if "environment.skin_solar" in hidden_types:
+        parameters.pop("prescribed_skin_c")
+    if "glazing.solve" in hidden_types:
+        parameters.pop("azimuth_deg")
+        parameters.pop("elevation_deg")
+    if "n22" in run.plan["privacy"].private or "n22" not in run.options["devices"]:
+        parameters.pop("equipment")
+    parameters["strategies"] = run.options["strategies"]
+    parameters["devices"] = {key: powers for key, powers in run.options["devices"].items()
+                             if key not in run.plan["privacy"].private}
+    return parameters
+
+
 def calculate_workflow(
     project: Mapping[str, Any], workflow: Mapping[str, Any] | None = None,
     scenario_set_id: str | None = None, scenario_id: str | None = None,
     compare_strategies: Mapping[str, str] | None = None, *, single_case_only: bool | None = None,
     comparison_enabled: bool | None = None,
     node_registry: Any | None = None, strategy_registry: Any | None = None,
+    _compiled: HandoffRun | None = None,
 ) -> dict[str, Any]:
     """Run a full HTTP batch or the existing explicit Python/CLI single-point selection."""
     graph = workflow if workflow is not None else project.get("workflow")
@@ -516,7 +536,7 @@ def calculate_workflow(
                 "ab_comparison": None, "legacy_view": legacy})
     if project.get("schema_version") != 2 or not isinstance(graph, dict) or graph.get("id") != HANDOFF_WORKFLOW_ID:
         raise InputError("请选择 v2 座舱工作流及工程")
-    run = HandoffRun(project, graph, node_registry=node_registry, strategy_registry=strategy_registry)
+    run = _compiled or HandoffRun(project, graph, node_registry=node_registry, strategy_registry=strategy_registry)
     selected = select_version(dict(project), scenario_set_id)
     scenarios = _select(list(dict(run.options["parameters"].scenario_sets)[selected["id"]]), scenario_id, single)
     results = [run.run(scenario) for scenario in scenarios]
@@ -528,19 +548,7 @@ def calculate_workflow(
         "scenario_id", "label", "mode", "altitude_m", "ambient_c", "total_w", "cockpit_w", "cabin_w")}
                    for case in results]
     safe_graph = run.plan["privacy"].graph({**graph, "edges": run.plan["edges"]})
-    parameters = asdict(replace(run.options["parameters"], scenario_sets=()))
-    parameters.pop("scenario_sets")
-    hidden_types = {run.nodes[key]["type"] for key in run.plan["privacy"].private}
-    if "environment.skin_solar" in hidden_types:
-        parameters.pop("prescribed_skin_c")
-    if "glazing.solve" in hidden_types:
-        parameters.pop("azimuth_deg")
-        parameters.pop("elevation_deg")
-    if "n22" in run.plan["privacy"].private or "n22" not in run.options["devices"]:
-        parameters.pop("equipment")
-    parameters["strategies"] = run.options["strategies"]
-    parameters["devices"] = {key: powers for key, powers in run.options["devices"].items()
-                             if key not in run.plan["privacy"].private}
+    parameters = snapshot_parameters(run)
     representative = _representative(results, active_id)
     return redact({"schema_version": 2, "workflow_id": graph["id"], "workflow_version": graph["version"],
             "report_snapshot": _snapshot(results, parameters, representative),
@@ -590,46 +598,30 @@ def select_export_scope(result: Mapping[str, Any], scope: str | None = None, sce
     return exported
 
 
-def workflow_trace(result: Mapping[str, Any], node_id: str, scenario_id: str | None = None) -> dict[str, Any]:
-    """Locate built-ins by type or instance ID and custom records by unique instance ID."""
-    cases = [row for row in result["cases"] if scenario_id is None or row["scenario_id"] == scenario_id]
-    if not cases:
-        raise InputError(f"scenario_id: unknown scenario {scenario_id!r}")
-    selected = []
-    for case in cases:
-        records = case.get("node_traces", {})
-        trace = records.get(node_id)
-        if trace is None:
-            matches = [item for item in records.values() if item["node_type"] == node_id]
-            if len(matches) > 1:
-                raise NodeInputError(node_id, "存在多个同类型实例，请指定实例 ID")
-            trace = matches[0] if matches else None
-        if trace is None:
-            raise NodeInputError(node_id, "找不到对应的计算记录")
-        selected.append({"scenario_id": case["scenario_id"], "trace": trace, "node_traces": records})
-    return {"node_id": node_id, "instance_id": selected[0]["trace"]["node_id"], "cases": selected}
-
-
 def workflow_plan(
     project: Mapping[str, Any], workflow: Mapping[str, Any], scenario_set_id: str | None = None,
     scenario_id: str | None = None, single_case_only: bool = False, *,
     compare_strategies: Mapping[str, str] | None = None, comparison_enabled: bool | None = None,
     node_registry: Any | None = None, strategy_registry: Any | None = None,
+    validation_mode: str | None = None, _compiled: HandoffRun | None = None,
 ) -> dict:
     """Validate every active expression against its real inputs before returning plan stages."""
+    if validation_mode not in (None, "static", "observed"):
+        raise InputError("validation_mode must be static or observed")
     if not isinstance(project.get("aircraft"), dict) or not isinstance(project.get("provenance", {}), dict):
         raise InputError("飞机参数与来源信息必须为对象")
     if comparison_enabled is not None and type(comparison_enabled) is not bool:
         raise InputError("comparison_enabled 必须为布尔值")
     if workflow.get("id") == HANDOFF_WORKFLOW_ID:
-        run = HandoffRun(project, workflow, node_registry=node_registry, strategy_registry=strategy_registry)
+        run = _compiled or HandoffRun(project, workflow, node_registry=node_registry, strategy_registry=strategy_registry)
         if comparison_enabled is True or (comparison_enabled is None and compare_strategies is not None):
             run.validate_comparison(compare_strategies, comparison_enabled=comparison_enabled)
         report, registry = run.plan, run.registry
         set_id = select_version(dict(project), scenario_set_id)["id"]
         scenarios = _select(list(dict(run.options["parameters"].scenario_sets)[set_id]), scenario_id, single_case_only)
         states = run.states
-        if any(registry.executor(node["type"]) for node in run.nodes.values()):
+        if validation_mode == "observed" or (validation_mode is None and any(
+                registry.executor(node["type"]) for node in run.nodes.values())):
             observations = []
             for scenario in scenarios:
                 row = run.run(scenario, audit=False)

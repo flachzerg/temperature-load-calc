@@ -11,6 +11,9 @@ import {
 import {formatValue, measure, reading, records} from "./values.js";
 import "./modular-pipeline.css";
 
+// Load the dialog-aware selection controls only when configuring a branch.
+const BranchSelect = React.lazy(() => import("./Select.jsx").then(({WorkflowSelect}) => ({default: WorkflowSelect})));
+
 const ICONS = {
   mod_boundary: ThermometerSun, mod_geometry: Plane, mod_wall: Layers, mod_floor_endwall: Grid2x2,
   mod_glazing_solar: Sun, mod_internal: Users, mod_balance: Scale,
@@ -144,6 +147,8 @@ function edgeLabel(edge, nodes) {
 function BranchMenu({ui}) {
   const options = useMemo(() => branchOptions(ui.draft, ui.catalog), [ui.draft, ui.catalog]);
   const [choice, setChoice] = useState(null);
+  const [edgeId, setEdgeId] = useState(null);
+  const [ports, setPorts] = useState({});
   if (!choice) return options.map(option => {
     const Icon = ICONS[option.type] ?? Plug;
     const hint = option.reason || (option.plugin && !option.intent.to ? "独立输出，不计入总热平衡" : "");
@@ -160,8 +165,8 @@ function BranchMenu({ui}) {
     const form = event.currentTarget;
     const config = Object.fromEntries(fields.map(([key]) => [key, form.elements.namedItem(key).valueAsNumber]));
     if (form.elements.namedItem("label")) config.label = form.elements.namedItem("label").value.trim();
-    const bindings = Object.fromEntries((inputs ?? []).map(({input}) => [input.name, form.elements.namedItem("port:" + input.name).value]));
-    const {next, id} = insertBranch(ui.draft, choice, {config, bindings, edgeId: form.elements.namedItem("edge")?.value});
+    const bindings = Object.fromEntries((inputs ?? []).map(({input,sources}) => [input.name, ports[input.name] ?? sources[0]?.from]));
+    const {next, id} = insertBranch(ui.draft, choice, {config, bindings, edgeId: edgeId ?? edges?.[0]?.id});
     ui.commit(next);
     if (type === "custom.formula") ui.onOpenInspector(id);
   }
@@ -169,17 +174,19 @@ function BranchMenu({ui}) {
     <strong>{display(choice.label)}</strong>
     {!choice.plugin && <label className="mp-field">名称<input name="label" required pattern=".*\S.*" maxLength={128}
       defaultValue={display(choice.scope ? choice.label : spec.default_config?.label || choice.label)}/></label>}
-    {edges && <label className="mp-field">热流支路<select name="edge">
-      {edges.map((edge, i) => <option value={edge.id} key={edge.id}>{i + 1}. {edgeLabel(edge, ui.nodes)}</option>)}
-    </select></label>}
-    {inputs?.map(({input, sources}) => <label className="mp-field" key={input.name}>{input.name}
-      <select name={"port:" + input.name}>{sources.map(source =>
-        <option key={source.from} value={source.from}>{display(source.label)}</option>)}</select>
-    </label>)}
+    {edges && <div className="mp-field">热流支路
+      <BranchSelect aria-label="热流支路" value={edgeId ?? edges[0]?.id} onChange={setEdgeId}
+        options={edges.map((edge,i) => [edge.id, (i+1)+". "+edgeLabel(edge,ui.nodes)])}/>
+    </div>}
+    {inputs?.map(({input, sources}) => <div className="mp-field" key={input.name}>{input.name}
+      <BranchSelect aria-label={input.name} value={ports[input.name] ?? sources[0]?.from}
+        options={sources.map(source => [source.from,display(source.label)])}
+        onChange={value => setPorts(old => ({...old,[input.name]:value}))}/>
+    </div>)}
     {fields.map(([name, label, unit, min, max]) => <Quantity key={name}
       field={{name, label, unit, min, max, initial: spec.default_config?.[name]}}/>)}
     {type === "custom.formula" && <small>添加后在详情中编辑公式与分舱设置。</small>}
-    <footer><button type="button" onClick={() => setChoice(null)}>返回</button><button type="submit">确认添加</button></footer>
+    <footer><button type="button" onClick={() => { setChoice(null); setEdgeId(null); setPorts({}); }}>返回</button><button type="submit">确认添加</button></footer>
   </form>;
 }
 
@@ -357,7 +364,8 @@ export function ModularPipeline({
     </button>
     {menu && menu.draft === draft && !busy && <Popover anchor={menu.anchor} close={close}
       title={menu.slot ? display(menu.slot.label) : "添加自定义分支"}>
-      {menu.slot ? <StrategyMenu slot={menu.slot} ui={ui}/> : <BranchMenu ui={ui}/>}
+      {menu.slot ? <StrategyMenu slot={menu.slot} ui={ui}/> :
+        <React.Suspense fallback={<LoaderCircle aria-label="载入选项"/>}><BranchMenu ui={ui}/></React.Suspense>}
     </Popover>}
   </section>;
 }

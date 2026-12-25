@@ -36,7 +36,7 @@ export function Disclosure({
       </div>
       <CollapsibleTrigger asChild>
         <Button type="button" size="sm" variant={open ? "secondary" : "outline"}
-            aria-label={(open ? closeAction : action) + " · " + title} className="shrink-0">
+            aria-label={(open ? closeAction : action) + " / " + title} className="shrink-0">
           {open ? closeAction : action}{open ? <ChevronUp /> : <ChevronDown />}
         </Button>
       </CollapsibleTrigger>

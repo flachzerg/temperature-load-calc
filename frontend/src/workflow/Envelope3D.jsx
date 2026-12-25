@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import {RotateCcw} from "lucide-react";
+import {Checkbox} from "@/components/ui/checkbox";
 import {
   defaultCamera, envelopeModel, extremeLabels, layoutLabels, normalizeCamera, projectPoints, projection, xAxes, zAxes,
 } from "./envelopeModel";
@@ -273,8 +274,8 @@ export function Envelope3D({rows, winners, currentCaseId, camera, onCameraChange
         {ua && <button type="button" onClick={() => setZ("total_w")}>切回整机热载荷</button>}</div>}
     </div>
     <footer className="ev-layers">{Object.entries(toggles).map(([key, label]) =>
-      <label key={key}><input type="checkbox" checked={layers[key]} data-layer={key}
-        onChange={e => setLayers({...layers, [key]: e.target.checked})}/>{label}</label>)}
+      <label key={key}><Checkbox checked={layers[key]} data-layer={key}
+        onCheckedChange={checked => setLayers({...layers, [key]: checked === true})}/>{label}</label>)}
       <small>左键拖动旋转　滚轮缩放</small>
     </footer>
   </section>;

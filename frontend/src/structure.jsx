@@ -44,7 +44,7 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
     <DialogContent className="max-w-4xl">
       <DialogHeader>
-        <DialogTitle>结构参数 · 隔框与长桁</DialogTitle>
+        <DialogTitle>结构参数 / 隔框与长桁</DialogTitle>
         <DialogDescription>
           按框号与分带输入几何和隔热层厚度；气隙按 68 mm 总深自动判定，无气隙时隔热层按剩余空间压缩。
         </DialogDescription>
@@ -133,7 +133,7 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
             <label className="grid gap-1 text-sm">蒙皮至装饰板深度 m
               <Num value={structure.depth_m} label="总深度" onChange={(value) => set(["depth_m"], value)} />
             </label>
-            <label className="grid gap-1 text-sm">隔热层导热系数 W/(m·K)
+            <label className="grid gap-1 text-sm">隔热层导热系数 W/(m K)
               <Num value={structure.insulation.conductivity_w_m_k} label="隔热层导热系数"
                 onChange={(value) => set(["insulation", "conductivity_w_m_k"], value)} />
             </label>
@@ -141,7 +141,7 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
               <Num value={structure.skin.thickness_m} label="蒙皮厚度"
                 onChange={(value) => set(["skin", "thickness_m"], value)} />
             </label>
-            <label className="grid gap-1 text-sm">蒙皮导热系数 W/(m·K)
+            <label className="grid gap-1 text-sm">蒙皮导热系数 W/(m K)
               <Num value={structure.skin.conductivity_w_m_k} label="蒙皮导热系数"
                 onChange={(value) => set(["skin", "conductivity_w_m_k"], value)} />
             </label>
@@ -149,7 +149,7 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
               <Num value={structure.liner.thickness_m} label="装饰板厚度"
                 onChange={(value) => set(["liner", "thickness_m"], value)} />
             </label>
-            <label className="grid gap-1 text-sm">内装饰板导热系数 W/(m·K)
+            <label className="grid gap-1 text-sm">内装饰板导热系数 W/(m K)
               <Num value={structure.liner.conductivity_w_m_k} label="装饰板导热系数"
                 onChange={(value) => set(["liner", "conductivity_w_m_k"], value)} />
             </label>
@@ -197,7 +197,7 @@ export function WallStructureSection({editor, zone, zonePath}) {
     </div>
     <div>
       <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}
-        aria-label={"打开结构参数 · " + zone.name}>结构参数 · 按框号输入</Button>
+        aria-label={"打开结构参数 / " + zone.name}>结构参数 / 按框号输入</Button>
     </div>
     <StructureDialog {...{open, zonePath, editor}} onClose={() => setOpen(false)} />
   </div>;

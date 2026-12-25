@@ -1,0 +1,41 @@
+{
+  "schema_version": 3,
+  "domain_id": "equipment_bay",
+  "physics_profile": "steady_1d_v1",
+  "model": {
+    "area_m2": 8,
+    "inside_h_w_m2_k": 8,
+    "outside_h_w_m2_k": 25,
+    "layers": [
+      {"id": "shell", "thickness_m": 0.002, "conductivity_w_m_k": 160},
+      {"id": "insulation", "thickness_m": 0.025, "conductivity_w_m_k": 0.04}
+    ],
+    "devices": [
+      {"id": "controller", "name": "控制器", "power_w": 90, "duty_factor": 1},
+      {"id": "supply", "name": "电源模块", "power_w": 160, "duty_factor": 0.75}
+    ]
+  },
+  "workflow": {
+    "id": "equipment-bay-steady", "version": 1,
+    "nodes": [
+      {"id": "conditions", "type": "bay.scenario", "position": {"x": 40, "y": 50}},
+      {"id": "wall", "type": "bay.wall", "position": {"x": 350, "y": 50}, "config": {"u_w_m2_k": 1.5}},
+      {"id": "power", "type": "bay.power", "position": {"x": 350, "y": 310}},
+      {"id": "balance", "type": "bay.balance", "position": {"x": 660, "y": 175}}
+    ],
+    "edges": [
+      {"id": "temperature", "from": "conditions.delta_t_k", "to": "wall.delta_t_k"},
+      {"id": "transfer", "from": "wall.wall_w", "to": "balance.wall_w"},
+      {"id": "dissipation", "from": "power.equipment_w", "to": "balance.equipment_w"}
+    ],
+    "strategies": {"wall.transfer": "layered_resistance"}
+  },
+  "scenario_sets": [{
+    "id": "design", "name": "稳态设计点",
+    "scenarios": [
+      {"id": "hot", "label": "高温", "ambient_c": 45, "target_c": 25},
+      {"id": "nominal", "label": "常温", "ambient_c": 25, "target_c": 25},
+      {"id": "cold", "label": "低温", "ambient_c": -20, "target_c": 25}
+    ]
+  }]
+}

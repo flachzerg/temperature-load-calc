@@ -5,6 +5,7 @@ __pycache__/
 /temperature_load/web/dist/
 /docs/*.docx
 /docs/*.pdf
+/docs/*.zip
 /docs/历史稳态对照.md
 /docs/local/
 /docs/1205/

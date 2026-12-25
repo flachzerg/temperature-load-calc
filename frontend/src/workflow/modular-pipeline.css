@@ -209,7 +209,7 @@
 .mp-option:not(:disabled):hover, .mp-option[aria-pressed="true"] { background: #eaf4f4; color: var(--mp-brand); }
 .mp-popover form { display: grid; gap: 10px; border-top: 1px solid var(--mp-rule); padding: 12px 8px 4px; }
 .mp-field { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.mp-field input, .mp-field select { min-width: 0; flex: 1; height: 30px; padding-inline: 6px; border-radius: 4px; border: 1px solid #afc4c7; }
+.mp-field input, .mp-field .wf-select { min-width: 0; flex: 1; height: 30px; padding-inline: 6px; border-radius: 4px; border: 1px solid #afc4c7; }
 .mp-field input[type="number"] { text-align: right; }
 .mp-field small { color: var(--mp-muted); font-size: 12px; }
 .mp-popover footer { justify-content: flex-end; padding: 2px 0; gap: 6px; }

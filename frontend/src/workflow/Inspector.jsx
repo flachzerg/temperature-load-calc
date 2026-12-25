@@ -1,15 +1,21 @@
-import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {Label} from "@/components/ui/label";
+import {Checkbox} from "@/components/ui/checkbox";
+import {Dialog, DialogTitle, DialogContent} from "@/components/ui/dialog";
+import {useNodePreview} from "../workbench/state/usePreview";
+import React, {useEffect, useMemo, useRef, useState} from "react";
 import {ArrowUpRight, Check, LoaderCircle, Pause, Plus, Settings2, X} from "lucide-react";
 import {request} from "../model";
 import {DISPLAY_ONLY_TYPES, endpoint, nameOf, portVariable} from "./graph";
-import {BlueprintSection} from "./Blueprint";
+
 import {displayText, InputGroups, TraceDetail} from "./Formula";
 import {WorkflowSelect} from "./Select";
-import {measure, traceFor} from "./values";
+import {measure} from "./values";
 import {
-  effectiveStrategyId, readStrategyFieldValue, strategyFieldSpecs,
+  effectiveStrategyId,
 } from "./strategy/strategyModel";
-import {validateStrategyDraft} from "./strategy/strategyTransaction";
+import {applyStrategyTransaction, createSlotDraft, validateStrategyDraft} from "./strategy/strategyTransaction";
 import {StrategySection} from "./strategy/StrategySection";
 
 const fallbackVariables = ["t_skin_c", "t_cabin_c", "delta_t_k", "q_solar_w_m2", "structural_w", "solar_w", "personnel_w", "total_w"];
@@ -58,127 +64,12 @@ function Connections({edges, nodes, point, upstream = false, insert, navigate, s
       const detail = <><span>{label}{insert && <small>{from.port} → {to.port}</small>}{variable && <code>{variable}</code>}</span><b>{displayText(value)}</b></>;
       const jump = {"data-jump-node": id, disabled: saving, onClick: () => navigate(id)};
       return insert ? <div key={edge.id} className="ndv-binding">
-        <button type="button" className="ndv-value-chip" data-variable={variable} data-port={from.port}
-          onClick={() => insert(variable)}>{detail}</button>
-        <button type="button" className="ndv-jump" {...jump} title="跳转到上游节点" aria-label={`跳转到上游节点 ${label}`}><ArrowUpRight size={16}/></button>
-      </div> : <button key={edge.id} type="button" className="ndv-value-chip" {...jump}>{detail}<ArrowUpRight size={15}/></button>;
+        <Button variant="ghost" size="sm" type="button" className="ndv-value-chip" data-variable={variable} data-port={from.port}
+          onClick={() => insert(variable)}>{detail}</Button>
+        <Button variant="ghost" size="sm" type="button" className="ndv-jump" {...jump} title="跳转到上游节点" aria-label={`跳转到上游节点 ${label}`}><ArrowUpRight size={16}/></Button>
+      </div> : <Button variant="ghost" size="sm" key={edge.id} type="button" className="ndv-value-chip" {...jump}>{detail}<ArrowUpRight size={15}/></Button>;
     })}
   </section>;
-}
-
-/** Keep-previous-data preview state machine: never clears inputs, formula, or blueprint while refreshing. @param {object} args */
-function useNodePreview({scopeKey, requestedKey, payload, debounceMs, baseTrace, basePoint, node, onIssue}) {
-  const seqRef = useRef(0);
-  const [state, setState] = useState(() => ({
-    scopeKey,
-    snapshot: baseTrace ? {trace: baseTrace, point: basePoint, resolvedKey: "base"} : null,
-    phase: payload ? "debouncing" : "idle",
-    showSpinner: false,
-    error: "",
-  }));
-
-  // Reset immediately on node/case scope switch; seed base snapshot when official trace loads.
-  useEffect(() => {
-    setState(prev => {
-      if (prev.scopeKey !== scopeKey) {
-        return {
-          scopeKey,
-          snapshot: baseTrace ? {trace: baseTrace, point: basePoint, resolvedKey: "base"} : null,
-          phase: payload ? "debouncing" : "idle",
-          showSpinner: false,
-          error: "",
-        };
-      }
-      if (!payload && baseTrace && prev.snapshot?.resolvedKey === "base" && prev.snapshot.trace !== baseTrace) {
-        return {...prev, snapshot: {trace: baseTrace, point: basePoint, resolvedKey: "base"}};
-      }
-      if (!prev.snapshot && baseTrace) {
-        return {...prev, snapshot: {trace: baseTrace, point: basePoint, resolvedKey: "base"}};
-      }
-      return prev;
-    });
-  }, [scopeKey, baseTrace, basePoint, payload]);
-
-  useEffect(() => {
-    if (!payload) {
-      seqRef.current += 1;
-      setState(prev => ({
-        scopeKey,
-        snapshot: baseTrace ? {trace: baseTrace, point: basePoint, resolvedKey: "base"} : prev.snapshot,
-        phase: "idle",
-        showSpinner: false,
-        error: "",
-      }));
-      return undefined;
-    }
-    const seq = ++seqRef.current;
-    const controller = new AbortController();
-    let spinnerTimer = null;
-    setState(prev => ({
-      ...prev,
-      scopeKey,
-      snapshot: prev.scopeKey === scopeKey
-        ? (prev.snapshot || (baseTrace ? {trace: baseTrace, point: basePoint, resolvedKey: "base"} : null))
-        : (baseTrace ? {trace: baseTrace, point: basePoint, resolvedKey: "base"} : null),
-      phase: "debouncing",
-      showSpinner: false,
-      error: "",
-    }));
-    const debounceTimer = setTimeout(async () => {
-      if (controller.signal.aborted || seq !== seqRef.current) return;
-      setState(prev => prev.scopeKey === scopeKey ? {...prev, phase: "refreshing"} : prev);
-      spinnerTimer = setTimeout(() => {
-        if (!controller.signal.aborted && seq === seqRef.current) {
-          setState(prev => prev.scopeKey === scopeKey && prev.phase === "refreshing"
-            ? {...prev, showSpinner: true} : prev);
-        }
-      }, 150);
-      try {
-        const body = await request("/api/workflow/calculate", payload, false, controller.signal);
-        if (controller.signal.aborted || seq !== seqRef.current) return;
-        const point = body.active_case_detail || body.cases?.[0];
-        const nextTrace = traceFor(point?.node_traces, node);
-        if (!nextTrace) throw new Error("当前工况没有返回此节点的计算记录");
-        clearTimeout(spinnerTimer);
-        setState({
-          scopeKey,
-          snapshot: {trace: nextTrace, point, resolvedKey: requestedKey},
-          phase: "idle",
-          showSpinner: false,
-          error: "",
-        });
-      } catch (error) {
-        if (controller.signal.aborted || seq !== seqRef.current) return;
-        clearTimeout(spinnerTimer);
-        onIssue(error);
-        setState(prev => ({
-          ...prev,
-          scopeKey,
-          phase: "error",
-          showSpinner: false,
-          error: error.message || "预览计算失败",
-        }));
-      }
-    }, debounceMs);
-    return () => {
-      clearTimeout(debounceTimer);
-      clearTimeout(spinnerTimer);
-      controller.abort();
-    };
-  }, [scopeKey, requestedKey, payload, debounceMs, node, onIssue]);
-
-  const sameScope = state.scopeKey === scopeKey;
-  const snapshot = sameScope ? state.snapshot : (baseTrace ? {trace: baseTrace, point: basePoint, resolvedKey: "base"} : null);
-  const pending = Boolean(payload) && (state.phase === "debouncing" || state.phase === "refreshing");
-  const initialLoading = !snapshot?.trace && pending;
-  return {
-    trace: snapshot?.trace ?? null,
-    point: snapshot?.point ?? basePoint ?? null,
-    pending,
-    refreshing: pending && state.showSpinner,
-    initialLoading,
-    error: sameScope ? state.error : "",
-  };
 }
 
 /** Edit names, numeric values and units as typed backend variable records. @param {object} props */
@@ -188,23 +79,23 @@ function Variables({values, change, invalid}) {
     change(values.map((row, i) => i === index ? {...row, ...patch} : row));
   }
   return <div className="wf-variables">
-    <header>自定义参数<button type="button" onClick={() => change([...values, {name: "", value: 1, unit: "-"}])}>
-      <Plus size={13}/>添加参数</button></header>
+    <header>自定义参数<Button variant="ghost" size="sm" type="button" onClick={() => change([...values, {name: "", value: 1, unit: "-"}])}>
+      <Plus size={13}/>添加参数</Button></header>
     {values.map((row, i) => <div key={i}>
-      <input aria-invalid={invalid} aria-label="参数名" placeholder="名称" required value={row.name} onChange={e => update(i, {name: e.target.value})}/>
-      <input aria-invalid={invalid} aria-label="参数值" type="number" step="any" required value={row.value} onChange={e => update(i, {value: numeric(e.target)})}/>
-      <input aria-invalid={invalid} aria-label="参数单位" placeholder="单位" value={row.unit || ""} onChange={e => update(i, {unit: e.target.value})}/>
-      <button type="button" aria-label="删除参数" onClick={() => change(values.filter((_, j) => i !== j))}><X size={14}/></button>
+      <Input aria-invalid={invalid} aria-label="参数名" placeholder="名称" required value={row.name} onChange={e => update(i, {name: e.target.value})}/>
+      <Input aria-invalid={invalid} aria-label="参数值" type="number" step="any" required value={row.value} onChange={e => update(i, {value: numeric(e.target)})}/>
+      <Input aria-invalid={invalid} aria-label="参数单位" placeholder="单位" value={row.unit || ""} onChange={e => update(i, {unit: e.target.value})}/>
+      <Button variant="ghost" size="sm" type="button" aria-label="删除参数" onClick={() => change(values.filter((_, j) => i !== j))}><X size={14}/></Button>
     </div>)}
   </div>;
 }
 
 /** Inspect a node, stage a complete edit and validate it before committing one history entry. @param {object} props */
-export function Inspector({node, initialSlot, initialDraft, project, scenarioSetId, serializePayload, canEditTopology, current, trace,
+export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot, initialDraft, project, scenarioSetId, serializePayload, canEditTopology, current, trace,
   traceError, stale, comparison, onClose, onNavigate, onApply, onIssue, clearIssue}) {
   const draft = project.workflow;
   const dialog = useRef(null);
-  const backdropDown = useRef(false);
+
   const expression = useRef(null);
   const sectionRefs = useRef(new Map());
   const custom = node.type.startsWith("custom.");
@@ -215,22 +106,11 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
   const readOnly = configurable && !canToggle;
   const slots = node.strategy_slots || [];
 
-  const [originalConfig] = useState(() => editableConfig(node, project.aircraft));
-  const [config, setConfig] = useState(() => {
-    const base = editableConfig(node, project.aircraft);
-    if (!initialDraft?.fieldValues) return base;
-    const seeded = {...base};
-    for (const slot of slots) {
-      for (const option of slot.strategies || []) {
-        for (const spec of strategyFieldSpecs(slot.interface_id, option.id)) {
-          if (spec.storage === "node_config" && Object.hasOwn(initialDraft.fieldValues, spec.name)) {
-            seeded[spec.name] = initialDraft.fieldValues[spec.name];
-          }
-        }
-      }
-    }
-    return seeded;
-  });
+  const [originalConfig] = useState(() => editableConfig(node, project.model ?? project.aircraft));
+  const [config, setConfig] = useState(originalConfig);
+  const defaults = useMemo(() => Object.fromEntries(slots.map(slot => [slot.interface_id,
+    createSlotDraft(draft, {...slot, nodeId: node.id}, comparison, project).fieldValues])), [node, draft, comparison, project]);
+  const [values, setValues] = useState(() => initialDraft ? {...defaults, [initialDraft.interfaceId]: initialDraft.fieldValues} : defaults);
   const [pendingClose, setPendingClose] = useState(null);
   const savingRequest = useRef(null);
   const [enabled, setEnabled] = useState(node.enabled !== false);
@@ -244,44 +124,26 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
   const [fieldErrors, setFieldErrors] = useState({});
   const [focusedSlot, setFocusedSlot] = useState(initialSlot || "");
   const [debounceMs, setDebounceMs] = useState(110);
-  const [solver, setSolver] = useState(() => {
-    const base = {...(draft.solver || {})};
-    if (initialDraft?.fieldValues && Object.hasOwn(initialDraft.fieldValues, "fixed_gap_h_w_m2_k")) {
-      base.fixed_gap_h_w_m2_k = initialDraft.fieldValues.fixed_gap_h_w_m2_k;
-    }
-    return base;
-  });
-
   const configChanged = JSON.stringify(config) !== JSON.stringify(originalConfig);
   const compareChanged = JSON.stringify(compare || null) !== JSON.stringify(comparison || null);
-  const modified = configChanged || enabled !== (node.enabled !== false) || JSON.stringify(solver) !== JSON.stringify(draft.solver) ||
+  const modified = configChanged || enabled !== (node.enabled !== false) || JSON.stringify(values) !== JSON.stringify(defaults) ||
     JSON.stringify(choices) !== JSON.stringify(draft.strategies);
   const dirty = modified || compareChanged;
-  const nextWorkflow = useMemo(() => ({
-    ...draft,
-    strategies: choices,
-    solver,
-    nodes: draft.nodes.map(n => n.id === node.id ? {...n, enabled, ...(configChanged ? {config} : {})} : n),
-  }), [draft, choices, solver, node.id, enabled, configChanged, config]);
-  const next = useMemo(() => ({...project, workflow: nextWorkflow}), [project, nextWorkflow]);
-
-  // Pre-validate strategy companion fields so incomplete numeric inputs don't trigger spurious 422 preview calls.
-  const localValidation = useMemo(() => {
-    if (configurable || !slots.length) return {valid: true, errors: {}};
-    const merged = {};
-    for (const slot of slots) {
-      const selectedId = effectiveStrategyId(slot, choices);
-      const values = {};
-      for (const opt of slot.strategies || []) {
-        for (const spec of strategyFieldSpecs(slot.interface_id, opt.id)) {
-          values[spec.name] = spec.storage === "solver" ? solver?.[spec.name] : config?.[spec.name];
-        }
-      }
-      const res = validateStrategyDraft({draft: nextWorkflow, slot, strategyId: selectedId, fieldValues: values, compare});
-      Object.assign(merged, res.errors);
+  const {next, localValidation} = useMemo(() => {
+    let result = {...project, workflow: {...draft, strategies: choices,
+      nodes: draft.nodes.map(n => n.id === node.id ? {...n, enabled, ...(configChanged ? {config} : {})} : n)}};
+    const errors = {};
+    for (const entry of slots) {
+      const slot = {...entry, nodeId: node.id};
+      const strategyId = effectiveStrategyId(slot, choices);
+      const args = {project: result, draft: result.workflow, slot, strategyId, fieldValues: values[slot.interface_id], compare};
+      const validation = validateStrategyDraft(args);
+      Object.assign(errors, validation.errors);
+      if (validation.valid && dirty) result = applyStrategyTransaction(args).project;
     }
-    return {valid: Object.keys(merged).length === 0, errors: merged};
-  }, [configurable, slots, choices, solver, config, nextWorkflow, compare]);
+    return {next: result, localValidation: {valid: !Object.keys(errors).length, errors}};
+  }, [project, draft, node, choices, enabled, configChanged, config, values, compare, dirty]);
+  const nextWorkflow = next.workflow;
 
   const needsPreview = dirty || stale || transform || (configurable && !trace);
   const payload = useMemo(() => {
@@ -312,11 +174,7 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
   const links = {nodes: draft.nodes, point: activePoint, saving, navigate: requestClose};
   const fields = [...(numbers[node.type] || [])];
 
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    element.showModal();
-    return () => { savingRequest.current?.abort(); element.close(); };
-  }, []);
+  useEffect(() => () => savingRequest.current?.abort(), []);
 
   useEffect(() => {
     if (!initialSlot || slots.length <= 1) return;
@@ -332,12 +190,7 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
     if (dirty && !discard) { setPendingClose({destination}); return; }
     clearIssue(node.id);
     if (destination) { onNavigate(destination); return; }
-    const element = dialog.current;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { onClose(); return; }
-    if (element.inert) return;
-    element.inert = true;
-    const fade = element.animate([{opacity: 1}, {opacity: 0, transform: "translateY(4px)"}], {duration: 110, fill: "forwards"});
-    fade.onfinish = () => { if (element.isConnected) onClose(); };
+    onClose();
   }
 
   /** A new edit supersedes the previous plan, including a save still in flight. */
@@ -362,11 +215,7 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
   function setStrategyField(slot, key, value) {
     clearFeedback();
     setDebounceMs(340);
-    if (key === "fixed_gap_h_w_m2_k") {
-      setSolver(old => ({...old, [key]: value}));
-    } else {
-      setConfig(old => ({...old, [key]: value}));
-    }
+    setValues(previous => ({...previous, [slot.interface_id]: {...previous[slot.interface_id], [key]: value}}));
   }
 
   /** Replace only the selected text and restore the caret after the inserted identifier. @param {string} name */
@@ -381,7 +230,9 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
   async function save(event) {
     event.preventDefault();
     if (readOnly || saving) return;
-    if (!configurable && !localValidation.valid) {
+    const invalidControl = dialog.current?.querySelector("input:invalid, textarea:invalid");
+    if (invalidControl) { invalidControl.reportValidity(); return; }
+    if (!localValidation.valid) {
       setFieldErrors(localValidation.errors);
       setSaveError(Object.values(localValidation.errors)[0] || "请完善策略参数");
       return;
@@ -405,52 +256,30 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
     }
   }
 
-  /** Read merged companion field values for one strategy slot. @param {object} slot */
-  function slotFieldValues(slot) {
-    const values = {};
-    for (const option of slot.strategies || []) {
-      for (const spec of strategyFieldSpecs(slot.interface_id, option.id)) {
-        if (spec.storage === "solver") {
-          values[spec.name] = solver?.[spec.name] !== undefined && solver?.[spec.name] !== null
-            ? solver[spec.name] : readStrategyFieldValue(nextWorkflow, slot, spec);
-        } else {
-          values[spec.name] = config?.[spec.name] !== undefined && config?.[spec.name] !== null
-            ? config[spec.name] : spec.defaultValue;
-        }
-      }
-    }
-    return values;
-  }
-
   const displayedErrors = Object.keys(fieldErrors).length ? fieldErrors : (dirty ? localValidation.errors : {});
 
-  return <dialog ref={dialog} className="ndv-dialog" data-testid="workflow-ndv" aria-label={displayText(nameOf(node))}
-    onPointerDown={event => { backdropDown.current = event.button === 0 && event.target === dialog.current; }}
-    onPointerCancel={() => { backdropDown.current = false; }}
-    onPointerUp={event => { if (event.target !== dialog.current) backdropDown.current = false; }}
-    onClick={event => {
-      const dismiss = backdropDown.current && event.target === dialog.current && !saving;
-      backdropDown.current = false;
-      if (dismiss) requestClose();
-    }}
-    onCancel={event => { event.preventDefault(); requestClose(); }}>
-    <form onSubmit={save} onChangeCapture={clearFeedback}>
+  const inputTrace = generic && activeTrace ? {...activeTrace, inputs_grouped: [{group: "输入", items: activeTrace.inputs || []}]} : activeTrace;
+  return <Dialog open onOpenChange={open => { if (!open) requestClose(); }}>
+    <DialogContent ref={dialog} className="ndv-dialog" data-testid="workflow-ndv" aria-describedby={undefined} showCloseButton={false}>
+    <div className="ndv-body" onChangeCapture={clearFeedback} onKeyDown={event => {
+      if (event.key === "Enter" && event.target.tagName === "INPUT" && !event.nativeEvent.isComposing) save(event);
+    }}>
       <header className="ndv-header">
-        <div className="ndv-title"><Settings2 size={19}/><h2>{displayText(nameOf(node))}</h2></div>
+        <div className="ndv-title"><Settings2 size={19}/><DialogTitle>{displayText(nameOf(node))}</DialogTitle></div>
         <div className="ndv-actions">
-          {canToggle && <button type="button" data-ndv-action="disable" className="button button-quiet" onClick={() => { clearFeedback(); setEnabled(!enabled); }}>
-            {enabled ? <Pause size={14}/> : <Check size={14}/>}{enabled ? "停用" : "启用"}</button>}
-          <button type="button" data-ndv-action="cancel" className="button" disabled={saving} onClick={() => requestClose()}>{readOnly ? "关闭" : "取消"}</button>
-          {!readOnly && <button type="submit" data-ndv-action="save" className="button button-primary" disabled={saving}>{saving ? "校验中…" : "保存并应用"}</button>}
-          <button type="button" className="button button-quiet" aria-label="关闭" disabled={saving}
-            onClick={() => requestClose()}><X size={16}/></button>
+          {canToggle && <Button variant="ghost" size="sm" type="button" data-ndv-action="disable" className="button button-quiet" onClick={() => { clearFeedback(); setEnabled(!enabled); }}>
+            {enabled ? <Pause size={14}/> : <Check size={14}/>}{enabled ? "停用" : "启用"}</Button>}
+          <Button variant="ghost" size="sm" type="button" data-ndv-action="cancel" className="button" disabled={saving} onClick={() => requestClose()}>{readOnly ? "关闭" : "取消"}</Button>
+          {!readOnly && <Button variant="ghost" size="sm" type="button" onClick={save} data-ndv-action="save" className="button button-primary" disabled={saving}>{saving ? "校验中…" : "保存并应用"}</Button>}
+          <Button variant="ghost" size="sm" type="button" className="button button-quiet" aria-label="关闭" disabled={saving}
+            onClick={() => requestClose()}><X size={16}/></Button>
         </div>
       </header>
       {pendingClose && dirty && <div className="ndv-discard" role="alert">
         <strong>有未保存修改</strong>
-        <button type="button" className="button" disabled={saving}
-          onClick={() => requestClose(pendingClose.destination, true)}>放弃修改</button>
-        <button type="button" className="button button-primary" onClick={() => setPendingClose(null)}>继续编辑</button>
+        <Button variant="ghost" size="sm" type="button" className="button" disabled={saving}
+          onClick={() => requestClose(pendingClose.destination, true)}>放弃修改</Button>
+        <Button variant="ghost" size="sm" type="button" className="button button-primary" onClick={() => setPendingClose(null)}>继续编辑</Button>
       </div>}
       {saveError && <p className="wf-error" data-testid="save-error" role="alert">{saveError}</p>}
       <div className="ndv-columns">
@@ -462,9 +291,9 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
           </div>
           {formula && !readOnly ? <><p className="wf-muted">点击插入光标位置</p>
             {[...inputs, ...(config.variables || []).filter(v => v.name)].map((v, i) =>
-              <button type="button" className="ndv-value-chip" data-variable={v.name} data-port={v.port} key={i} onClick={() => insert(v.name)}>
-                <span>{v.name}<small>{v.label}</small></span><b>{v.display || v.unit}</b></button>)}</>
-            : <InputGroups trace={activeTrace} current={activePoint} loading={preview.initialLoading} disabled={!enabled}/>}
+              <Button variant="ghost" size="sm" type="button" className="ndv-value-chip" data-variable={v.name} data-port={v.port} key={i} onClick={() => insert(v.name)}>
+                <span>{v.name}<small>{v.label}</small></span><b>{v.display || v.unit}</b></Button>)}</>
+            : <InputGroups trace={inputTrace} current={activePoint} loading={preview.initialLoading} disabled={!enabled}/>}
         </aside>
         <fieldset disabled={readOnly} className="ndv-column ndv-strategies">
           {readOnly && <p className="wf-muted">当前分支仅可查看。</p>}
@@ -476,10 +305,10 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
             {slots.map(slot => <StrategySection
               key={slot.interface_id}
               slot={slot}
-              draft={nextWorkflow}
+              draft={nextWorkflow} project={next}
               selectedId={effectiveStrategyId(slot, choices)}
               originalStrategies={draft.strategies}
-              fieldValues={slotFieldValues(slot)}
+              fieldValues={values[slot.interface_id]}
               fieldErrors={displayedErrors}
               compare={compare}
               disabled={readOnly || saving}
@@ -508,28 +337,28 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
                 setCompare(nextCompare);
               }}
             />)}
-          </div> : <p className="wf-muted">当前节点采用固定算法。</p>)}
-          {configurable && <label className="wf-field">节点名称<input aria-invalid={invalid} required name="label" maxLength={128} value={config.label ?? node.title ?? ""}
-            onChange={e => field("label", e.target.value)}/></label>}
+          </div> : <Settings2 size={16} aria-label="无可调策略"/>)}
+          {configurable && <Label className="wf-field">节点名称<Input aria-invalid={invalid} required name="label" maxLength={128} value={config.label ?? node.title ?? ""}
+            onChange={e => field("label", e.target.value)}/></Label>}
           {formula && <>
-            <label className="wf-field">公式表达式<textarea aria-invalid={invalid} name="expression" ref={expression} required maxLength={1024} rows={4}
-              value={config.expression} onChange={e => field("expression", e.target.value)}/></label>
+            <Label className="wf-field">公式表达式<Input aria-invalid={invalid} name="expression" ref={expression} required maxLength={1024}
+              value={config.expression} onChange={e => field("expression", e.target.value)}/></Label>
             <div className="wf-pair"><div className="wf-field"><span>目标舱段</span>
               <WorkflowSelect aria-label="目标舱段" aria-invalid={invalid} value={config.target_zone}
                 options={[{value: "cabin", label: "客舱"}, {value: "cockpit", label: "驾驶舱"},
                   {value: "split", label: "两舱均分"}, {value: "inherit", label: "沿用上游分舱"}]}
                 onChange={val => field("target_zone", val)}/></div>
-              <label className="wf-field">单位<input aria-invalid={invalid} name="unit" required value={config.unit} onChange={e => field("unit", e.target.value)}/></label></div>
+              <Label className="wf-field">单位<Input aria-invalid={invalid} name="unit" required value={config.unit} onChange={e => field("unit", e.target.value)}/></Label></div>
             <Variables invalid={invalid} values={config.variables || []} change={value => field("variables", value)}/>
           </>}
-          {fields.map(([key, title, unit]) => <label className="wf-field" key={key}>{title} {unit}
-            <input aria-invalid={invalid} type="number" required step="any" name={key} value={config[key] ?? ""} onChange={e => field(key, numeric(e.target))}/></label>)}
-          {custom && <label className="compare-toggle"><input aria-invalid={invalid} type="checkbox" name="apply_to_total" checked={config.apply_to_total}
-            onChange={e => field("apply_to_total", e.target.checked)}/>计入总载荷</label>}
+          {fields.map(([key, title, unit]) => <Label className="wf-field" key={key}>{title} {unit}
+            <Input aria-invalid={invalid} type="number" required step="any" name={key} value={config[key] ?? ""} onChange={e => field(key, numeric(e.target))}/></Label>)}
+          {custom && <Label className="compare-toggle"><Checkbox aria-invalid={invalid} name="apply_to_total" checked={config.apply_to_total}
+            onCheckedChange={checked => field("apply_to_total", checked)}/>计入总载荷</Label>}
           {!enabled && <p className="wf-muted">节点已停用，运行时将跳过。</p>}
         </fieldset>
         <aside className="ndv-column ndv-output">
-          <BlueprintSection node={node} trace={activeTrace} strategies={choices} pending={preview.refreshing}/>
+          {NodeDiagram && <NodeDiagram node={node} project={next} trace={activeTrace} strategies={choices} pending={preview.refreshing}/>}
           <Connections {...links} edges={downstream}/>
           <div className="ndv-section-head">
             <h3>公式与输出</h3>
@@ -542,6 +371,7 @@ export function Inspector({node, initialSlot, initialDraft, project, scenarioSet
             expression={formula ? config.expression : null}/>
         </aside>
       </div>
-    </form>
-  </dialog>;
+    </div>
+    </DialogContent>
+  </Dialog>;
 }

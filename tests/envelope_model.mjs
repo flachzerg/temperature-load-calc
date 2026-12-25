@@ -151,7 +151,9 @@ if (process.argv.includes("--render")) test("JSX and CSS parse, legacy and edita
   const css = viaVite("lightningcss");
   const entry = fileURLToPath(new URL("../frontend/src/workflow/Envelope.jsx", import.meta.url));
   const bundle = await rolldown({
-    input: entry, external: ["react", "react-dom", "react/jsx-runtime", "lucide-react"],
+    input: entry,
+    resolve: {alias: {"@": fileURLToPath(new URL("../frontend/src", import.meta.url))}},
+    external: ["react", "react-dom", "react/jsx-runtime", "lucide-react", "radix-ui", "clsx", "tailwind-merge", "class-variance-authority"],
     plugins: [{
       name: "validate-styles",
       /** Parse every imported stylesheet before rendering its component. @param {string} id */
@@ -183,7 +185,7 @@ if (process.argv.includes("--render")) test("JSX and CSS parse, legacy and edita
       stale: !!scenarioSet, onCommitScenarios() {}, onPivot() {}}));
     assert.doesNotMatch(html, /NaN|Infinity|\u00b7/);
     assert.equal(html.match(/class="ev-point"/g).length, 82);
-    assert.equal(html.match(/class="envelope-kpi"/g).length, 3);
+    assert.equal(html.match(/class="[^"]*\benvelope-kpi\b[^"]*"/g).length, 3);
     assert.match(html, /零热流基准面 Z = 0 W/);
     if (scenarioSet) {
       assert.match(html, /待计算/);

@@ -456,7 +456,21 @@ try {
   await press('[data-canvas-action="reset-layout"]');
   await expectGraph(`Math.abs(document.querySelector('[data-module-id=mod_boundary]').getBoundingClientRect().top - ${beforeModRect.top}) <= 12`, "reset layout restores modular card position");
 
-  // Test left Case Rail column sorting (ascending -> descending -> reset).
+  // Test Scheme 1 Pure L2 Fleet Rail: all presets visible as uniform L2 cards, live CAD blueprint inside active card, HOI4 dark-slate hover breakdown, and Cases tab 3-column sorting!
+  await ready('[data-testid="tno-production-rail"]');
+  await ready('[data-testid="fleet-rail"]');
+  assert.ok(await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length >= 5"), "L2 Fleet Rail renders all discovered aircraft and domain projects");
+  await evaluate("document.querySelector('[data-fleet-item=\"v2\"]')?.scrollIntoView({block: 'start'})");
+  await mouse("mouseMoved", await center('[data-fleet-item="v2"] .tno-line-head'));
+  await ready('[data-testid="tno-hover-breakdown"]');
+  assert.ok(await evaluate("document.querySelector('[data-testid=tno-hover-breakdown]').textContent.includes('外壁')"), "HOI4 hover breakdown displays real branch thermal breakdown for v2 handoff");
+  await capture("workflow-scheme1-handoff-hover.png");
+  await mouse("mouseMoved", {x: 4, y: 4});
+  await expectGraph("!document.querySelector('[data-testid=tno-hover-breakdown]')", "HOI4 hover breakdown dismisses cleanly");
+
+  // Switch to Cases tab to verify 3-column sorting (ascending -> descending -> reset), then return to L2 Fleet tab.
+  await press('[data-rail-tab="cases"]');
+  await ready('[data-case-sort="total_w"]');
   const firstCaseBefore = await evaluate("document.querySelector('.workflow-case-row')?.dataset.workflowCase");
   await press('[data-case-sort="total_w"]');
   await expectGraph("document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'ascending'", "case rail sorts ascending by total_w");
@@ -464,6 +478,8 @@ try {
   await expectGraph("document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'descending'", "case rail sorts descending by total_w");
   await press('[data-case-sort="total_w"]');
   await expectGraph(`document.querySelector('[data-case-sort=total_w]').closest('[aria-sort]')?.getAttribute('aria-sort') === 'none' && document.querySelector('.workflow-case-row')?.dataset.workflowCase === ${JSON.stringify(firstCaseBefore)}`, "3rd click restores original case order");
+  await press('[data-rail-tab="lines"]');
+  await evaluate("document.querySelector('[data-fleet-item=\"v2\"]')?.scrollIntoView({block: 'start'})");
 
   // 2. 5-category 4-column ParameterPanel (with column sorting & no symbol scrollbars!) + AircraftBlueprint hover-float & reverse click.
   await ready('[data-testid="parameter-panel"]');
@@ -540,7 +556,7 @@ try {
   closeWatts((await runBatch(82)).point.total_w, baseline, "restored 50.8 mm baseline");
 
   // Parameter CSV export download.
-  await evaluate("document.querySelector('[data-testid=parameter-panel] details summary').click()");
+  await press('[data-testid="parameter-panel"] button[aria-label="导出参数"]');
   await press('[data-param-export="csv"]');
   await eventually(() => existsSync(resolve(downloadDir, "thermal-parameters.csv")), "parameter CSV download");
   assert.match(readFileSync(resolve(downloadDir, "thermal-parameters.csv"), "utf8"), /insulation\.nominal_thickness_m,50\.8,mm/);
@@ -558,7 +574,7 @@ try {
   // Verify hover FormulaPopover is portaled to document.body and paints ABOVE the right sidebar (never clipped behind table!).
   await mouse("mouseMoved", await center('[data-module-id="mod_floor_endwall"]'));
   await ready('.wf-popover');
-  assert.equal(await evaluate("document.querySelector('.wf-popover')?.parentElement === document.body"), true, "FormulaPopover portals to document.body above sidebar");
+  assert.equal(await evaluate("(() => { const p = document.querySelector('.wf-popover'); return p?.parentElement === document.body || p?.closest('[data-radix-popper-content-wrapper]')?.parentElement === document.body; })()"), true, "FormulaPopover portals to document.body above sidebar");
   assert.equal(await evaluate(`(() => {
     const pop = document.querySelector('.wf-popover');
     const r = pop.getBoundingClientRect();
@@ -631,6 +647,7 @@ try {
   await press('[data-workflow-edit-mode="orchestration"]');
   await ready('[data-canvas-action="tidy"]');
   await expectGraph("document.querySelectorAll('.workflow-node').length === 14", "orchestration mode opens 14 main-flow nodes");
+  await setTimeout(380);
   await press('[data-parent-id="n15"][data-subnode-slot="solar.effective_area"]');
   await ready('[data-testid="strategy-quick-editor"]');
   await keypress("Escape");
@@ -763,6 +780,50 @@ try {
   await ready('[data-testid="workflow-canvas"] .react-flow');
   await verifyReports(downloadDir);
   console.log("Chrome verified: restored ReactFlow Canvas + CAD BlueprintMini icons, Sankey diagram, sliding tabs, custom WorkflowSelect, zero symbol scrollbars, right-dock tab preservation, refined Blueprint, Interactive 3D Envelope, and all 4 report exports.");
+
+  // 6. Scheme 1 Pure L2 Fleet Rail + 4-stage v3 78-seat airliner + ISO 128-2 Wall Stack + clone variant + equipment_bay multi-domain!
+  const airlinerItem = '[data-fleet-item="thermal_cabin/parametric-cabin/1/preset:airliner-78"]';
+  await evaluate(`document.querySelector(${JSON.stringify(airlinerItem)})?.scrollIntoView({block: 'center'})`);
+  await press(airlinerItem + " .tno-line-head");
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('#status')?.textContent.includes('13')", "78-seat airliner completes 13 ground & cruise cases via L2 Fleet Rail");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 6, "v3 78-seat airliner projects full 4-stage 6-module calculation workflow on canvas");
+  assert.equal(await evaluate("document.querySelectorAll('[data-testid=\"aircraft-blueprint\"] [data-cad-frame]').length"), 65, "active L2 card CAD renders all 65 airliner frames");
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-testid=\"aircraft-blueprint\"] [data-cad-frame=\"5a\"]'))"), "active L2 card CAD renders alphanumeric frame 5a");
+  // Click stage-3 Wall module on canvas -> opens Wall Stack editor with ISO 128-2 / GB/T 4457.5 SECTION A-A hatch!
+  await press('[data-module-id="wall"]');
+  await ready('[data-testid="stack-section"]');
+  assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on 78-seat airliner");
+  await evaluate(`document.querySelector(${JSON.stringify(airlinerItem)})?.scrollIntoView({block: 'start'})`);
+  await mouse("mouseMoved", await center(airlinerItem + " .tno-line-head"));
+  await ready('[data-testid="tno-hover-breakdown"]');
+  await setTimeout(220);
+  await capture("workflow-scheme1-airliner78.png");
+  await mouse("mouseMoved", {x: 4, y: 4});
+
+  // Verify cloning active scheme via bottom dashed + card creates an independent editable L2 card.
+  const countBeforeClone = await evaluate("document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length");
+  await evaluate("document.querySelector('[data-testid=fleet-add-card]')?.scrollIntoView({block: 'center'})");
+  await press('[data-testid="fleet-add-card"]');
+  await ready('[data-fleet-action="clone"]');
+  await press('[data-fleet-action="clone"]');
+  await expectGraph(`document.querySelectorAll('[data-testid=fleet-rail] [data-fleet-item]').length === ${countBeforeClone + 1} && document.querySelector('#status')?.dataset.state === 'ok'`, "cloning active aircraft adds independent L2 scheme and calculates");
+
+  // Switch via L2 Fleet Rail to equipment_bay 2nd domain!
+  const bayItem = '[data-fleet-item="equipment_bay/equipment-bay-steady/1/equipment-bay-steady"]';
+  await evaluate(`document.querySelector(${JSON.stringify(bayItem)})?.scrollIntoView({block: 'center'})`);
+  await press(bayItem + " .tno-line-head");
+  await expectGraph("document.querySelector('#status')?.dataset.state === 'ok' && document.querySelector('[data-domain-id=\"equipment_bay\"]') !== null", "equipment_bay 2nd domain boots and calculates via L2 Fleet Rail");
+  assert.equal(await evaluate("document.querySelectorAll('.workflow-module-node[data-module-id]').length"), 4, "equipment_bay projects 4 manifest modules");
+  assert.equal(await evaluate("document.querySelector('[data-testid=\"aircraft-blueprint\"]')"), null, "equipment_bay hides aircraft blueprint");
+  await evaluate(`document.querySelector(${JSON.stringify(bayItem)})?.scrollIntoView({block: 'center'})`);
+  await mouse("mouseMoved", await center(bayItem + " .tno-line-head"));
+  await ready('[data-testid="tno-hover-breakdown"]');
+  await setTimeout(220);
+  await capture("workflow-scheme1-equipment-bay.png");
+  await mouse("mouseMoved", {x: 4, y: 4});
+  assert.equal(await evaluate("document.querySelectorAll('select, input[type=\"checkbox\"]').length"), 0, "zero native select/checkbox on equipment_bay");
+  assert.equal(await evaluate("/驾驶舱|座舱|客舱/.test((document.querySelector('.workflow-main')?.textContent || '') + (document.querySelector('#workflow-sidebar-pane')?.textContent || ''))"), false, "zero cabin terminology leaked into equipment_bay canvas or inspector");
+  console.log("Chrome verified Scheme 1 Unified L2 Fleet Rail, 4-stage v3 78-seat airliner, ISO 128-2 Wall Stack, cloning & equipment_bay.");
   await switchProject("v1");
   await ready("#calculate");
   await click('#calculate');

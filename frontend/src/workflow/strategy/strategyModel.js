@@ -1,4 +1,5 @@
 /** Shared strategy display metadata, companion parameter specs and state helpers. */
+import {readBinding, validateBinding} from "../../workbench/forms/bindings.js";
 import {formatValue} from "../values.js";
 
 export const SHORT_STRATEGY_TITLES = {
@@ -23,64 +24,6 @@ export const SHORT_STRATEGY_TITLES = {
   per_case_structural_delta_t: "结构温差 UA",
 };
 
-/** Companion parameters aligned strictly with backend effective defaults and bounds. */
-export const STRATEGY_FIELD_SPECS = {
-  "solar.effective_area/direct_projection": [
-    {
-      name: "azimuth_deg",
-      label: "方位角 α",
-      fullLabel: "太阳方位角",
-      unit: "°",
-      min: 0,
-      max: 360,
-      defaultValue: 0,
-      placeholder: "0（示例 51）",
-      storage: "node_config",
-      nodeType: "glazing.solve",
-    },
-    {
-      name: "elevation_deg",
-      label: "高度角 γ",
-      fullLabel: "太阳高度角",
-      unit: "°",
-      min: 0,
-      max: 90,
-      defaultValue: 0,
-      placeholder: "0（示例 42）",
-      storage: "node_config",
-      nodeType: "glazing.solve",
-    },
-  ],
-  "skin.boundary/prescribed": [
-    {
-      name: "skin_c",
-      label: "指定蒙皮温度",
-      fullLabel: "指定蒙皮温度",
-      unit: "°C",
-      min: -273.15,
-      max: 2000,
-      defaultValue: "",
-      required: true,
-      placeholder: "例如 20",
-      storage: "node_config",
-      nodeType: "environment.skin_solar",
-    },
-  ],
-  "gap.transfer/fixed_h": [
-    {
-      name: "fixed_gap_h_w_m2_k",
-      label: "气隙换热系数 h",
-      fullLabel: "气隙换热系数",
-      unit: "W/(m² K)",
-      min: 1e-12,
-      max: 1e6,
-      defaultValue: 5,
-      placeholder: "5",
-      storage: "solver",
-    },
-  ],
-};
-
 export const PARAM_LINK_FOR_SLOT = {
   "solar.transmittance": {category: "glazing_solar", group: "glazing_optical", label: "查看光学参数"},
   "solar.effective_area": {category: "glazing_solar", group: "glazing_optical", label: "查看光学参数"},
@@ -93,12 +36,9 @@ export const PARAM_LINK_FOR_SLOT = {
   "personnel.sensible": {category: "internal_loads", group: "personnel", label: "查看人员参数"},
 };
 
-/** Clean presentation-only separators and internal step markers without introducing middle dots. @param {unknown} value */
+/** Normalize presentation separators without interpreting business identifiers. @param {unknown} value */
 export function cleanStrategyText(value) {
-  return typeof value === "string"
-    ? value.replace(/\u00b7/g, " ").replace(/\bn\d{2}\b/g, "")
-      .replace(/\bB4\b/g, "4 框前隔板").replace(/\bB26\b/g, "26 框后隔板").trim()
-    : "";
+  return typeof value === "string" ? value.replace(/\u00b7/g, " ").trim() : "";
 }
 
 /** Return the effective selected strategy ID for an interface slot. @param {object} slot @param {Record<string,string>} [strategies] */
@@ -115,83 +55,53 @@ export function isNonDefaultStrategy(slot, strategies) {
 /** Return a concise display label for segmented controls and canvas strips. @param {object|string} strategyOrId @param {object} [slot] */
 export function shortStrategyTitle(strategyOrId, slot) {
   const id = typeof strategyOrId === "string" ? strategyOrId : strategyOrId?.id;
-  if (id && SHORT_STRATEGY_TITLES[id]) return SHORT_STRATEGY_TITLES[id];
   const spec = typeof strategyOrId === "object" && strategyOrId
     ? strategyOrId
     : slot?.strategies?.find(item => item.id === id);
-  return cleanStrategyText(spec?.short_title || spec?.title || id || slot?.label || "");
+  const legacy = slot?.legacyThermal || ["handoff-cabin-20261220","legacy-v1-compat"].includes(slot?.workflow_id);
+  const fallback = legacy && Object.hasOwn(SHORT_STRATEGY_TITLES,id) ? SHORT_STRATEGY_TITLES[id] : "";
+  return cleanStrategyText(spec?.short_title || spec?.title || fallback || id || slot?.label || "");
 }
 
-/** Return the companion parameter specs required by one interface + strategy pair. @param {string} interfaceId @param {string} strategyId */
-export function strategyFieldSpecs(interfaceId, strategyId) {
-  if (!interfaceId || !strategyId) return [];
-  return STRATEGY_FIELD_SPECS[`${interfaceId}/${strategyId}`] ?? [];
+/** Normalize only fields declared by the selected registry entry. @param {object} slot @param {string} strategyId */
+export function strategyFieldSpecs(slot, strategyId) {
+  const strategy = slot?.strategies?.find(option => option.id === strategyId);
+  return (strategy?.params_schema?.fields ?? []).map(field => {
+    const binding = validateBinding(field.binding);
+    const fieldKey = `${binding.scope}:${binding.owner_type || ""}:${binding.field}`;
+    return {...field, binding, fieldKey, name: field.name || binding.field, defaultValue: field.default ?? "",
+      storage: binding.scope, nodeType: binding.owner_type};
+  });
 }
 
-/** Identify whether a node.config key is owned by a known strategy companion field. @param {string} nodeType @param {string} key */
-export function isStrategyConfigKey(nodeType, key) {
-  for (const specs of Object.values(STRATEGY_FIELD_SPECS)) {
-    if (specs.some(spec => spec.storage === "node_config" && spec.nodeType === nodeType && spec.name === key)) {
-      return true;
-    }
-  }
-  return false;
+/** Find a config field owned by a strategy in this document. @param {string} nodeType @param {string} key @param {Iterable} slots */
+export function isStrategyConfigKey(nodeType, key, slots) {
+  return [...slots].some(slot => slot.strategies.some(option => strategyFieldSpecs(slot, option.id).some(
+    spec => spec.binding.scope === "node_config" && spec.nodeType === nodeType && spec.binding.field === key)));
 }
 
-/** Locate the node instance that stores config fields for a slot. @param {object} draft @param {object} slot @param {object} [spec] */
-export function resolveSlotOwnerNode(draft, slot, spec) {
-  const nodes = draft?.nodes || [];
-  if (slot?.nodeId) {
-    const exact = nodes.find(node => node.id === slot.nodeId);
-    if (exact && (!spec?.nodeType || exact.type === spec.nodeType)) return exact;
-  }
-  if (spec?.nodeType) {
-    const byType = nodes.find(node => node.type === spec.nodeType);
-    if (byType) return byType;
-  }
-  return nodes.find(node => node.strategy_slots?.some(s => s.interface_id === slot?.interface_id)) || null;
+/** Disambiguate repeated node types using the selected owner. @param {object} draft @param {object} slot @param {object} spec */
+export function strategyContext(draft, slot, spec) {
+  const owner = draft.nodes.find(node => node.id === slot.nodeId && node.type === spec.binding.owner_type);
+  return {nodeId: owner?.id};
 }
 
-/** Read a companion field value from the workflow without mutating the draft. @param {object} draft @param {object} slot @param {object} spec */
-export function readStrategyFieldValue(draft, slot, spec) {
-  if (spec.storage === "solver") {
-    const raw = draft?.solver?.[spec.name];
-    return raw !== undefined && raw !== null ? raw : spec.defaultValue;
-  }
-  const owner = resolveSlotOwnerNode(draft, slot, spec);
-  const raw = owner?.config?.[spec.name];
-  return raw !== undefined && raw !== null ? raw : spec.defaultValue;
+/** Resolve companion values using the same owner as the immutable transaction. @param {object} draft @param {object} slot @param {object} spec @param {object} [project] */
+export function readStrategyFieldValue(draft, slot, spec, project) {
+  return readBinding({...project, workflow: draft}, spec.binding, strategyContext(draft, slot, spec)) ?? spec.defaultValue;
 }
 
-/** Collect all companion fields for a strategy together with their current values. @param {object} draft @param {object} slot @param {string} strategyId */
-export function strategyFieldsWithValues(draft, slot, strategyId) {
-  return strategyFieldSpecs(slot?.interface_id, strategyId).map(spec => ({
-    ...spec,
-    value: readStrategyFieldValue(draft, slot, spec),
-  }));
+/** Collect the selected method's typed controls. @param {object} draft @param {object} slot @param {string} strategyId @param {object} [project] */
+export function strategyFieldsWithValues(draft, slot, strategyId, project) {
+  return strategyFieldSpecs(slot, strategyId).map(spec => ({...spec, value: readStrategyFieldValue(draft, slot, spec, project)}));
 }
 
-/** Build a compact readout string for the canvas strategy strip (including key parameter values). @param {object} slot @param {object} draft */
-export function formatStripStrategyValue(slot, draft) {
-  const activeId = effectiveStrategyId(slot, draft?.strategies);
-  const base = shortStrategyTitle(activeId, slot);
-  if (slot.interface_id === "gap.transfer" && activeId === "fixed_h") {
-    const h = readStrategyFieldValue(draft, slot, STRATEGY_FIELD_SPECS["gap.transfer/fixed_h"][0]);
-    return Number.isFinite(Number(h)) ? `${base} ${formatValue(Number(h), 2)}` : base;
-  }
-  if (slot.interface_id === "skin.boundary" && activeId === "prescribed") {
-    const t = readStrategyFieldValue(draft, slot, STRATEGY_FIELD_SPECS["skin.boundary/prescribed"][0]);
-    return t !== "" && Number.isFinite(Number(t)) ? `${base} ${formatValue(Number(t), 1)}°C` : base;
-  }
-  if (slot.interface_id === "solar.effective_area" && activeId === "direct_projection") {
-    const [azSpec, elSpec] = STRATEGY_FIELD_SPECS["solar.effective_area/direct_projection"];
-    const az = readStrategyFieldValue(draft, slot, azSpec);
-    const el = readStrategyFieldValue(draft, slot, elSpec);
-    if (Number.isFinite(Number(az)) && Number.isFinite(Number(el))) {
-      return `${base} ${formatValue(Number(az), 0)}°/${formatValue(Number(el), 0)}°`;
-    }
-  }
-  return base;
+/** Show compact companion values and units without assuming specific methods. @param {object} slot @param {object} draft @param {object} [project] */
+export function formatStripStrategyValue(slot, draft, project) {
+  const active = effectiveStrategyId(slot, draft?.strategies);
+  const values = strategyFieldsWithValues(draft, slot, active, project).filter(f => f.value !== "")
+    .map(f => typeof f.value === "number" ? formatValue(f.value, 2) + (f.unit?.length <= 2 ? f.unit : "") : String(f.value));
+  return [shortStrategyTitle(active, slot), values.join("/")].filter(Boolean).join(" ");
 }
 
 /** List all nodes in the workflow that share an interface slot. @param {object} slot @param {object} draft */
