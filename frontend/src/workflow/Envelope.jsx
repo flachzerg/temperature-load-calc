@@ -1,10 +1,8 @@
 import {AppTooltip} from "../workbench/ui/AppTooltip";
-import {TooltipProvider} from "@/components/ui/tooltip";
-import {Button} from "@/components/ui/button";
-import {Input} from "@/components/ui/input";
-import {Label} from "@/components/ui/label";
-import {Checkbox} from "@/components/ui/checkbox";
-import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
+import {
+  Button, Checkbox, Input, Label, Popover, PopoverContent, PopoverTrigger,
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TooltipProvider,
+} from "@/design-system/index.js";
 import React, {Fragment, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {
   Columns3, ExternalLink, Maximize2, Minimize2, PanelRightClose, PanelRightOpen,
@@ -34,7 +32,7 @@ const columns = [
 ];
 const parametricColumns = [
   ["label", "工况"], ["altitude_m", "海拔", "m"], ["ambient_c", "环境", "°C"], ["t_skin_c", "蒙皮", "°C"],
-  ["wall_w", "外壁与框桁", "W"], ["floor_bulkhead_w", "地板与隔板", "W"], ["glazing_solar_w", "透明面与太阳", "W"],
+  ["wall_w", "外壁与框桁", "W"], ["floor_bulkhead_w", "地板与隔板", "W"], ["glazing_solar_w", "舷窗与日照", "W"],
   ["internal_w", "内部热载荷", "W"], ["total_w", "总载荷", "W"], ["status", "状态"],
 ];
 const fixed = new Set(["label", "total_w", "ua_total_w_k", "status"]);
@@ -65,12 +63,12 @@ function Numerator({item}) {
   const breakdown = item.ua_numerator_breakdown;
   const sum = uaNumerator(item);
   return <div className="em-appendix">
-    <strong>附录 A 小温差 UA 分子拆解（ΔT = {signed(item.delta_t_k, 3)} K）</strong>
+    <strong>温差较小时的 UA 计算明细（ΔT = {signed(item.delta_t_k, 3)} K）</strong>
     {sum !== null ? <>
       <span>围护壁面 Φ<sub>wall</sub> = {signed(breakdown.wall_w, 2)} W</span> +
       <span>气密地板 Φ<sub>floor</sub> = {signed(breakdown.floor_w, 2)} W</span> +
       <span>端隔板 Φ<sub>partition</sub> = {signed(breakdown.partition_w, 2)} W</span> =
-      <b>UA 物理分子合计 {signed(sum, 2)} W</b>
+      <b>结构传热合计 {signed(sum, 2)} W</b>
       → <b>UA = {uaValue(item)} W/K</b>
     </> : "暂无分项数据"}
     <small>已计入结构热流 {signed(item.structural_applied_w, 2)} W。小温差会放大各传热边界的差异。</small>
@@ -99,7 +97,7 @@ const MatrixCell = React.memo(function MatrixCell({item, column, expanded}) {
   if (key === "ua_total_w_k") return <>{uaValue(item)}
     {item.zero_delta_t ? <span className="em-zero">零温差</span> : item.small_delta_t &&
       <Button variant="ghost" size="sm" type="button" className="em-small" aria-expanded={expanded}>小温差</Button>}</>;
-  if (key === "total_w") return <strong style={{color: value < 0 ? "var(--ds-cold)" : value > 0 ? "var(--ds-hot)" : undefined}}>{signed(value)}</strong>;
+  if (key === "total_w") return <strong style={{color: value < 0 ? "var(--wb-thermal-cold)" : value > 0 ? "var(--wb-thermal-hot)" : undefined}}>{signed(value)}</strong>;
   if (unit === "W") return signed(value);
   return key === "delta_t_k" ? signed(value, 2) : formatValue(value, 2);
 });
@@ -345,8 +343,8 @@ export function useEnvelopeController({scenarioSet, result, priorInputs = null, 
     ["all", "全部", matches], ["ground", "地面", matches.filter(item => item.mode === "ground")],
     ["flight", "空中", matches.filter(item => item.mode === "flight")],
     ["extreme", "极值", matches.filter(item => ids.has(item.scenario_id))],
-    ["opposite", "冷热相反", matches.filter(item => item.opposite_sign_zones)],
-    ["small-delta", "小温差 UA", matches.filter(item => item.small_delta_t)],
+    ["opposite", "冷热需求相反", matches.filter(item => item.opposite_sign_zones)],
+    ["small-delta", "小温差", matches.filter(item => item.small_delta_t)],
     ["unconverged", "未收敛", matches.filter(item => !item.pending && item.status !== "passed" && item.status !== "solved" && !(item.status == null && Number.isFinite(item.total_w)))],
   ];
   const scopes = isParametric
@@ -481,32 +479,32 @@ export function EnvelopeMatrix({controller, inSidebar = false, collapsed = false
     </div>
     {error && <div role="alert" className="ev-error">{error}<Button variant="ghost" size="sm" type="button" onClick={() => setError("")}>关闭</Button></div>}
     <div className="matrix-scroll" ref={scroll}>
-      <table className="envelope-table" data-editing={editing}>
-        <thead><tr>{visible.map(([key, label, unit]) => {
+      <Table className="envelope-table" data-editing={editing}>
+        <TableHeader><TableRow>{visible.map(([key, label, unit]) => {
           const index = activeSort.findIndex(entry => entry.key === key);
           const direction = activeSort[index]?.direction;
           const align = key === "label" ? "left" : key === "cold" ? "center" : "right";
           const sortHint = "排序（升序、降序、恢复），按住 Shift 追加多列排序";
-          return <th key={key} data-column={key} scope="col" aria-sort={ariaSort(direction)}>
+          return <TableHead key={key} data-column={key} scope="col" aria-sort={ariaSort(direction)}>
             <SortButton direction={direction} align={align} order={activeSort.length > 1 && index >= 0 ? index + 1 : 0}
               data-sort={key} tooltip={sortHint} aria-label={`${label}${unit ? " " + unit : ""} ${sortHint}`}
               onClick={event => toggleSort(key, event.shiftKey)}>
               {label}{unit && " " + unit}
             </SortButton>
-          </th>;
-        })}<th scope="col" data-column="action">操作</th></tr></thead>
-        <tbody>{rows.map(item => {
+          </TableHead>;
+        })}<TableHead scope="col" data-column="action">操作</TableHead></TableRow></TableHeader>
+        <TableBody>{rows.map(item => {
           const id = item.scenario_id;
           const open = !editing && expanded === id && item.small_delta_t;
           return <Fragment key={id}>
-            <tr data-scenario-id={id} aria-current={id === currentCaseId} data-small-delta={item.small_delta_t}
+            <TableRow data-scenario-id={id} aria-current={id === currentCaseId} data-small-delta={item.small_delta_t}
               data-hover={hover === id} onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
               onClick={() => {if (!editing && item.small_delta_t) setView(old => ({...old, expanded: open ? null : id}));}}>
-              {visible.map(column => <td key={column[0]} data-column={column[0]}>
+              {visible.map(column => <TableCell key={column[0]} data-column={column[0]}>
                 {editing ? <InputCell {...{item, column, disabled, update}} onError={setError}/>
                   : <MatrixCell item={item} column={column} expanded={!!open}/>}
-              </td>)}
-              <td data-column="action"><div>
+              </TableCell>)}
+              <TableCell data-column="action"><div>
                 <AppTooltip label="进入主流程" side="left">
                   <Button variant="ghost" size="sm" type="button" className="table-action" aria-label={"进入主流程 " + item.label}
                     onClick={event => {event.stopPropagation(); onPivot(id);}}><ExternalLink size={14}/></Button>
@@ -516,19 +514,19 @@ export function EnvelopeMatrix({controller, inSidebar = false, collapsed = false
                     disabled={disabled || inputs.length <= 1} onClick={() => commit(inputs.filter(row => row.id !== id))}>
                     <Trash2 size={14}/></Button>
                 </AppTooltip>}
-              </div></td>
-            </tr>
-            {open && <tr><td colSpan={visible.length + 1}><Numerator item={item}/></td></tr>}
+              </div></TableCell>
+            </TableRow>
+            {open && <TableRow><TableCell colSpan={visible.length + 1}><Numerator item={item}/></TableCell></TableRow>}
           </Fragment>;
-        })}</tbody>
-      </table>
+        })}</TableBody>
+      </Table>
       {!rows.length && <p className="empty-state">没有匹配的工况</p>}
     </div>
     <footer className="ev-status" data-stale={!!stale} role="status">
       <span className="ev-tally"><span>显示 </span>{rows.length} <span>个工况，</span>共 {cases.length} 个</span>
       {(loading || busy || stale) && <span>{loading ? "正在校验 CSV" : busy ? "计算中" : <><span>输入已修改，</span>结果待更新</>}</span>}
       {stale && <Button size="sm" type="button" data-workflow-action="recalculate-envelope" disabled={busy || loading || !onRecalculate}
-        onClick={() => onRecalculate()}>重新计算包线</Button>}
+        onClick={() => onRecalculate()}>重新计算全部工况</Button>}
     </footer>
   </section>;
 
@@ -540,8 +538,18 @@ export function EnvelopeMatrix({controller, inSidebar = false, collapsed = false
 }
 
 /** Render the center 3D envelope stage (or full-width matrix) beneath the shared workbench floating HUD. @param {object} props */
-export function EnvelopeStage({controller, packPicker, hudInStage = true}) {
+export function EnvelopeStage({controller, packPicker, hudInStage = true, cardMode = false, expanded = false, onToggleExpand = null}) {
   const {cases, winners, currentCaseId, camera, onCameraChange, hover, hoverPoint, onPivot, converged, convergence, full} = controller;
+  if (cardMode) {
+    return <Envelope3D
+      cardMode
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+      {...{winners, currentCaseId, camera, onCameraChange, hover, onPivot}}
+      rows={cases}
+      onHover={hoverPoint}
+    />;
+  }
   return <div className="workflow-envelope envelope-analysis" data-testid="workflow-envelope"
     data-hud={hudInStage ? "stage" : undefined} data-full={full}>
     <div className="ev-stage-body">

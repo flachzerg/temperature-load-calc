@@ -107,7 +107,7 @@ export function StationDrawing({model, resolved, compact, current, active, onPic
             y1={(top + bottom) / 2}
             x2={pad + span}
             y2={(top + bottom) / 2}
-            stroke="#6ea7ba"
+            stroke="var(--wb-blueprint-accent)"
             strokeWidth="0.6"
             strokeDasharray="10 3 2 3"
             opacity="0.45"
@@ -135,7 +135,7 @@ export function StationDrawing({model, resolved, compact, current, active, onPic
                   <rect x={s.leftX} y={y + 1} width={s.size * (s.gross ? s.net / s.gross : 0)} height="3" fill={tone}/>
                   {fit > 0 && <text x={s.x} y={y + (compact ? 21 : 26)} fill={tone}>{name.length > fit ? `${name.slice(0, fit - 1)}…` : name}</text>}
                   {!compact && panes > 0 && (
-                    <g fill="#38bdf8" fillOpacity=".28" stroke="#9fd4e0" strokeWidth="0.6">
+                    <g fill="var(--wb-thermal-cold)" fillOpacity=".22" stroke="var(--wb-thermal-cold)" strokeWidth="0.6">
                       {Array.from({length: Math.min(panes, Math.floor(s.size / 12))}, (_, i) => {
                         const slots = Math.min(panes, Math.floor(s.size / 12));
                         return <rect key={i} x={s.leftX + (i + 0.5) * s.size / slots - 2.5} y={y + 6} width="5" height="7" rx="2"/>;
@@ -143,7 +143,7 @@ export function StationDrawing({model, resolved, compact, current, active, onPic
                     </g>
                   )}
                   {!compact && Number.isFinite(s.power) && (
-                    <g color={s.power > 0 ? "#f59e0b" : "#38bdf8"}>
+                    <g color={s.power > 0 ? "var(--wb-thermal-hot)" : "var(--wb-thermal-cold)"}>
                       {s.power !== 0 && (
                         <path transform={`translate(${s.x - (s.size > 88 ? 36 : 0)} ${y + 44}) scale(1 ${Math.sign(s.power)})`}
                           d="M0 -8V8M-4 4L0 8L4 4" stroke="currentColor" strokeWidth="1.6" fill="none"/>
@@ -151,7 +151,7 @@ export function StationDrawing({model, resolved, compact, current, active, onPic
                       {s.size > 88 && <text x={s.x + 6} y={y + 48}>{watts(s.power)}</text>}
                     </g>
                   )}
-                  {!!s.floors.length && <path d={`M${s.leftX} ${y + pitch - 8}h${s.size}m0 4h${-s.size}`} stroke="#f59e0b" strokeOpacity="0.8" strokeWidth="1.6"/>}
+                  {!!s.floors.length && <path d={`M${s.leftX} ${y + pitch - 8}h${s.size}m0 4h${-s.size}`} stroke="var(--wb-thermal-hot)" strokeOpacity="0.8" strokeWidth="1.6"/>}
                 </g>
               </AppTooltip>
             );
@@ -161,11 +161,11 @@ export function StationDrawing({model, resolved, compact, current, active, onPic
             const y = top - 14 - frame.lane * 15;
             return (
               <React.Fragment key={frame.id}>
-                <path d={`M${frame.x} ${y + 4} V${bottom}`} stroke="#9fd4e0" opacity={active === frame.id ? 0.9 : 0.28} pointerEvents="none"/>
+                <path d={`M${frame.x} ${y + 4} V${bottom}`} stroke="var(--wb-blueprint-ink)" opacity={active === frame.id ? 0.85 : 0.25} pointerEvents="none"/>
                 <AppTooltip text={label}>
                   <g {...events("frames", frame, label)} data-cad-frame={frame.label}>
                     <rect x={frame.x - frame.half} y={y - 11} width={frame.half * 2} height="15" fill="transparent"/>
-                    <text x={frame.x} y={y} fill="#cfe8f0">{frame.label || frame.id}</text>
+                    <text x={frame.x} y={y} fill="var(--wb-blueprint-ink)">{frame.label || frame.id}</text>
                   </g>
                 </AppTooltip>
               </React.Fragment>
@@ -181,9 +181,9 @@ export function StationDrawing({model, resolved, compact, current, active, onPic
             return (
               <AppTooltip key={row.id} text={label}>
                 <g {...events("bulkheads", row, label)} transform={`translate(${row.x} 0)`}>
-                  <path d={`M0 ${top - 4} V${bottom}`} stroke={row.kind === "interzone" ? "#c4b5fd" : "#f59e0b"} strokeWidth="3.2"/>
-                  <path d={`M0 ${bottom}V${y}`} stroke="#9fd4e0"/>
-                  <path d={`M0 ${y - 5}l5.5 5.5 -5.5 5.5 -5.5 -5.5Z`} fill={row.kind === "interzone" ? "#c4b5fd" : "#f59e0b"}/>
+                  <path d={`M0 ${top - 4} V${bottom}`} stroke={row.kind === "interzone" ? "var(--wb-blueprint-accent)" : "var(--wb-thermal-hot)"} strokeWidth="3.2"/>
+                  <path d={`M0 ${bottom}V${y}`} stroke="var(--wb-ink-muted)"/>
+                  <path d={`M0 ${y - 5}l5.5 5.5 -5.5 5.5 -5.5 -5.5Z`} fill={row.kind === "interzone" ? "var(--wb-blueprint-accent)" : "var(--wb-thermal-hot)"}/>
                 </g>
               </AppTooltip>
             );

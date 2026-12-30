@@ -4,7 +4,10 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [tailwindcss()],
-  resolve: {alias: {"@": fileURLToPath(new URL("./src", import.meta.url))}},
+  resolve: {alias: {
+    "@": fileURLToPath(new URL("./src", import.meta.url)),
+    "@thermal-core": fileURLToPath(new URL("../packages/thermal-core/src", import.meta.url)),
+  }},
   base: "/",
   build: {
     outDir: "../temperature_load/web/dist",

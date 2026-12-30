@@ -1,0 +1,731 @@
+/* Headerless 2D Aerospace CAD Blueprint Viewport styles (100% --wb-* tokens, zero hardcoded hex). */
+
+.bpv-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--wb-blueprint-bg);
+  color: var(--wb-blueprint-ink);
+  font-family: var(--wb-font-sans);
+  overflow: hidden;
+  user-select: none;
+  container-type: inline-size;
+}
+
+.bpv-root[data-collapsed="true"] {
+  height: 30px;
+  min-height: 30px;
+  flex: 0 0 30px;
+}
+
+.bpv-collapsed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--wb-bg-subtle);
+  border-bottom: 1px solid var(--wb-border-hairline);
+}
+
+.bpv-collapsed-title {
+  font-size: var(--wb-text-xs);
+  font-weight: 650;
+  color: var(--wb-ink-primary);
+}
+
+.bpv-collapsed-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bpv-float-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bpv-canvas-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--wb-blueprint-bg);
+}
+
+/* Floating translucent corner controls (reclaiming 36px vertical header bar) */
+.bpv-float-tl {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bpv-float-tr {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bpv-float-pill {
+  background: color-mix(in srgb, var(--wb-bg-surface) 92%, transparent);
+  border: 1px solid var(--wb-border-strong);
+  border-radius: var(--wb-radius-control);
+}
+
+.bpv-stale-readout {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--wb-status-warn-border);
+  border-radius: var(--wb-radius-control);
+  background: var(--wb-status-warn-bg);
+  color: var(--wb-status-warn);
+  font-family: var(--wb-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bpv-float-btn {
+  height: 24px;
+  padding: 0 7px;
+  gap: 4px;
+  font-family: var(--wb-font-mono);
+  font-size: 11px;
+  background: color-mix(in srgb, var(--wb-bg-surface) 92%, transparent);
+  border-color: var(--wb-border-strong);
+  color: var(--wb-ink-secondary);
+}
+
+.bpv-float-icon-btn,
+.bpv-float-extra .bpv-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: color-mix(in srgb, var(--wb-bg-surface) 92%, transparent);
+  border: 1px solid var(--wb-border-strong);
+  border-radius: var(--wb-radius-control);
+  color: var(--wb-ink-secondary);
+}
+
+.bpv-float-extra {
+  display: inline-flex;
+  align-items: center;
+}
+
+.bpv-frame-select {
+  height: 24px;
+  min-width: 112px;
+  font-size: 11px;
+}
+
+.bpv-layers-popover {
+  width: 224px;
+  padding: 8px 10px;
+  background: var(--wb-bg-elevated);
+  border-color: var(--wb-border-popover);
+}
+
+.bpv-layers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--wb-border-hairline);
+  font-size: var(--wb-text-xs);
+  font-weight: 650;
+  color: var(--wb-ink-primary);
+}
+
+.bpv-layers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.bpv-layer-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--wb-ink-secondary);
+  cursor: pointer;
+}
+
+.bpv-empty {
+  color: var(--wb-ink-muted);
+  font-size: var(--wb-text-sm);
+}
+
+.bpv-float-bl {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.bpv-heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border: 1px solid var(--wb-border-hairline);
+  border-radius: var(--wb-radius-control);
+  background: color-mix(in srgb, var(--wb-bg-surface) 92%, transparent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.bpv-heat-legend-label.is-cold {
+  color: var(--wb-thermal-cold);
+}
+
+.bpv-heat-legend-label.is-hot {
+  color: var(--wb-thermal-hot);
+}
+
+.bpv-heat-legend-bar {
+  display: inline-block;
+  width: 64px;
+  height: 6px;
+  border-radius: var(--wb-radius-pill);
+  border: 1px solid var(--wb-border-hairline);
+  background: linear-gradient(90deg, var(--wb-thermal-cold), var(--wb-bg-surface), var(--wb-thermal-hot));
+}
+
+.bpv-status-bar {
+  padding: 2px 7px;
+  border: 1px solid var(--wb-border-hairline);
+  border-radius: var(--wb-radius-control);
+  background: color-mix(in srgb, var(--wb-bg-surface) 92%, transparent);
+  color: var(--wb-ink-secondary);
+  font-family: var(--wb-font-mono);
+  font-size: 10.5px;
+  pointer-events: none;
+}
+
+/* SVG drafting primitives */
+.bpv-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.bpv-grid-line {
+  fill: none;
+  stroke: var(--wb-blueprint-grid);
+  stroke-width: 0.65;
+  opacity: 0.55;
+}
+
+.bpv-hatch-radome {
+  stroke: var(--wb-ink-disabled);
+  stroke-width: 0.9;
+}
+
+.bpv-hatch-wingbox {
+  stroke: var(--wb-thermal-hot);
+  stroke-width: 1.05;
+}
+
+/* Synced table selection highlight band + callout */
+.bpv-sync-band-fill {
+  fill: var(--wb-status-info-bg);
+  opacity: 0.72;
+}
+
+.bpv-sync-axis {
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.1;
+  opacity: 0.65;
+}
+
+.bpv-sync-box {
+  fill: none;
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.8;
+}
+
+.bpv-sync-node {
+  fill: var(--wb-blueprint-bg);
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.6;
+}
+
+.bpv-sync-leader {
+  fill: none;
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.2;
+}
+
+.bpv-sync-pill-bg {
+  fill: var(--wb-status-info-bg);
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1;
+}
+
+.bpv-sync-pill-text {
+  fill: var(--wb-status-info);
+  font-size: 10.5px;
+  font-weight: 650;
+  font-family: var(--wb-font-sans);
+}
+
+/* Clickable segments & translucent fuselage thermal heatmap fills */
+.bpv-seg-band {
+  fill: transparent;
+  stroke: none;
+  cursor: pointer;
+  transition: fill 110ms ease;
+}
+
+.bpv-seg-band.is-hover:not([data-heat-tone]) {
+  fill: color-mix(in srgb, var(--wb-blueprint-accent) 9%, transparent);
+}
+
+.bpv-seg-band.is-active:not([data-heat-tone]) {
+  fill: color-mix(in srgb, var(--wb-blueprint-accent) 14%, transparent);
+}
+
+.bpv-seg-band[data-heat-tone="hot"] {
+  fill: color-mix(in srgb, var(--wb-thermal-hot) var(--bpv-heat-alpha, 22%), transparent);
+}
+
+.bpv-seg-band[data-heat-tone="cold"] {
+  fill: color-mix(in srgb, var(--wb-thermal-cold) var(--bpv-heat-alpha, 22%), transparent);
+}
+
+.bpv-seg-band[data-heat-tone="neutral"] {
+  fill: color-mix(in srgb, var(--wb-thermal-neutral) var(--bpv-heat-alpha, 14%), transparent);
+}
+
+.bpv-seg-band[data-heat-tone].is-hover {
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.1;
+}
+
+/* Synchronized frame-range selection band & vertical boundary ticks */
+.bpv-frame-range-band {
+  fill: var(--wb-blueprint-accent);
+  fill-opacity: 0.22;
+  stroke: none;
+}
+
+.bpv-frame-range-edge {
+  fill: none;
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.5;
+  stroke-opacity: 0.9;
+}
+
+/* OML CAD strokes */
+.bpv-oml {
+  fill: none;
+  stroke: var(--wb-blueprint-ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bpv-role-hull {
+  fill: color-mix(in srgb, var(--wb-blueprint-bg) 40%, transparent);
+  stroke: var(--wb-blueprint-ink);
+  stroke-width: 1.5;
+}
+
+.bpv-svg[data-heat-active="true"] .bpv-role-hull {
+  fill: none;
+}
+
+.bpv-role-tail_fin,
+.bpv-role-h_stab,
+.bpv-role-wing_root,
+.bpv-role-delta_wing,
+.bpv-role-nacelle,
+.bpv-role-nozzle {
+  fill: var(--wb-blueprint-bg);
+  stroke: var(--wb-blueprint-ink);
+  stroke-width: 1.25;
+}
+
+.bpv-role-wing_fairing {
+  fill: color-mix(in srgb, var(--wb-bg-subtle) 75%, transparent);
+  stroke: var(--wb-ink-secondary);
+  stroke-width: 1.05;
+}
+
+.bpv-role-radome {
+  stroke: var(--wb-ink-muted);
+  stroke-width: 0.9;
+}
+
+.bpv-role-wing_box {
+  stroke: var(--wb-thermal-hot);
+  stroke-width: 1.15;
+}
+
+.bpv-role-cargo_bay {
+  fill: var(--wb-bg-muted);
+  stroke: var(--wb-ink-muted);
+  stroke-width: 1;
+}
+
+.bpv-role-entry_door,
+.bpv-role-rudder,
+.bpv-role-flaps,
+.bpv-role-engine_detail,
+.bpv-role-dorsal_spine,
+.bpv-role-intake {
+  stroke: var(--wb-ink-muted);
+  stroke-width: 0.9;
+}
+
+/* Cabin floor */
+.bpv-floor-line {
+  fill: none;
+  stroke: var(--wb-ink-secondary);
+  stroke-width: 1.15;
+  stroke-dasharray: 4 3;
+  cursor: pointer;
+}
+
+/* Interactive frames */
+.bpv-frame-group {
+  cursor: pointer;
+}
+
+.bpv-frame-line {
+  fill: none;
+  stroke: var(--wb-border-strong);
+  stroke-width: 0.85;
+  transition: stroke 100ms ease, stroke-width 100ms ease;
+}
+
+.bpv-frame-group:hover .bpv-frame-line,
+.bpv-frame-group.is-hover .bpv-frame-line {
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.5;
+}
+
+.bpv-frame-group.is-active .bpv-frame-line {
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.8;
+}
+
+.bpv-frame-group.is-in-range .bpv-frame-line {
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.65;
+}
+
+.bpv-hit-target {
+  fill: transparent;
+  stroke: none;
+}
+
+/* Windows & glazing */
+.bpv-window {
+  fill: var(--wb-status-info-bg);
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1;
+  cursor: pointer;
+}
+
+.bpv-window.is-hover {
+  stroke-width: 1.6;
+}
+
+/* Pressure bulkheads */
+.bpv-bulkhead {
+  cursor: pointer;
+}
+
+.bpv-bulkhead-line {
+  fill: none;
+  stroke: var(--wb-status-fail);
+  stroke-width: 1.45;
+}
+
+.bpv-bulkhead-label {
+  fill: var(--wb-status-fail);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: var(--wb-font-sans);
+}
+
+/* Engineering callouts */
+.bpv-callout-leader {
+  fill: none;
+  stroke: var(--wb-ink-muted);
+  stroke-width: 0.9;
+}
+
+.bpv-callout-wing_box .bpv-callout-leader {
+  stroke: var(--wb-thermal-hot);
+}
+
+.bpv-callout-text {
+  fill: var(--wb-ink-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-family: var(--wb-font-sans);
+}
+
+.bpv-callout-wing_box .bpv-callout-text {
+  fill: var(--wb-thermal-hot);
+  font-weight: 600;
+}
+
+/* Architectural bottom ruler */
+.bpv-ruler-base,
+.bpv-ruler-dim {
+  fill: none;
+  stroke: var(--wb-border-hover);
+  stroke-width: 0.9;
+}
+
+.bpv-ruler-major {
+  fill: none;
+  stroke: var(--wb-ink-secondary);
+  stroke-width: 1.1;
+}
+
+.bpv-ruler-minor {
+  fill: none;
+  stroke: var(--wb-border-strong);
+  stroke-width: 0.75;
+}
+
+.bpv-ruler-num,
+.bpv-ruler-len {
+  fill: var(--wb-ink-muted);
+  font-family: var(--wb-font-mono);
+  font-size: 10px;
+}
+
+/* Cross-Section CAD primitives */
+.bpv-sec-axis {
+  fill: none;
+  stroke: var(--wb-border-strong);
+  stroke-width: 0.85;
+  stroke-dasharray: 6 4 2 4;
+}
+
+.bpv-sec-insulation {
+  fill: var(--wb-status-info-bg);
+  stroke: none;
+  opacity: 0.72;
+}
+
+.bpv-sec-outer_skin {
+  fill: none;
+  stroke: var(--wb-blueprint-ink);
+  stroke-width: 1.75;
+}
+
+.bpv-sec-inner_lining {
+  fill: none;
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.1;
+}
+
+.bpv-sec-frame_flange {
+  fill: none;
+  stroke: var(--wb-ink-muted);
+  stroke-width: 0.9;
+  stroke-dasharray: 3 3;
+}
+
+.bpv-sec-stringer {
+  fill: none;
+  stroke: var(--wb-ink-secondary);
+  stroke-width: 1.05;
+}
+
+.bpv-sec-deck_beam {
+  fill: var(--wb-bg-muted);
+  stroke: var(--wb-blueprint-ink);
+  stroke-width: 1.2;
+}
+
+.bpv-sec-wing_box {
+  stroke: var(--wb-thermal-hot);
+  stroke-width: 1.15;
+}
+
+.bpv-sec-cargo_bay,
+.bpv-sec-underfloor,
+.bpv-sec-equipment_bay {
+  fill: color-mix(in srgb, var(--wb-bg-muted) 70%, transparent);
+  stroke: var(--wb-ink-muted);
+  stroke-width: 0.95;
+}
+
+.bpv-sec-dim-text {
+  fill: var(--wb-ink-secondary);
+  font-family: var(--wb-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+/* Heat overlay toggle + per-segment thermal pills + Sankey hover linkage highlight */
+.bpv-heat-toggle.is-active {
+  background: var(--wb-status-warn-bg);
+  border-color: var(--wb-status-warn-border);
+  color: var(--wb-status-warn);
+}
+
+.bpv-heat-tag {
+  cursor: pointer;
+}
+
+.bpv-heat-tag-leader {
+  fill: none;
+  stroke: var(--wb-border-strong);
+  stroke-width: 0.9;
+  stroke-dasharray: 2 2;
+}
+
+.bpv-heat-tag-bg {
+  fill: var(--wb-bg-surface);
+  stroke: var(--wb-border-strong);
+  stroke-width: 1;
+}
+
+.bpv-heat-tag.is-warm .bpv-heat-tag-bg {
+  fill: var(--wb-status-warn-bg);
+  stroke: var(--wb-status-warn-border);
+}
+
+.bpv-heat-tag.is-cool .bpv-heat-tag-bg {
+  fill: var(--wb-status-info-bg);
+  stroke: var(--wb-status-info-border);
+}
+
+.bpv-heat-tag-text {
+  font-family: var(--wb-font-mono);
+  font-size: 9.8px;
+  font-weight: 600;
+  fill: var(--wb-ink-primary);
+}
+
+.bpv-heat-tag.is-warm .bpv-heat-tag-text {
+  fill: var(--wb-status-warn);
+}
+
+.bpv-heat-tag.is-cool .bpv-heat-tag-text {
+  fill: var(--wb-status-info);
+}
+
+/* Sankey -> Blueprint live layer & zone highlights (sign-aware hot/cold coloring) */
+.bpv-seg-band.is-heat-highlight,
+.bpv-oml-layer.is-heat-highlight,
+.bpv-frames-layer.is-heat-highlight,
+.bpv-floor-layer.is-heat-highlight,
+.bpv-windows-layer.is-heat-highlight,
+.bpv-bulkheads-layer.is-heat-highlight,
+.bpv-heat-callout {
+  --bpv-hl-color: var(--wb-thermal-hot);
+  --bpv-hl-bg: var(--wb-status-warn-bg);
+  --bpv-hl-ink: var(--wb-status-warn);
+}
+
+.bpv-seg-band.is-heat-highlight[data-heat-sign="cold"],
+.bpv-oml-layer.is-heat-highlight[data-heat-sign="cold"],
+.bpv-frames-layer.is-heat-highlight[data-heat-sign="cold"],
+.bpv-floor-layer.is-heat-highlight[data-heat-sign="cold"],
+.bpv-windows-layer.is-heat-highlight[data-heat-sign="cold"],
+.bpv-bulkheads-layer.is-heat-highlight[data-heat-sign="cold"],
+.bpv-heat-callout[data-heat-sign="cold"] {
+  --bpv-hl-color: var(--wb-thermal-cold);
+  --bpv-hl-bg: var(--wb-status-info-bg);
+  --bpv-hl-ink: var(--wb-status-info);
+}
+
+.bpv-seg-band.is-heat-highlight[data-heat-sign="neutral"],
+.bpv-oml-layer.is-heat-highlight[data-heat-sign="neutral"],
+.bpv-frames-layer.is-heat-highlight[data-heat-sign="neutral"],
+.bpv-floor-layer.is-heat-highlight[data-heat-sign="neutral"],
+.bpv-windows-layer.is-heat-highlight[data-heat-sign="neutral"],
+.bpv-bulkheads-layer.is-heat-highlight[data-heat-sign="neutral"],
+.bpv-heat-callout[data-heat-sign="neutral"] {
+  --bpv-hl-color: var(--wb-blueprint-accent);
+  --bpv-hl-bg: var(--wb-status-info-bg);
+  --bpv-hl-ink: var(--wb-status-info);
+}
+
+.bpv-seg-band.is-heat-highlight {
+  fill: color-mix(in srgb, var(--bpv-hl-color) 24%, transparent);
+  stroke: var(--bpv-hl-color);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 2;
+}
+
+.bpv-oml-layer.is-heat-highlight .bpv-role-hull {
+  stroke: var(--bpv-hl-color);
+  stroke-width: 2.4;
+}
+
+.bpv-frames-layer.is-heat-highlight .bpv-frame-line {
+  stroke: var(--bpv-hl-color);
+  stroke-width: 1.7;
+}
+
+.bpv-floor-layer.is-heat-highlight .bpv-floor-line {
+  stroke: var(--bpv-hl-color);
+  stroke-width: 2.6;
+  stroke-dasharray: none;
+}
+
+.bpv-windows-layer.is-heat-highlight .bpv-window {
+  fill: color-mix(in srgb, var(--bpv-hl-color) 32%, transparent);
+  stroke: var(--bpv-hl-color);
+  stroke-width: 1.9;
+}
+
+.bpv-bulkheads-layer.is-heat-highlight .bpv-bulkhead-line {
+  stroke: var(--bpv-hl-color);
+  stroke-width: 2.6;
+}
+
+.bpv-heat-callout-leader {
+  fill: none;
+  stroke: var(--bpv-hl-color);
+  stroke-width: 1.3;
+}
+
+.bpv-heat-callout-bg {
+  fill: var(--bpv-hl-bg);
+  stroke: var(--bpv-hl-color);
+  stroke-width: 1.2;
+}
+
+.bpv-heat-callout-text {
+  fill: var(--bpv-hl-ink);
+  font-family: var(--wb-font-sans);
+  font-size: 10.5px;
+  font-weight: 650;
+}

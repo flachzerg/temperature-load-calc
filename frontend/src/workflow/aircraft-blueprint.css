@@ -1,4 +1,4 @@
-/* Compact deep-navy aerospace CAD blueprint host wrapper (no expanded modal, no scale displacement) */
+/* Compact aerospace CAD blueprint host wrapper themed across all workbench presets */
 
 .cad-blueprint {
   flex: 0 0 auto;
@@ -6,11 +6,11 @@
   flex-direction: column;
   width: min(380px, calc(100% - 24px));
   height: 156px;
-  border: 1px solid rgba(110, 167, 186, 0.28);
-  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--wb-blueprint-accent) 30%, var(--wb-blueprint-grid));
+  border-radius: var(--wb-radius-card);
   overflow: hidden;
-  background-color: #0d2230;
-  color: #e6f4f8;
+  background-color: var(--wb-blueprint-bg);
+  color: var(--wb-blueprint-ink);
   user-select: none;
 }
 
@@ -36,8 +36,8 @@
   height: 32px;
   min-height: 32px;
   padding: 0 6px 0 10px;
-  border-bottom: 1px solid rgba(110, 167, 186, 0.22);
-  background: #091823;
+  border-bottom: 1px solid var(--wb-blueprint-grid);
+  background: color-mix(in srgb, var(--wb-blueprint-bg) 92%, var(--wb-blueprint-ink) 8%);
   font-size: 11px;
 }
 
@@ -53,7 +53,7 @@
   gap: 8px;
   min-width: 0;
   white-space: nowrap;
-  color: #e6f4f8;
+  color: var(--wb-blueprint-ink);
 }
 
 .cad-bp-controls {
@@ -66,13 +66,13 @@
 .cad-bp-icon-btn {
   width: 22px;
   height: 22px;
-  color: #9fd4e0;
-  border-radius: 4px;
+  color: color-mix(in srgb, var(--wb-blueprint-ink) 78%, var(--wb-blueprint-accent));
+  border-radius: var(--wb-radius-control);
 }
 
 .cad-bp-icon-btn:hover {
-  background: rgba(45, 212, 191, 0.16);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--wb-blueprint-accent) 18%, transparent);
+  color: var(--wb-blueprint-ink);
 }
 
 .cad-bp-viewport {

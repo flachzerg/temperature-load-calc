@@ -1,19 +1,76 @@
 /** Resolve catalog and file identities independently of the host's draft keys. */
 import {formatValue} from "../../workflow/values.js";
 
-/** Prefer opened documents over their source manifests. @param {object[]} presets @param {object} files */
+/** Prefer opened documents over their source manifests, grouping derived variants beneath their parent baseline.
+ * @param {object[]} presets @param {object} files */
 export function fleetItems(presets, files) {
   const opened = Object.entries(files).map(([key, file]) => {
     const preset = file.preset ?? file;
     const project = file.project ?? preset.default_project;
     const title = file.label || file.title || project?.name || preset.title || "本地工程";
     const version = project?.schema_version ?? file.schema_version ?? preset.schema_version;
-    return {...preset, ...file, key, sessionKey: file.key, default_project: project,
+    const parentId = file.parentId ?? file.parent_id ?? file.derivedFrom ?? null;
+    return {
+      ...preset,
+      ...file,
+      key,
+      sessionKey: file.key,
+      default_project: project,
       title: version != null ? title.replace(/\s*\|\s*v\d+$/i, "") : title,
       domain_id: project?.domain_id ?? file.domain_id ?? preset.domain_id,
-      schema_version: version};
+      schema_version: version,
+      parentId: parentId || null,
+      parentName: file.parentName ?? file.parent_name ?? null,
+      changeSummary: file.changeSummary ?? file.change_summary ?? "",
+      persisted: Boolean(file.persisted),
+    };
   });
-  return [...presets, ...opened];
+
+  // Group derived children right beneath their matching parent item (by key or id).
+  const byParent = new Map();
+  const rootOpened = [];
+  const allRoots = [...presets, ...opened];
+  const rootMatchIds = new Set();
+  for (const item of presets) {
+    if (item.key) rootMatchIds.add(item.key);
+    if (item.id) rootMatchIds.add(item.id);
+  }
+  for (const item of opened) {
+    if (item.key) rootMatchIds.add(item.key);
+    if (item.libraryId) rootMatchIds.add(item.libraryId);
+  }
+
+  for (const item of opened) {
+    if (item.parentId && rootMatchIds.has(item.parentId) && item.parentId !== item.key && item.parentId !== item.libraryId) {
+      const bucket = byParent.get(item.parentId) || [];
+      bucket.push({...item, lineageDepth: 1});
+      byParent.set(item.parentId, bucket);
+    } else {
+      rootOpened.push({...item, lineageDepth: 0});
+    }
+  }
+
+  const ordered = [];
+  const visited = new Set();
+  const appendWithChildren = (node, depth = 0) => {
+    if (visited.has(node.key)) return;
+    visited.add(node.key);
+    ordered.push({...node, lineageDepth: depth});
+    const keysToCheck = [node.key, node.id, node.libraryId].filter(Boolean);
+    for (const pid of keysToCheck) {
+      const children = byParent.get(pid);
+      if (children) {
+        for (const child of children) appendWithChildren(child, 1);
+      }
+    }
+  };
+
+  for (const base of presets) appendWithChildren(base, 0);
+  for (const item of rootOpened) appendWithChildren(item, 0);
+  for (const item of allRoots) {
+    if (!visited.has(item.key)) ordered.push({...item, lineageDepth: 0});
+  }
+  return ordered;
 }
 
 /** Preserve discovery order and prefer a translated label over a raw ID. @param {object[]} items */

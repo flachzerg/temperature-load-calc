@@ -20,7 +20,7 @@ const PORT_LABELS = {
   ambient_temperature: "环境温度", skin_temperature: "蒙皮温度", cabin_temperature: "舱内温度",
   glazing_heat: "透明面导热", solar_heat: "太阳辐射", band_heat: "净蒙皮传热", frame_heat: "框桁传热",
   floor_heat: "地板传热", endwall_heat: "端隔板传热", structural_heat: "结构传热", personnel_heat: "人员显热",
-  equipment_heat: "设备散热", heat_terms: "热流分项", opaque_skin_area: "不透明外壁面积", total_w: "总热载荷",
+  equipment_heat: "设备散热", heat_terms: "热流分项", opaque_skin_area: "蒙皮面积", total_w: "总热载荷",
   wall_w: "壁面换热", equipment_w: "设备散热",
 };
 
@@ -109,7 +109,7 @@ const StepCard = memo(function StepCard({data: node, selected}) {
   const issue = ui.issues[node.id];
   const tasks = [["edit", Pencil, "编辑配置"]];
   if (canToggleNode(node, ui.canEditTopology)) tasks.push(["toggle", off ? Play : Power, off ? "启用" : "停用"]);
-  if (ui.canEditTopology) tasks.push(["copy", Copy, node.singleton ? "单例节点不可复制" : "复制节点"], ["delete", Trash2, core ? "预设节点不可删除" : "删除节点"]);
+  if (ui.canEditTopology) tasks.push(["copy", Copy, node.singleton ? "此节点不能重复添加" : "复制节点"], ["delete", Trash2, core ? "预设节点不可删除" : "删除节点"]);
   const highlighted = ui.highlightedNodeIds.has(node.id);
   const modified = ui.modifiedNodeIds.has(node.id);
   const title = nameOf(node);

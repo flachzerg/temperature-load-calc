@@ -81,8 +81,8 @@ function WallCrossSectionSvg({layers = []}) {
   let cursor = 14;
   const usable = 66;
   return <svg className="tno-cad-mini" viewBox="0 0 96 64" aria-hidden="true">
-    <line x1="8" y1="6" x2="88" y2="6" stroke="#28d7b844" strokeWidth="0.8" strokeDasharray="3 2"/>
-    <line x1="8" y1="58" x2="88" y2="58" stroke="#28d7b844" strokeWidth="0.8" strokeDasharray="3 2"/>
+    <line x1="8" y1="6" x2="88" y2="6" stroke="var(--wb-blueprint-accent)" strokeOpacity="0.28" strokeWidth="0.8" strokeDasharray="3 2"/>
+    <line x1="8" y1="58" x2="88" y2="58" stroke="var(--wb-blueprint-accent)" strokeOpacity="0.28" strokeWidth="0.8" strokeDasharray="3 2"/>
     {active.length ? active.map((layer, index) => {
       const share = (layer.effective || 0.008) / total;
       const w = Math.max(5, share * usable);
@@ -92,20 +92,22 @@ function WallCrossSectionSvg({layers = []}) {
       const isSoft = layer.soft || /insulation|绝热|隔热/i.test(layer.name || "");
       return <g key={layer.id || index}>
         <rect x={x} y="11" width={Math.min(w, 86 - x)} height="42"
-          fill={isGap ? "none" : isSoft ? "#28d7b824" : "#9ceee230"}
-          stroke={isGap ? "#38bdf888" : isSoft ? "#28d7b8" : "#9ceee2"}
+          fill={isGap ? "none" : isSoft ? "var(--wb-blueprint-accent)" : "var(--wb-blueprint-ink)"}
+          fillOpacity={isGap ? undefined : isSoft ? "0.14" : "0.19"}
+          stroke={isGap ? "var(--wb-thermal-cold)" : isSoft ? "var(--wb-blueprint-accent)" : "var(--wb-blueprint-ink)"}
+          strokeOpacity={isGap ? "0.55" : undefined}
           strokeWidth={isSoft ? "1.1" : "0.9"}
           strokeDasharray={isGap ? "2 2" : undefined}/>
         {isSoft && w >= 10 && <path d={`M${x + 2} 18 L${x + w - 2} 28 M${x + 2} 30 L${x + w - 2} 40 M${x + 2} 42 L${x + w - 2} 50`}
-          stroke="#28d7b888" strokeWidth="0.75"/>}
+          stroke="var(--wb-blueprint-accent)" strokeOpacity="0.55" strokeWidth="0.75"/>}
       </g>;
     }) : <>
-      <rect x="14" y="11" width="7" height="42" fill="#9ceee230" stroke="#9ceee2" strokeWidth="1"/>
-      <rect x="23" y="11" width="12" height="42" fill="none" stroke="#38bdf888" strokeWidth="0.9" strokeDasharray="2 2"/>
-      <rect x="37" y="11" width="28" height="42" fill="#28d7b826" stroke="#28d7b8" strokeWidth="1.1"/>
-      <path d="M40 17 L62 27 M40 29 L62 39 M40 41 L62 50" stroke="#28d7b888" strokeWidth="0.8"/>
-      <rect x="67" y="11" width="10" height="42" fill="none" stroke="#38bdf888" strokeWidth="0.9" strokeDasharray="2 2"/>
-      <rect x="79" y="11" width="5" height="42" fill="#9ceee230" stroke="#9ceee2" strokeWidth="1"/>
+      <rect x="14" y="11" width="7" height="42" fill="var(--wb-blueprint-ink)" fillOpacity="0.19" stroke="var(--wb-blueprint-ink)" strokeWidth="1"/>
+      <rect x="23" y="11" width="12" height="42" fill="none" stroke="var(--wb-thermal-cold)" strokeOpacity="0.55" strokeWidth="0.9" strokeDasharray="2 2"/>
+      <rect x="37" y="11" width="28" height="42" fill="var(--wb-blueprint-accent)" fillOpacity="0.15" stroke="var(--wb-blueprint-accent)" strokeWidth="1.1"/>
+      <path d="M40 17 L62 27 M40 29 L62 39 M40 41 L62 50" stroke="var(--wb-blueprint-accent)" strokeOpacity="0.55" strokeWidth="0.8"/>
+      <rect x="67" y="11" width="10" height="42" fill="none" stroke="var(--wb-thermal-cold)" strokeOpacity="0.55" strokeWidth="0.9" strokeDasharray="2 2"/>
+      <rect x="79" y="11" width="5" height="42" fill="var(--wb-blueprint-ink)" fillOpacity="0.19" stroke="var(--wb-blueprint-ink)" strokeWidth="1"/>
     </>}
   </svg>;
 }
@@ -113,36 +115,36 @@ function WallCrossSectionSvg({layers = []}) {
 /** Compact CAD I-beam floor & bulkhead wireframe. @param {object} props */
 function FloorBulkheadSvg({active = true}) {
   return <svg className="tno-cad-mini" viewBox="0 0 96 64" aria-hidden="true" opacity={active ? 1 : 0.45}>
-    <path d="M12 18 L84 18 M12 22 L84 22" stroke="#9ceee2" strokeWidth="1.3"/>
-    <path d="M12 46 L84 46" stroke="#38bdf8aa" strokeWidth="1.1" strokeDasharray="3 2"/>
+    <path d="M12 18 L84 18 M12 22 L84 22" stroke="var(--wb-blueprint-ink)" strokeWidth="1.3"/>
+    <path d="M12 46 L84 46" stroke="var(--wb-thermal-cold)" strokeOpacity="0.68" strokeWidth="1.1" strokeDasharray="3 2"/>
     {[24, 48, 72].map(x => <g key={x}>
-      <path d={`M${x - 7} 22 H${x + 7} M${x} 22 V46 M${x - 7} 46 H${x + 7}`} stroke="#28d7b8" strokeWidth="1.4" fill="none"/>
+      <path d={`M${x - 7} 22 H${x + 7} M${x} 22 V46 M${x - 7} 46 H${x + 7}`} stroke="var(--wb-blueprint-accent)" strokeWidth="1.4" fill="none"/>
     </g>)}
-    <rect x="31" y="25" width="10" height="18" fill="#28d7b81e" stroke="#28d7b877" strokeWidth="0.8"/>
-    <rect x="55" y="25" width="10" height="18" fill="#28d7b81e" stroke="#28d7b877" strokeWidth="0.8"/>
+    <rect x="31" y="25" width="10" height="18" fill="var(--wb-blueprint-accent)" fillOpacity="0.12" stroke="var(--wb-blueprint-accent)" strokeOpacity="0.48" strokeWidth="0.8"/>
+    <rect x="55" y="25" width="10" height="18" fill="var(--wb-blueprint-accent)" fillOpacity="0.12" stroke="var(--wb-blueprint-accent)" strokeOpacity="0.48" strokeWidth="0.8"/>
   </svg>;
 }
 
 /** Compact CAD glazing & solar ray wireframe. */
 function GlazingSolarSvg() {
   return <svg className="tno-cad-mini" viewBox="0 0 96 64" aria-hidden="true">
-    <path d="M14 42 L26 20 H50 L44 42 Z" fill="#38bdf822" stroke="#9ceee2" strokeWidth="1.2"/>
-    <path d="M22 26 L34 26 M20 34 L38 34" stroke="#28d7b866" strokeWidth="0.8"/>
-    <rect x="58" y="20" width="14" height="22" rx="6" fill="#38bdf822" stroke="#9ceee2" strokeWidth="1.2"/>
-    <rect x="76" y="20" width="12" height="22" rx="5" fill="#38bdf814" stroke="#28d7b8aa" strokeWidth="1"/>
-    <path d="M18 10 L32 18 M36 8 L48 18 M54 9 L64 18" stroke="#fbbf24" strokeWidth="1.1" strokeDasharray="3 2"/>
+    <path d="M14 42 L26 20 H50 L44 42 Z" fill="var(--wb-thermal-cold)" fillOpacity="0.14" stroke="var(--wb-blueprint-ink)" strokeWidth="1.2"/>
+    <path d="M22 26 L34 26 M20 34 L38 34" stroke="var(--wb-blueprint-accent)" strokeOpacity="0.4" strokeWidth="0.8"/>
+    <rect x="58" y="20" width="14" height="22" rx="6" fill="var(--wb-thermal-cold)" fillOpacity="0.14" stroke="var(--wb-blueprint-ink)" strokeWidth="1.2"/>
+    <rect x="76" y="20" width="12" height="22" rx="5" fill="var(--wb-thermal-cold)" fillOpacity="0.08" stroke="var(--wb-blueprint-accent)" strokeOpacity="0.68" strokeWidth="1"/>
+    <path d="M18 10 L32 18 M36 8 L48 18 M54 9 L64 18" stroke="var(--wb-thermal-hot)" strokeWidth="1.1" strokeDasharray="3 2"/>
   </svg>;
 }
 
 /** Compact CAD internal loads (occupants & avionics rack) wireframe. @param {object} props */
 function InternalLoadSvg({equipmentOn = true}) {
   return <svg className="tno-cad-mini" viewBox="0 0 96 64" aria-hidden="true">
-    <circle cx="28" cy="20" r="5" fill="none" stroke="#9ceee2" strokeWidth="1.2"/>
-    <path d="M18 46 V34 C18 29 22 27 28 27 C34 27 38 29 38 34 V46" fill="none" stroke="#9ceee2" strokeWidth="1.2"/>
-    <rect x="52" y="14" width="30" height="36" rx="2" fill="#28d7b814" stroke={equipmentOn ? "#28d7b8" : "#64748b"}
+    <circle cx="28" cy="20" r="5" fill="none" stroke="var(--wb-blueprint-ink)" strokeWidth="1.2"/>
+    <path d="M18 46 V34 C18 29 22 27 28 27 C34 27 38 29 38 34 V46" fill="none" stroke="var(--wb-blueprint-ink)" strokeWidth="1.2"/>
+    <rect x="52" y="14" width="30" height="36" rx="2" fill="var(--wb-blueprint-accent)" fillOpacity="0.08" stroke={equipmentOn ? "var(--wb-blueprint-accent)" : "var(--wb-ink-disabled)"}
       strokeWidth="1.2" strokeDasharray={equipmentOn ? undefined : "3 2"}/>
-    <path d="M57 22 H77 M57 29 H77 M57 36 H77" stroke={equipmentOn ? "#9ceee2" : "#64748b"} strokeWidth="1"/>
-    <circle cx="75" cy="43" r="2.2" fill={equipmentOn ? "#34d399" : "#64748b"}/>
+    <path d="M57 22 H77 M57 29 H77 M57 36 H77" stroke={equipmentOn ? "var(--wb-blueprint-ink)" : "var(--wb-ink-disabled)"} strokeWidth="1"/>
+    <circle cx="75" cy="43" r="2.2" fill={equipmentOn ? "var(--wb-status-pass)" : "var(--wb-ink-disabled)"}/>
   </svg>;
 }
 
@@ -250,7 +252,7 @@ function HistoricalThermalLines({project, catalog, current, stale, busy, bluepri
     title: "外壁隔热与框桁传热",
     headline: `${insMm} mm`,
     headlineTone: "emerald",
-    subtitle: `名义隔热棉 λ = ${formatValue(insLambda, 3)} W/(m K)`,
+    subtitle: `隔热层 λ = ${formatValue(insLambda, 3)} W/(m K)`,
     rows: [
       {label: "隔热层导热热阻", value: rIns != null ? `+${formatValue(rIns, 3)} m² K/W` : "—", tone: "emerald"},
       {label: "净蒙皮带传热", value: signedWatts(skinHeat), tone: skinHeat >= 0 ? "amber" : "cyan"},
@@ -276,12 +278,12 @@ function HistoricalThermalLines({project, catalog, current, stale, busy, bluepri
   };
 
   const line4Breakdown = {
-    title: "透明面导热与太阳辐射",
+    title: "舷窗与太阳辐射",
     headline: `${totalPanes} 片`,
     headlineTone: "amber",
     subtitle: `风挡 ${windshieldCount} 片 / 舷窗与观察窗`,
     rows: [
-      {label: "透明面导热", value: signedWatts(glazingHeat), tone: "cyan"},
+      {label: "舷窗与风挡导热", value: signedWatts(glazingHeat), tone: "cyan"},
       {label: "太阳透射辐射", value: signedWatts(solarHeat), tone: "amber"},
       ...condRows.map(row => ({
         label: row.name || row.id,
@@ -289,7 +291,7 @@ function HistoricalThermalLines({project, catalog, current, stale, busy, bluepri
         tone: "neutral",
       })),
     ],
-    footer: {label: "透明面总热流", value: signedWatts(sumFinite(glazingHeat, solarHeat)), tone: "amber"},
+    footer: {label: "舷窗与风挡总热流", value: signedWatts(sumFinite(glazingHeat, solarHeat)), tone: "amber"},
   };
 
   const line5Breakdown = {
@@ -298,26 +300,26 @@ function HistoricalThermalLines({project, catalog, current, stale, busy, bluepri
     headlineTone: equipmentEnabled ? "emerald" : "neutral",
     subtitle: equipmentEnabled
       ? `人员 + 设备舱 (${equipNodes.length} 节点)`
-      : `设备舱已旁路 (${equipNodes.length} 节点)`,
+      : `设备舱已关闭 (${equipNodes.length} 节点)`,
     rows: [
       {label: "乘员显热", value: signedWatts(personnelHeat), tone: "emerald"},
-      {label: "电子设备散热", value: equipmentEnabled ? signedWatts(equipmentHeat) : "已旁路", tone: equipmentEnabled ? "amber" : "neutral"},
+      {label: "电子设备散热", value: equipmentEnabled ? signedWatts(equipmentHeat) : "已关闭", tone: equipmentEnabled ? "amber" : "neutral"},
     ],
   };
 
   return <div className="tno-lines-stack" data-testid="thermal-production-lines" data-schema-version="2">
     <TnoLineCard index="01" testId="airframe" title="机身站位与舱段" badge={`${frameCount} 框`}
       fullVisual breakdown={line1Breakdown} visual={blueprint && <div className="left-rail-blueprint tno-blueprint-host">{blueprint}</div>}/>
-    <TnoLineCard index="02" testId="wall-stack" title="壁面层栈与净空" badge={`${insMm} mm`}
+    <TnoLineCard index="02" testId="wall-stack" title="壁板叠层与腔深" badge={`${insMm} mm`}
       breakdown={line2Breakdown}
       onClick={() => onSelectNode?.(nodeIdByType("structure.skin_band"))}
       onMouseEnter={() => onHoverPart?.({source: "blueprint", part: "skin", nodeId: nodeIdByType("structure.skin_band")})}
       onMouseLeave={() => onHoverPart?.(null)}
       visual={<WallCrossSectionSvg/>}
       controls={<div className="tno-control-stack">
-        <TnoSlotGrid total={15} active={Math.min(15, Math.max(1, Math.round(insMm / 6)))} tone="cyan" label="隔热层厚度格栅"/>
+        <TnoSlotGrid total={15} active={Math.min(15, Math.max(1, Math.round(insMm / 6)))} tone="cyan" label="隔热层厚度分布"/>
         <TnoSegmentedMeter ratio={Math.min(1, insMm / 80)} total={10} tone="emerald" label="隔热厚度比例"/>
-        <TnoStepControl testId="wall-insulation" label="隔热棉名义厚度" value={insMm} unit="mm"
+        <TnoStepControl testId="wall-insulation" label="隔热层厚度" value={insMm} unit="mm"
           step={1} multipliers={[1, 5]} min={1} max={2000} precision={1} disabled={busy} onChange={setInsulationMm}/>
       </div>}/>
     <TnoLineCard index="03" testId="floor-bulkhead" title="气密地板与端隔板" badge={`${bulkheadRows.length} 隔板`}
@@ -327,22 +329,22 @@ function HistoricalThermalLines({project, catalog, current, stale, busy, bluepri
       onMouseLeave={() => onHoverPart?.(null)}
       visual={<FloorBulkheadSvg active/>}
       controls={<div className="tno-control-stack">
-        <TnoSegmentedMeter total={4} activeCount={Math.min(4, bulkheadRows.length + 1)} tone="emerald" label="地板与隔板激活通道"/>
+        <TnoSegmentedMeter total={4} activeCount={Math.min(4, bulkheadRows.length + 1)} tone="emerald" label="地板与隔板启用状态"/>
         <div className="tno-inline-metric"><span>地板</span><b>{signedWatts(floorHeat)}</b></div>
         <div className="tno-inline-metric"><span>隔板</span><b>{signedWatts(endwallHeat)}</b></div>
       </div>}/>
-    <TnoLineCard index="04" testId="glazing-solar" title="透明面与太阳辐射" badge={`${totalPanes} 片`}
+    <TnoLineCard index="04" testId="glazing-solar" title="舷窗与太阳辐射" badge={`${totalPanes} 片`}
       breakdown={line4Breakdown}
       onClick={() => onSelectNode?.(nodeIdByType("glazing.solve"), "solar_heat")}
       onMouseEnter={() => onHoverPart?.({source: "blueprint", part: "glazing-cockpit", nodeId: nodeIdByType("glazing.solve")})}
       onMouseLeave={() => onHoverPart?.(null)}
       visual={<GlazingSolarSvg/>}
       controls={<div className="tno-control-stack">
-        <TnoSlotGrid total={15} active={Math.min(15, totalPanes)} tone="amber" label="透明面片数矩阵"/>
+        <TnoSlotGrid total={15} active={Math.min(15, totalPanes)} tone="amber" label="窗片数量"/>
         <TnoStepControl testId="glazing-windshield" label="风挡数量" value={windshieldCount} unit="片"
           step={1} multipliers={[1, 5]} min={0} max={10000} precision={0} disabled={busy} onChange={setWindshieldCount}/>
       </div>}/>
-    <TnoLineCard index="05" testId="internal-loads" title="人员与电子设备" badge={equipmentEnabled ? "启用" : "旁路"}
+    <TnoLineCard index="05" testId="internal-loads" title="人员与电子设备" badge={equipmentEnabled ? "启用" : "未启用"}
       badgeTone={equipmentEnabled ? "emerald" : "amber"}
       breakdown={line5Breakdown}
       onClick={() => onSelectNode?.(equipNode?.id || nodeIdByType("loads.personnel"))}
@@ -464,7 +466,7 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
       const id = nextId(windows, "windows");
       const item = {
         id,
-        name: `透明面 ${windows.length + 1}`,
+        name: `舷窗与风挡 ${windows.length + 1}`,
         segment_id: firstSeg.id,
         count: 1,
         area_m2: 0,
@@ -538,33 +540,33 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
     return {label, value: rVal, tone};
   });
   if (wallPreview?.compression > 1e-6) {
-    layerRows.push({label: "隔热棉压缩量", value: `-${fmt(wallPreview.compression * 1000, 1)} mm`, tone: "amber"});
+    layerRows.push({label: "隔热层压缩量", value: `-${fmt(wallPreview.compression * 1000, 1)} mm`, tone: "amber"});
   }
 
   const line2Breakdown = {
-    title: "壁面层栈与净空闭合",
+    title: "壁板叠层与厚度校核",
     headline: `${fillPct}% (${usedMm} / ${clearanceMm} mm)`,
     headlineTone: wallPreview?.conflict ? "danger" : wallPreview?.compression > 0 ? "amber" : "emerald",
     subtitle: activeWallRow
       ? `${activeWallRow.segment.name || activeWallRow.segment.id} 净蒙皮区${sharedCount > 1 ? ` (共享 ${sharedCount} 舱段)` : ""}`
-      : "无层栈",
+      : "无壁板叠层",
     rows: layerRows,
-    footer: wallPreview?.conflict ? {label: "净空状态", value: wallPreview.conflict, tone: "danger"}
+    footer: wallPreview?.conflict ? {label: "厚度状态", value: wallPreview.conflict, tone: "danger"}
       : {label: "有效空气夹层", value: `${wallPreview?.gaps?.length ?? 0} 层`, tone: "cyan"},
   };
 
   const line3Breakdown = {
     title: "气密地板与端隔板",
-    headline: globalFloorEnabled ? `${activeFloors.length} / ${floors.length} 启用` : "全局已旁路",
+    headline: globalFloorEnabled ? `${activeFloors.length} / ${floors.length} 启用` : "全局已关闭",
     headlineTone: globalFloorEnabled && activeFloors.length ? "emerald" : "amber",
-    subtitle: `${bulkheads.length} 端隔板 / ${floors.length} 地板实例`,
+    subtitle: `${bulkheads.length} 端隔板 / ${floors.length} 地板`,
     rows: [
       ...floors.slice(0, 5).map(item => {
         const on = floorActive(model, item);
         const design = floorDesign(model, item);
         return {
           label: item.name || item.id,
-          value: on ? `${fmt(item.area_m2, 2)} m² (${design.mode === "specified_u_v1" ? "U" : "梁"})` : "已旁路",
+          value: on ? `${fmt(item.area_m2, 2)} m² (${design.mode === "specified_u_v1" ? "U" : "梁"})` : "已关闭",
           tone: on ? "emerald" : "neutral",
         };
       }),
@@ -573,10 +575,10 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
   };
 
   const line4Breakdown = {
-    title: "透明面与长桁配置",
+    title: "舷窗与长桁配置",
     headline: `${totalPanes} 片`,
     headlineTone: "amber",
-    subtitle: `${windows.length} 透明面组 / ${stringerRuns.length} 长桁组`,
+    subtitle: `${windows.length} 窗组 / ${stringerRuns.length} 长桁组`,
     rows: [
       ...windows.slice(0, 6).map(item => ({
         label: item.name || item.id,
@@ -590,7 +592,7 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
   return <div className="tno-lines-stack" data-testid="thermal-production-lines" data-schema-version="3">
     <TnoLineCard index="01" testId="airframe" title="机身站位与舱段" badge={`${geo.frames.length} 框`}
       fullVisual breakdown={line1Breakdown} visual={blueprint && <div className="left-rail-blueprint tno-blueprint-host">{blueprint}</div>}/>
-    <TnoLineCard index="02" testId="wall-stack" title="壁面层栈与净空" badge={clearanceMm ? `${clearanceMm} mm` : "层栈"}
+    <TnoLineCard index="02" testId="wall-stack" title="壁板叠层与腔深" badge={clearanceMm ? `${clearanceMm} mm` : "叠层"}
       warning={!!wallPreview?.conflict}
       breakdown={line2Breakdown}
       onClick={() => onNavigateEditor?.("layer_stack")}
@@ -601,23 +603,23 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
             <span>{activeWallRow?.segment?.name || activeWallRow?.segment?.id}</span>
           </AppTooltip>
           <span className="inline-flex items-center gap-0.5">
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="上一舱段层栈"
+            <Button type="button" variant="ghost" size="icon-xs" aria-label="上一舱段叠层"
               onClick={() => setStackIndex(prev => (prev - 1 + skinRows.length) % skinRows.length)}><ChevronLeft size={12}/></Button>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="下一舱段层栈"
+            <Button type="button" variant="ghost" size="icon-xs" aria-label="下一舱段叠层"
               onClick={() => setStackIndex(prev => (prev + 1) % skinRows.length)}><ChevronRight size={12}/></Button>
           </span>
         </div>}
         <TnoSlotGrid total={15} active={Math.min(15, (wallPreview?.layers?.length || 0) + (wallPreview?.gaps?.length || 0))}
-          tone="cyan" label="层栈通道格栅"/>
+          tone="cyan" label="壁板叠层分布"/>
         <TnoSegmentedMeter ratio={fillRatio} total={10}
           tone={wallPreview?.conflict ? "danger" : wallPreview?.compression > 0 ? "amber" : "emerald"}
-          label="净空闭合比例"/>
+          label="腔深占用比例"/>
         {targetLayer && <TnoStepControl testId="wall-insulation" label={targetLayer.name || "隔热层厚度"}
           value={insMm} unit="mm" step={1} multipliers={[1, 5]} min={1} max={2000} precision={1}
           disabled={busy} onChange={setWallInsulationMm}/>}
       </div>}/>
     <TnoLineCard index="03" testId="floor-bulkhead" title="气密地板与端隔板"
-      badge={globalFloorEnabled ? `${activeFloors.length} 地板` : "旁路"}
+      badge={globalFloorEnabled ? `${activeFloors.length} 地板` : "未启用"}
       badgeTone={globalFloorEnabled ? "emerald" : "amber"}
       breakdown={line3Breakdown}
       onClick={() => onNavigateEditor?.("floor")}
@@ -629,16 +631,16 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
             onCheckedChange={checked => commitModel({...model, project_floor_enabled: checked})}/>
         </div>
         <TnoSegmentedMeter total={4} activeCount={globalFloorEnabled ? Math.min(4, activeFloors.length + (bulkheads.length > 0 ? 1 : 0)) : 0}
-          tone={globalFloorEnabled ? "emerald" : "amber"} label="地板与隔板门控状态"/>
+          tone={globalFloorEnabled ? "emerald" : "amber"} label="地板与隔板启用状态"/>
         <div className="tno-inline-metric"><span>端隔板</span><b>{bulkheads.length} 个</b></div>
       </div>}/>
-    <TnoLineCard index="04" testId="glazing-stringer" title="透明面与长桁" badge={`${totalPanes} 片`}
+    <TnoLineCard index="04" testId="glazing-stringer" title="舷窗与长桁" badge={`${totalPanes} 片`}
       breakdown={line4Breakdown}
       onClick={() => onNavigateEditor?.("geometry")}
       visual={<GlazingSolarSvg/>}
       controls={<div className="tno-control-stack">
-        <TnoSlotGrid total={15} active={Math.min(15, totalPanes)} tone="amber" label="透明面片数矩阵"/>
-        {primaryWindow ? <TnoStepControl testId="glazing-count" label={primaryWindow.name || "透明面数量"}
+        <TnoSlotGrid total={15} active={Math.min(15, totalPanes)} tone="amber" label="窗片数量"/>
+        {primaryWindow ? <TnoStepControl testId="glazing-count" label={primaryWindow.name || "窗片数量"}
           value={primaryWindow.count ?? 0} unit="片" step={1} multipliers={[1, 5]} min={0} max={10000} precision={0}
           disabled={busy} onChange={setPrimaryWindowCount}/>
           : <div className="tno-inline-metric"><span>长桁组</span><b>{stringerRuns.length}</b></div>}
@@ -646,11 +648,11 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
     <Popover open={addOpen} onOpenChange={setAddOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" className="tno-add-card" data-testid="tno-add-entity-card" disabled={busy || !canAddAny}>
-          <Plus size={18}/><span>添加结构实体</span>
+          <Plus size={18}/><span>添加结构</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent side="right" align="end" className="tno-add-popover">
-        <div className="tno-add-title">快速新增结构实体</div>
+        <div className="tno-add-title">快速新增结构</div>
         <div className="tno-add-actions">
           <Button type="button" variant="ghost" size="sm" data-tno-add-kind="segment" disabled={!canAddSegment} onClick={() => quickAddEntity("segment")}>
             <Layers size={14}/><span>新增舱段</span>
@@ -659,7 +661,7 @@ function ParametricThermalLines({project, resolved, current, stale, busy, bluepr
             <SeparatorVertical size={14}/><span>新增端隔板</span>
           </Button>
           <Button type="button" variant="ghost" size="sm" data-tno-add-kind="window" disabled={!canAddWindow} onClick={() => quickAddEntity("window")}>
-            <Sparkles size={14}/><span>新增透明面</span>
+            <Sparkles size={14}/><span>新增舷窗与风挡</span>
           </Button>
           <Button type="button" variant="ghost" size="sm" data-tno-add-kind="floor" disabled={!canAddFloor} onClick={() => quickAddEntity("floor")}>
             <PanelsLeftBottom size={14}/><span>新增气密地板</span>

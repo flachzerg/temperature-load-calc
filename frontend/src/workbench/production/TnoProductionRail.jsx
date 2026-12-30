@@ -49,6 +49,7 @@ function ActiveCase({current, view, generic, stale, busy, extremes, extremeLabel
 export function TnoProductionRail({collapsed = false, onToggle, railTab = "lines", onRailTabChange, current, view, generic,
   stale, busy, onChooseCase, extremes, extremeLabels, fleetContent, casesContent, productionContent,
   fleetCount, activeTitle, activeId = fleetContent?.props?.selectedId, onEditAircraft = fleetContent?.props?.onEditAircraft,
+  revision = fleetContent?.props?.activeRevision, designDirty = fleetContent?.props?.activeDesignDirty,
   showActiveCaseBar = true}) {
   const detail = railTab === "cases";
   const rail = useRef(null);
@@ -79,6 +80,8 @@ export function TnoProductionRail({collapsed = false, onToggle, railTab = "lines
           <Button type="button" variant="ghost" size="xs" data-rail-back="lines"
             onClick={() => onRailTabChange?.("lines")}><ArrowLeft/>机型</Button>
           <AppTooltip label={title}><b className="tno-active-title">{title}</b></AppTooltip>
+          {revision != null && <Badge variant="outline" data-testid="rail-active-version">v{revision}</Badge>}
+          {designDirty && <Badge variant="secondary" data-testid="rail-active-dirty" data-tone="amber">草稿</Badge>}
           {onEditAircraft && <Shortcut label="编辑机型" data-rail-edit="active" disabled={busy || fleetContent?.props?.disabled}
             onClick={() => onEditAircraft(activeId)}><Pencil/></Shortcut>}
         </> : <>

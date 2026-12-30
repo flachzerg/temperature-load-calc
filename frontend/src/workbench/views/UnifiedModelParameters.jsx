@@ -12,7 +12,7 @@ import {writeBinding} from "../forms/bindings";
 const EDITOR_SECTIONS = [
   ["overview", "参数总览", SlidersHorizontal],
   ["geometry", "机身几何", Ruler],
-  ["layer_stack", "壁面层栈", Layers],
+  ["layer_stack", "壁板叠层", Layers],
   ["floor", "地板结构", SquareStack],
 ];
 
@@ -161,23 +161,23 @@ function ParametricCabinOverview({project, resolved, busy, onChange, onOpenSecti
 
     <section className="up-card">
       <header className="up-card-head">
-        <div><Layers size={14}/><strong>围护壁面与层栈</strong></div>
+        <div><Layers size={14}/><strong>壁板叠层与腔深</strong></div>
         <Button type="button" variant="ghost" size="xs" className="up-card-action" onClick={() => onOpenSection("layer_stack")}>
-          <span>层栈剖面与气隙</span><ArrowRight size={13}/>
+          <span>叠层剖面与气隙</span><ArrowRight size={13}/>
         </Button>
       </header>
       <div className="up-rows">
-        <ParamRow label="壁面层栈数量" value={`${stacks.length} 组`}/>
+        <ParamRow label="壁板叠层数量" value={`${stacks.length} 组`}/>
         {stacks.slice(0, 4).map((stack, idx) => {
           const ins = (stack.layers ?? []).find(l => l.kind === "insulation" && l.enabled !== false);
           const clearance = stack.net_clearance_m;
           return <ParamRow
             key={stack.id}
-            label={safeLabel(stack.name, `壁面层栈 ${idx + 1}`)}
+            label={safeLabel(stack.name, `壁板叠层 ${idx + 1}`)}
             symbol={ins ? "\\delta_{\\mathrm{ins}}" : "H"}
             value={ins && Number.isFinite(ins.thickness_m)
               ? `隔热 ${numText(ins.thickness_m * 1000, 1)} mm`
-              : (Number.isFinite(clearance) ? `净空 ${numText(clearance * 1000, 1)} mm` : `${(stack.layers ?? []).length} 层`)}
+              : (Number.isFinite(clearance) ? `腔深 ${numText(clearance * 1000, 1)} mm` : `${(stack.layers ?? []).length} 层`)}
             actionLabel="剖面"
             onAction={() => onOpenSection("layer_stack")}
           />;

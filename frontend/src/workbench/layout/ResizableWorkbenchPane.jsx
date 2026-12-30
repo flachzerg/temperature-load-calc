@@ -7,7 +7,7 @@ export function ResizableWorkbenchPane({pane, children, hidden = false}) {
   const left = side === "left";
   const sign = left ? 1 : -1;
   const drag = useRef(null);
-  /** Derive the width from the original grab point so the 11px hit area never causes a jump.
+  /** Derive the width from the original grab point so the hit area never causes a jump.
    * @param {React.PointerEvent} event @param {boolean} persist */
   function move(event, persist) {
     const origin = drag.current;
@@ -26,7 +26,7 @@ export function ResizableWorkbenchPane({pane, children, hidden = false}) {
     {!closed && max >= min && <div className="workflow-pane-resize"
       data-testid={left ? "workflow-left-resize" : "workflow-sidebar-resize"}
       role="separator" tabIndex={0} aria-orientation="vertical" aria-valuemin={min} aria-valuemax={max}
-      aria-valuenow={width} aria-label={left ? "调整左侧机型栏宽度" : "调整右侧结果栏宽度"}
+      aria-valuenow={width} aria-label={left ? "调整左侧栏宽度" : "调整右侧栏宽度"}
       aria-controls={left ? "workflow-left-pane" : "workflow-sidebar-pane"}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return;

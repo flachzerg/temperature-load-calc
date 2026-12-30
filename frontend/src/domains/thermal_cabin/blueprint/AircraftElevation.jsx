@@ -113,7 +113,7 @@ function FuselageStructure({layout, glassGradId, interactive}) {
 
   return (
     <g className="ab-fuselage" fill="none">
-      {/* Main fuselage outer mold line (L1) with subtle dark-navy interior fill */}
+      {/* Main fuselage outer mold line (L1) with subtle theme-reactive interior fill */}
       <path className="ab-hull-fill ab-l1" d={oml}/>
 
       {/* Faint longitudinal crown & lower belly reference lines */}
@@ -237,7 +237,9 @@ function FuselageStructure({layout, glassGradId, interactive}) {
         y2={r2(cy)}
         pointerEvents="none"
       />
-      <text className="ab-cl-text" x={r2(Math.max(5, layout.noseTipX - 10))} y={r2(cy + 2)}>CL</text>
+      {variant !== "catalog" && (
+        <text className="ab-cl-text" x={r2(Math.max(5, layout.noseTipX - 10))} y={r2(cy + 2)}>CL</text>
+      )}
     </g>
   );
 }
@@ -277,7 +279,7 @@ function StationRuler({layout, showAllTickLines = true}) {
                 x={r2(x)}
                 y={r2(box.labelY)}
                 fontSize={r2(box.tickFont * 0.88)}
-                fill={tier === 1 ? "#cbe5ee" : "#7eaab8"}
+                fill={tier === 1 ? "var(--wb-blueprint-ink)" : "var(--wb-ink-muted)"}
               >
                 {text}
               </text>
@@ -292,13 +294,13 @@ function StationRuler({layout, showAllTickLines = true}) {
           <line className="ab-l3" x1={r2(start)} y1={r2(box.labelY + 2)} x2={r2(start)} y2={r2(box.dimY + 4)}/>
           <line className="ab-l3" x1={r2(end)} y1={r2(box.labelY + 2)} x2={r2(end)} y2={r2(box.dimY + 4)}/>
           <line className="ab-l3" x1={r2(start)} y1={r2(box.dimY)} x2={r2(end)} y2={r2(box.dimY)}/>
-          <path d={`M ${r2(start)} ${r2(box.dimY)} l 4 -1.6 v 3.2 Z M ${r2(end)} ${r2(box.dimY)} l -4 -1.6 v 3.2 Z`} fill="#6ea7ba"/>
+          <path d={`M ${r2(start)} ${r2(box.dimY)} l 4 -1.6 v 3.2 Z M ${r2(end)} ${r2(box.dimY)} l -4 -1.6 v 3.2 Z`} fill="var(--wb-ink-muted)"/>
           <rect
             x={r2((start + end) / 2 - (variant === "detail" ? 36 : 25))}
             y={r2(box.dimY - 5)}
             width={variant === "detail" ? 72 : 50}
             height={variant === "detail" ? 11 : 10}
-            fill="#0d2230"
+            fill="var(--wb-blueprint-bg)"
           />
           <text
             className="ab-dim-text"
@@ -385,7 +387,7 @@ function ParametricOverlay({layout, current, activeId, onHoverPart, onPickPart})
                 width={r2(width)}
                 height={r2(height)}
                 fill="transparent"
-                stroke={colCount > 1 ? "#7eaab8" : "none"}
+                stroke={colCount > 1 ? "var(--wb-ink-muted)" : "none"}
                 strokeWidth="0.7"
                 strokeDasharray={colCount > 1 ? "3 2" : undefined}
               />
@@ -402,7 +404,8 @@ function ParametricOverlay({layout, current, activeId, onHoverPart, onPickPart})
                   y={r2(y + height * 0.2)}
                   width={r2(width / segWins.length)}
                   height={r2(height * 0.26)}
-                  fill="rgba(56,189,248,0.08)"
+                  fill="var(--wb-thermal-cold)"
+                  fillOpacity="0.1"
                   rx="1"
                 />
               </g>
@@ -414,7 +417,8 @@ function ParametricOverlay({layout, current, activeId, onHoverPart, onPickPart})
                   y={r2(colCount > 1 ? y + height * 0.72 : floorTopY)}
                   width={r2(width / segFloors.length)}
                   height={r2(colCount > 1 ? height * 0.24 : Math.max(2.6, floorBottomY - floorTopY))}
-                  fill="rgba(245,158,11,0.08)"
+                  fill="var(--wb-thermal-hot)"
+                  fillOpacity="0.1"
                 />
               </g>
             ))}
@@ -434,7 +438,7 @@ function ParametricOverlay({layout, current, activeId, onHoverPart, onPickPart})
         return (
           <g key={row.id} {...bind("bulkheads", row, label)}>
             <rect className="ab-bulkhead-hit" x={r2(row.x - 3)} y={r2(y)} width="6" height={r2(height)} fill="transparent"/>
-            <path d={`M ${r2(row.x - 2)} ${r2(y)} h 4 l -2 2.4 Z`} fill="#9fd4e0"/>
+            <path d={`M ${r2(row.x - 2)} ${r2(y)} h 4 l -2 2.4 Z`} fill="var(--wb-blueprint-accent)"/>
           </g>
         );
       })}
@@ -456,7 +460,7 @@ function ParametricOverlay({layout, current, activeId, onHoverPart, onPickPart})
             <rect x={r2(lx)} y={r2(bottom)} width={r2(Math.max(0.2, rx - lx))} height={r2(layout.box.tickBottom - bottom + 6)} fill="transparent"/>
             {isHit && (
               <>
-                <line stroke="#2dd4bf" strokeWidth="1.25" x1={r2(x)} y1={r2(top)} x2={r2(x)} y2={r2(bottom)} pointerEvents="none"/>
+                <line stroke="var(--wb-blueprint-accent)" strokeWidth="1.25" x1={r2(x)} y1={r2(top)} x2={r2(x)} y2={r2(bottom)} pointerEvents="none"/>
                 <circle className="ab-frame-dot" cx={r2(x)} cy={r2(bottom)} r="2.2" pointerEvents="none"/>
               </>
             )}
@@ -467,7 +471,7 @@ function ParametricOverlay({layout, current, activeId, onHoverPart, onPickPart})
       {/* Active frame vertical locator when target references a station ID */}
       {stationX.has(activeId) && (
         <line
-          stroke="#2dd4bf"
+          stroke="var(--wb-blueprint-accent)"
           strokeWidth="1.15"
           x1={r2(stationX.get(activeId))}
           y1={r2(top)}
@@ -565,8 +569,8 @@ function LegacyInteractiveOverlay({layout, activeParts, activeFrame, partEvents}
                 y1={r2(top + 1)}
                 x2={r2(x)}
                 y2={r2(bottom - 1)}
-                stroke={tier <= 2 ? "#7eaab8" : "#588ea0"}
-                strokeOpacity={tier <= 2 ? 0.55 : 0.24}
+                stroke={tier <= 2 ? "var(--wb-blueprint-ink)" : "var(--wb-ink-muted)"}
+                strokeOpacity={tier <= 2 ? 0.34 : 0.18}
                 strokeWidth={tier <= 2 ? 0.8 : 0.45}
               />
               {singleHit && (
@@ -690,7 +694,7 @@ function LegacyInteractiveOverlay({layout, activeParts, activeFrame, partEvents}
   );
 }
 
-/** Single unified deep-navy parametric aerospace CAD side-elevation kernel.
+/** Single unified theme-reactive parametric aerospace CAD side-elevation kernel.
  * Supports catalog (`240×82`), card (`360×112`), and detail (`640×200`) viewports.
  * @param {object} props
  * @returns {React.JSX.Element} */
@@ -744,14 +748,23 @@ export function AircraftElevation({
     >
       <defs>
         <linearGradient id={glassGradId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#7dd3fc" stopOpacity="0.28"/>
-          <stop offset="55%" stopColor="#38bdf8" stopOpacity="0.14"/>
-          <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0.22"/>
+          <stop offset="0%" stopColor="var(--wb-thermal-cold)" stopOpacity="0.28"/>
+          <stop offset="55%" stopColor="var(--wb-thermal-cold)" stopOpacity="0.14"/>
+          <stop offset="100%" stopColor="var(--wb-blueprint-accent)" stopOpacity="0.22"/>
         </linearGradient>
       </defs>
 
-      {/* Deep-navy blueprint backing */}
-      <rect width={box.width} height={box.height} fill="#0d2230"/>
+      {/* Theme-reactive blueprint backing (grid shown on full-bleed catalog thumbnails) */}
+      {variant === "catalog" ? (
+        <>
+          <pattern id={`${glassGradId}-grid`} width="12" height="12" patternUnits="userSpaceOnUse">
+            <path d="M 12 0 L 0 0 0 12" fill="none" stroke="var(--wb-blueprint-grid)" strokeOpacity="0.45" strokeWidth="0.5"/>
+          </pattern>
+          <rect width={box.width} height={box.height} fill={`url(#${glassGradId}-grid)`}/>
+        </>
+      ) : (
+        <rect width={box.width} height={box.height} fill="var(--wb-blueprint-bg)"/>
+      )}
 
       {/* Detail sheet drafting corner registration marks */}
       {variant === "detail" && <CornerMarks box={box}/>}

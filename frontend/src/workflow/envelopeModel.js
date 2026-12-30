@@ -2,13 +2,13 @@
 export const xAxes = {ambient_c: "环境温度 (°C)", t_skin_c: "蒙皮温度 (°C)"};
 export const zAxes = {
   total_w: "整机热载荷 (W)", cockpit_w: "驾驶舱载荷 (W)",
-  cabin_w: "客舱载荷 (W)", ua_total_w_k: "等效热导 UA (W/K)",
+  cabin_w: "客舱载荷 (W)", ua_total_w_k: "整机传热系数 UA (W/K)",
 };
 export const parametricZAxes = {
   total_w: "整机热载荷 (W)",
   wall_w: "外壁与框桁 (W)",
   floor_bulkhead_w: "地板与隔板 (W)",
-  glazing_solar_w: "透明面与太阳 (W)",
+  glazing_solar_w: "舷窗与日照 (W)",
   internal_w: "内部热载荷 (W)",
 };
 export const allZAxes = {...zAxes, ...parametricZAxes};
@@ -23,21 +23,87 @@ export function uaNumerator(row) {
   return parts.wall_w + parts.floor_w + parts.partition_w;
 }
 
+const SCENARIO_PHYSICS_KEYS = [
+  "mode",
+  "weather",
+  "altitude_m",
+  "ambient_mode",
+  "isa_delta_c",
+  "ambient_c",
+  "cabin_c",
+  "cabin_temp_c",
+  "speed_mode",
+  "speed_value",
+  "mach",
+  "recovery_factor_mode",
+  "recovery_factor",
+  "skin_mode",
+  "skin_c",
+  "solar_mode",
+  "solar_irradiance_w_m2",
+  "cabin_temp_overrides_c",
+  "zone_temperatures",
+  "cold",
+  "ground_wind_speed_m_s",
+  "cabin_pressure_pa",
+  "ambient_is_skin",
+];
+
+/** Recursively canonicalize plain objects/arrays with sorted keys so signatures ignore property order. */
+function canonicalScenarioValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalScenarioValue);
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    const entry = value[key];
+    if (entry === undefined) continue;
+    out[key] = canonicalScenarioValue(entry);
+  }
+  return out;
+}
+
+/** Return a deterministic signature covering all scenario physics input fields. @param {object} row */
+export function canonicalScenarioSignature(row) {
+  if (!row || typeof row !== "object") return "";
+  return JSON.stringify(canonicalScenarioValue(row));
+}
+
+/** Check whether a scenario input field differs from the solved case snapshot. */
+function scenarioFieldChanged(key, input, match) {
+  const nextVal = input[key];
+  if (nextVal === undefined) return false;
+  let prevVal;
+  if (key === "cabin_c") prevVal = match.t_cabin_c ?? match.cabin_c;
+  else if (key === "cabin_temp_c") prevVal = match.cabin_temp_c ?? match.t_cabin_c ?? match.cabin_c;
+  else if (key === "skin_c") prevVal = match.t_skin_c ?? match.skin_c;
+  else if (key === "recovery_factor") prevVal = match.recovery_factor ?? match.recovery_factor_effective;
+  else if (key === "solar_irradiance_w_m2") prevVal = match.solar_irradiance_w_m2 ?? match.q_solar_w_m2;
+  else prevVal = match[key];
+
+  if (key === "cabin_temp_overrides_c" || key === "zone_temperatures") {
+    const hasNext = Boolean(nextVal && typeof nextVal === "object" && Object.keys(nextVal).length > 0);
+    const hasPrev = Boolean(prevVal && typeof prevVal === "object" && Object.keys(prevVal).length > 0);
+    if (!hasNext && !hasPrev) return false;
+    return canonicalScenarioSignature(nextVal ?? {}) !== canonicalScenarioSignature(prevVal ?? {});
+  }
+
+  if (nextVal === null && prevVal == null) return false;
+  if (prevVal === undefined) return false;
+  return JSON.stringify(canonicalScenarioValue(nextVal)) !== JSON.stringify(canonicalScenarioValue(prevVal));
+}
+
 /** Keep unsolved inputs distinct, including a replacement reusing an old ID.
  * Supports both legacy v2 handoff rows and v3 parametric cabin scenario rows.
  * @param {object[]} inputs @param {object[]} cases @param {object[]|null} [priorInputs] */
 export function joinScenarios(inputs, cases, priorInputs = null) {
   if (!inputs) return cases;
   const byId = new Map(cases.map(row => [row.scenario_id, row]));
-  const priorById = priorInputs ? new Map(priorInputs.map(row => [row.id, JSON.stringify(row)])) : null;
+  const priorById = priorInputs ? new Map(priorInputs.map(row => [row.id, canonicalScenarioSignature(row)])) : null;
   return inputs.map(input => {
     const match = byId.get(input.id);
     const changed = !match || (priorById
-      ? priorById.get(input.id) !== JSON.stringify(input)
-      : ["mode", "weather", "altitude_m", "ambient_c", "cabin_c", "mach", "cold"].some(key => {
-        const previous = key === "cabin_c" ? match.t_cabin_c ?? match.cabin_c : match[key];
-        return previous !== undefined && input[key] !== undefined && previous !== input[key];
-      }));
+      ? priorById.get(input.id) !== canonicalScenarioSignature(input)
+      : SCENARIO_PHYSICS_KEYS.some(key => scenarioFieldChanged(key, input, match)));
     const merged = {...(changed ? {} : match), ...input, scenario_id: input.id, pending: changed};
     if (merged.mode == null) {
       merged.mode = Number(merged.mach) > 0 || Number(merged.altitude_m) > 0 ? "flight" : "ground";

@@ -1,6 +1,6 @@
 import {Button} from "@/components/ui/button";
 import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
-import {ToggleGroup, ToggleGroupItem} from "@/components/ui/toggle-group";
+import {SegmentedControl} from "@/design-system/index.js";
 import React, {useState} from "react";
 import {Braces, ChevronDown, Download, FileCode2, FileText, LockKeyhole, Sheet, X} from "lucide-react";
 import {displayText} from "./Formula";
@@ -12,7 +12,7 @@ export const formats = [
   ["docx", "Word 工程报告", FileText, "thermal-load-report.docx", "代表工况演算、包线结果与附录 A"],
   ["html", "交互式计算书", FileCode2, "thermal-load-calculation.html", "节点公式、代入与迭代明细"],
   ["csv", "分舱包线数据表", Sheet, "thermal-load-results.csv", "结构、太阳辐射、人员、设备、分舱载荷与 UA"],
-  ["json", "完整计算快照", Braces, "workflow-result.json", "全精度计算结果与生效参数"],
+  ["json", "完整结果数据", Braces, "workflow-result.json", "全精度计算结果与生效参数"],
 ];
 
 /** Select report coverage and the worked example independently. @param {object} props */
@@ -32,16 +32,23 @@ export function ExportPopover({run, current, stale, busy, download, exportFormat
   const available = formats.filter(([id]) => !exportFormats || exportFormats.includes(id));
   const caseLabel = generic ? "代表工况" : "第 4 章典型演算工况";
   return <div className="report-export"><Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button variant="ghost" size="sm" type="button" className="button" data-workflow-action="export" aria-label="报告导出">
+    <PopoverTrigger asChild><Button variant="outline" size="sm" type="button" data-workflow-action="export" aria-label="报告导出">
       <Download size={15}/>报告导出<ChevronDown size={13}/>
     </Button></PopoverTrigger>
     <PopoverContent className="report-popover" align="end" aria-label="报告导出" data-testid="export-popover">
       <header><strong>报告导出</strong><Button variant="ghost" size="sm" type="button" aria-label="关闭报告导出" onClick={() => setOpen(false)}><X size={17}/></Button></header>
       {lock && <p role="status"><LockKeyhole size={14}/>{lock}</p>}
-      <ToggleGroup type="single" value={scope} onValueChange={next => { if (next) setScope(next); }} className="report-scope" aria-label="导出范围">
-        <ToggleGroupItem value="envelope" data-export-scope="envelope">全量包线 ({cases.length} 工况)</ToggleGroupItem>
-        <ToggleGroupItem value="case" data-export-scope="case">仅当前工况</ToggleGroupItem>
-      </ToggleGroup>
+      <SegmentedControl
+        size="sm"
+        value={scope}
+        onValueChange={setScope}
+        className="report-scope"
+        aria-label="导出范围"
+        options={[
+          {value: "envelope", label: `全量包线 (${cases.length} 工况)`, itemProps: {"data-export-scope": "envelope"}},
+          {value: "case", label: "仅当前工况", itemProps: {"data-export-scope": "case"}},
+        ]}
+      />
       <div className="report-case-field">
         <span className="report-field-label">{caseLabel}</span>
         <WorkflowSelect aria-label={caseLabel} className="report-case-select"

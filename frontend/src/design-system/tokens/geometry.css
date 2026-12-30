@@ -1,0 +1,67 @@
+/*
+ * geometry.css — Bauhaus Flat default geometry, radius, hairline, elevation, and density tokens.
+ * Runtime ThemeEngine overrides these variables on :root via <style id="wb-active-theme">.
+ */
+
+:root {
+  /* Geometry radii (Bauhaus Flat Light defaults) */
+  --wb-radius-pane: 0px;
+  --wb-radius-card: 0px;
+  --wb-radius-control: 3px;
+  --wb-radius-popover: 4px;
+  --wb-radius-composer: 8px;
+  --wb-radius-dialog: 4px;
+  --wb-radius-pill: 999px;
+
+  /* Hairlines & borders */
+  --wb-border-width: 1px;
+  --wb-border-pane: 1px solid var(--wb-border-hairline);
+
+  /* Elevation & surface finish (Bauhaus Flat: zero pane/control shadows & gradients) */
+  --wb-shadow-pane: none;
+  --wb-shadow-card: none;
+  --wb-shadow-control: none;
+  --wb-shadow-control-hover: none;
+  --wb-shadow-popover: 0 2px 8px rgba(15, 23, 42, 0.08);
+  --wb-shadow-modal: 0 6px 24px rgba(15, 23, 42, 0.14);
+  --wb-shadow-tooltip: 0 2px 8px rgba(15, 23, 42, 0.16);
+  --wb-gradient-header: none;
+
+  /* Compact density defaults (Bauhaus workbench) */
+  --wb-control-xs: 22px;
+  --wb-control-sm: 26px;
+  --wb-control-input-height: 26px;
+  --wb-control-button-height: 28px;
+  --wb-control-md: 28px;
+  --wb-control-lg: 34px;
+  --wb-table-head-height: 30px;
+  --wb-table-row-height: 28px;
+  --wb-table-cell-px: 8px;
+  --wb-table-cell-py: 4px;
+}
+
+:root[data-density="compact"] {
+  --wb-control-xs: 22px;
+  --wb-control-sm: 26px;
+  --wb-control-input-height: 26px;
+  --wb-control-button-height: 28px;
+  --wb-control-md: 28px;
+  --wb-control-lg: 34px;
+  --wb-table-head-height: 30px;
+  --wb-table-row-height: 28px;
+  --wb-table-cell-px: 8px;
+  --wb-table-cell-py: 4px;
+}
+
+:root[data-density="default"] {
+  --wb-control-xs: 24px;
+  --wb-control-sm: 28px;
+  --wb-control-input-height: 32px;
+  --wb-control-button-height: 32px;
+  --wb-control-md: 32px;
+  --wb-control-lg: 38px;
+  --wb-table-head-height: 36px;
+  --wb-table-row-height: 36px;
+  --wb-table-cell-px: 12px;
+  --wb-table-cell-py: 6px;
+}

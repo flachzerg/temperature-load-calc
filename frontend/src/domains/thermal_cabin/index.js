@@ -1,11 +1,10 @@
 import {BlueprintSection} from "../../workflow/Blueprint";
 import {HeatBreakdown} from "../../workflow/HeatBreakdown";
 import {EnvelopeView} from "../../workflow/Envelope";
+import {ScenarioWorkbench} from "../../workbench/views/ScenarioWorkbench.jsx";
 import {DynamicCabinBlueprint} from "./views/DynamicCabinBlueprint";
-import {GeometryEditor} from "./geometry/GeometryEditor";
-import {StackEditor} from "./layers/StackEditor";
-import {FloorEditor} from "./layers/FloorEditor";
-import {AircraftEditorWorkspace} from "./editor/AircraftEditorWorkspace";
+import {BlueprintViewport} from "./views/BlueprintViewport.jsx";
+import {AircraftDesignDock} from "./design/index.js";
 import {ThermalProductionLines, renderThermalCatalogSilhouette} from "./production/ThermalProductionLines";
 import {buildThermalBreakdown, buildThermalSpecChips} from "./production/thermalCatalog";
 import {PhysicsOptionsBar, TransientView, isBranchOff} from "./views/PhysicsOptionsBar";
@@ -49,7 +48,11 @@ export function registerThermalCabinUI(registerDomainUI) {
     transientView: TransientView,
     isBranchOff, editorSection, parameterGroup, handoffSummary,
     defaultComparison: "solar.effective_area",
-    aircraftEditor: AircraftEditorWorkspace,
+    supportsBlueprint: true,
+    designTabLabel: "机体设计",
+    blueprintViewport: BlueprintViewport,
+    designWorkspace: AircraftDesignDock,
+    scenarioWorkspace: ScenarioWorkbench,
     overview: DynamicCabinBlueprint,
     nodeDiagram: BlueprintSection,
     contributionView: HeatBreakdown,
@@ -58,6 +61,5 @@ export function registerThermalCabinUI(registerDomainUI) {
     catalogSilhouette: renderThermalCatalogSilhouette,
     catalogBreakdown: buildThermalBreakdown,
     catalogSpecChips: buildThermalSpecChips,
-    entityEditors: {geometry: GeometryEditor, layer_stack: StackEditor, floor: FloorEditor},
   });
 }

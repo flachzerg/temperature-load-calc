@@ -171,7 +171,7 @@ function SkinSection({section: s}) {
     <text x="390" y="46" textAnchor="end">内衬 T cabin</text>
     <text x="390" y="65" textAnchor="end" className="bp-value">{number(s.cabin_temperature_c)} °C</text>
     <HeatPath heat={s.heat_w} x={97} y={55} length={206}/>
-    <text x="10" y="110">净空 {mm(clearance)}</text>
+    <text x="10" y="110">腔深 {mm(clearance)}</text>
     <Watts x={390} y={110} label="分带热流" heat={s.heat_w}/>
   </>;
 }

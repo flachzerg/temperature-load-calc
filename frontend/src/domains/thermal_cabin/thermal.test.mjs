@@ -138,18 +138,30 @@ test("domain sources use registered controls and no forbidden punctuation", asyn
   }
 });
 
-test("Vite links the plugin and renders both profiles, sparse models, and all editors", async () => {
+test("Vite links the plugin and renders both profiles, sparse models, and workbench workspaces", async () => {
   const config = {root:resolve(root,"../../.."), configFile:false, logLevel:"error",
     resolve:{alias:{"@":resolve(root,"../..")}}, optimizeDeps:{noDiscovery:true,include:[]}};
   await build({...config, build:{write:false,minify:false,rolldownOptions:{input:join(root,"index.js")}}});
   const server = await createServer({...config,server:{middlewareMode:true,watch:null,hmr:false}});
   try {
     const {registerThermalCabinUI} = await server.ssrLoadModule("/src/domains/thermal_cabin/index.js");
+    const {BlueprintViewport} = await server.ssrLoadModule("/src/domains/thermal_cabin/views/BlueprintViewport.jsx");
+    const {AircraftDesignDock} = await server.ssrLoadModule("/src/domains/thermal_cabin/design/index.js");
+    const {ScenarioWorkbench} = await server.ssrLoadModule("/src/workbench/views/ScenarioWorkbench.jsx");
     const {TooltipProvider} = await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
-    const render = node => renderToStaticMarkup(React.createElement(TooltipProvider, null, node));
+    const {ThemeProvider} = await server.ssrLoadModule("/src/design-system/themes/ThemeProvider.jsx");
+    const render = node => renderToStaticMarkup(
+      React.createElement(ThemeProvider, {defaultTheme: "bauhaus-light"},
+        React.createElement(TooltipProvider, null, node),
+      ),
+    );
     let plugin;
     registerThermalCabinUI((id, ui) => { assert.equal(id,"thermal_cabin"); plugin=ui; });
-    assert.deepEqual(Object.keys(plugin.entityEditors).sort(),["floor","geometry","layer_stack"]);
+    assert.equal(plugin.supportsBlueprint, true);
+    assert.equal(plugin.designTabLabel, "机体设计");
+    assert.equal(plugin.blueprintViewport, BlueprintViewport);
+    assert.equal(plugin.designWorkspace, AircraftDesignDock);
+    assert.equal(plugin.scenarioWorkspace, ScenarioWorkbench);
     const project = {physics_profile:"parametric_cabin_v1",model,workflow:{nodes:[{id:"thermal",type:"thermal.parametric"}]}};
     const current = {final_totals:{by_segment:{s:-123},by_zone:{q:-127}}};
     const item = {title:"试验机",default_project:{...project,scenario_sets:[{scenarios:[{},{}]}]}};
@@ -224,17 +236,16 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
       assert.ok(bounds(left)[1] <= bounds(right)[0]);
       assert.ok(bounds(first)[1] <= bounds(second)[0]);
     }
-    const section = render(React.createElement(plugin.entityEditors.layer_stack,
-      {project:{...project,model:{...model,segments:[{...segment,layer_stack_id:"stack"}],
-        layer_stacks:[{id:"stack",net_clearance_m:0.072,layers:wallLayers}]}}}));
-    assert.match(section,/不占净空/);
+    const {StackSection} = await server.ssrLoadModule("/src/domains/thermal_cabin/layers/StackSection.jsx");
+    const section = render(React.createElement(StackSection,
+      {preview:previewStack({net_clearance_m:0.072,layers:wallLayers})}));
+    assert.match(section,/不占夹层厚度/);
     assert.equal(section.match(/class="tc-layer"/g).length,4);
-    assert.match(section,/SECTION A-A/);
+    assert.match(section,/壁板剖面图/);
     assert.match(section,/data-hatch="ANSI31"[^>]*rotate\(45\)/);
     assert.match(section,/rotate\(135\)/);
     assert.match(section,/data-hatch="BATTING"[^>]*C/);
     assert.match(section,/data-material="air_gap"[^>]*fill="none"/);
-    const {StackSection} = await server.ssrLoadModule("/src/domains/thermal_cabin/layers/StackSection.jsx");
     const rib = render(React.createElement(StackSection,
       {preview:previewStack({H:0.06,layers:[{kind:"fin",thickness_mode:"derived"},wallLayers[3]]},0.04)}));
     assert.match(rib,/h 40 mm/);
@@ -251,9 +262,12 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
       assert.equal(svg.match(/class="tc-zone"/g).length,zones);
       assert.doesNotMatch(svg,/NaN|Infinity/);
     }
-    for (const panel of [plugin.overview, ...Object.values(plugin.entityEditors)]) {
-      for (const data of [model, {}, {...model, layer_stacks:[{id:"custom", layers:[]}]}]) {
-        const html = render(React.createElement(panel,{project:{...project,model:data}}));
+    const {blankProject} = await server.ssrLoadModule("/src/domains/thermal_cabin/editor/editorModel.js");
+    const vnextBlank = blankProject();
+    const samplePack = {id:"pack-1",name:"默认包",scenarios:[{id:"c1",label:"巡航",mode:"flight",altitude_m:8000,ambient_c:-37,mach:0.78,cabin_c:24}]};
+    for (const panel of [plugin.overview, plugin.blueprintViewport, plugin.designWorkspace]) {
+      for (const data of [model, {}, vnextBlank.model]) {
+        const html = render(React.createElement(panel,{project:{...project,model:data,scenario_sets:[samplePack]}}));
         assert.doesNotMatch(html, /NaN|Infinity|\u00b7/);
         // Before mounting, Radix assumes its controls may belong to an HTML form.
         for (const [tag] of html.matchAll(/<(?:select\b|input\b(?=[^>]*type="checkbox"))[^>]*>/g)) {
@@ -261,10 +275,16 @@ test("Vite links the plugin and renders both profiles, sparse models, and all ed
         }
       }
     }
+    const scenarioHtml = render(React.createElement(plugin.scenarioWorkspace,{
+      project:{...vnextBlank,scenario_sets:[samplePack]},
+      scenarioSet:samplePack,
+    }));
+    assert.match(scenarioHtml,/data-testid="scenario-workbench"/);
+    assert.doesNotMatch(scenarioHtml,/NaN|Infinity|\u00b7/);
   } finally { await server.close(); }
 });
 
-test("mounted controls, selections, live compression and floor bypass", {skip:!process.env.PLAYWRIGHT_CORE_PATH}, async () => {
+test("mounted blueprint viewport and design dock controls", {skip:!process.env.PLAYWRIGHT_CORE_PATH}, async () => {
   const {chromium} = await import(pathToFileURL(process.env.PLAYWRIGHT_CORE_PATH).href);
   const entry = "thermal-test-entry";
   const fixture = {model,physics_profile:"parametric_cabin_v1",workflow:{nodes:[{id:"balance",type:"thermal.parametric"}]}};
@@ -276,29 +296,21 @@ test("mounted controls, selections, live compression and floor bypass", {skip:!p
         import "@/styles.css";
         import {createRoot} from "react-dom/client";
         import {TooltipProvider} from "@/components/ui/tooltip";
+        import {ThemeProvider} from "@/design-system/themes/ThemeProvider";
         import {registerThermalCabinUI} from "@/domains/thermal_cabin/index.js";
         const root = createRoot(document.body.appendChild(document.createElement("main")));
         let plugin;
         registerThermalCabinUI((id,ui) => plugin = ui);
-        let project = ${JSON.stringify(fixture)};
-        window.showAircraft = plane => root.render(React.createElement(TooltipProvider,null,
-          React.createElement("div",{style:{width:280}},
-            React.createElement(plugin.overview,{project:plane,onSelectNode:(...args) => window.pick=args}))));
-        window.showEditor = name => root.render(React.createElement(TooltipProvider,null,
-          name === "geometry" && React.createElement(plugin.overview,{project,onSelectNode:(...args) => window.pick=args}),
-          React.createElement(plugin.entityEditors[name], {
-          project, onChangeModel:model => {
-            project = {...project, model};
-            window.edited = model;
-            window.showEditor(name);
-          }
-        })));
-        window.showEditor("geometry");
+        const project = ${JSON.stringify(fixture)};
+        root.render(React.createElement(ThemeProvider,{defaultTheme:"bauhaus-light"},
+          React.createElement(TooltipProvider,null,
+            React.createElement(plugin.blueprintViewport,{project,onPickPart:(...args) => window.pick=args}),
+            React.createElement(plugin.designWorkspace,{project}))));
       ` : undefined}],
     build:{write:false,rolldownOptions:{input:entry,output:{format:"iife"}}}});
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
   try {
-    const page = await browser.newPage({viewport:{width:420,height:880}});
+    const page = await browser.newPage({viewport:{width:960,height:880}});
     const errors = [];
     page.on("pageerror",error => errors.push(error.message));
     page.setDefaultTimeout(4000);
@@ -306,60 +318,9 @@ test("mounted controls, selections, live compression and floor bypass", {skip:!p
       await page.addStyleTag({content:asset.source});
     }
     await page.addScriptTag({content:bundle.output.find(item => item.type === "chunk").code});
-    /** Ensure the narrow dock contains its own overflow. @param {string} name */
-    async function checkDock(name) {
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name);
-    }
-    const forbidden = page.locator('select, input[type="checkbox"]');
-    await page.getByRole("combobox").first().waitFor();
-    assert.equal(await page.locator(".tc-editor").evaluate(el => getComputedStyle(el).display),"grid");
-    await page.waitForFunction(() => !document.querySelector('select, input[type="checkbox"]'));
-    await checkDock("geometry");
-    const viewport = page.getByTestId("aircraft-blueprint");
-    assert.equal((await viewport.boundingBox()).height,156);
-    assert.equal(await page.getByRole("button",{name:"全高查看蓝图"}).count(),0);
-    await page.getByTestId("toggle-aircraft-blueprint").click();
-    assert.equal((await viewport.boundingBox()).height,32);
-    await page.getByTestId("toggle-aircraft-blueprint").click();
-    assert.equal((await viewport.boundingBox()).height,156);
-    await page.locator('.tc-overview [data-cad-frame="4A"]').hover();
-    await page.locator(".tc-cad-readout").filter({hasText:"4A"}).waitFor();
-    await page.locator('.tc-overview [data-cad-part="p"]').click();
-    await page.locator('[data-entity="p"][data-state="selected"]').waitFor();
-    assert.deepEqual(await page.evaluate(() => [window.pick[0],window.pick[2]]),["balance","p"]);
-    await page.locator('.tc-editor [data-cad-frame="4A"]').click();
-    await page.getByLabel("4A 至下一框 m").fill("0.75");
-    await page.locator('.tc-editor [data-cad-frame="后"][aria-label*="2 m"]').waitFor();
-    assert.ok(await page.locator('[data-entity="a"]').getByLabel("删除").isDisabled());
-    await page.getByRole("tab",{name:"透明面"}).click();
-    await page.getByRole("switch").click();
-    await page.waitForFunction(() => window.edited.windows[0].optical_count === 2);
-    for (const name of ["温区","隔板","长桁","舱段"]) await page.getByRole("tab",{name}).click();
-    await page.evaluate(() => window.showEditor("layer_stack"));
-    assert.equal(await page.locator(".tc-wall-section").evaluate(el => getComputedStyle(el).backgroundImage),"none");
-    await page.locator('[data-testid="stack-section"] [role="button"]').filter({has:page.locator('[data-hatch="BATTING"]')}).click();
-    assert.equal(await page.evaluate(() => document.activeElement.tagName),"INPUT");
-    await page.getByLabel("净空 H (mm)",{exact:true}).fill("30");
-    await page.waitForFunction(() => Number(document.querySelector("[data-compression]").dataset.compression) > 0);
-    await page.getByRole("switch",{name:"内侧气隙",exact:true}).click();
-    await page.getByRole("switch",{name:"外侧第二气隙",exact:true}).click();
-    await page.waitForFunction(() => window.edited.layer_stacks[0].layers.filter(layer => layer.kind === "air_gap").length === 2);
-    await checkDock("stack");
-    assert.equal(await forbidden.count(),0);
-    await page.evaluate(() => window.showEditor("floor"));
-    await page.getByRole("checkbox",{name:"毛毡"}).click();
-    await page.locator('[data-layer="carpet"]').waitFor();
-    await checkDock("floor");
-    await page.getByRole("switch",{name:"全局地板"}).click();
-    await page.waitForFunction(() => window.edited.project_floor_enabled === false && window.edited.floors[0].carpet_enabled);
-    const axis = Array.from({length:65},(_,i) => ({id:"f"+i,label:i===6?"5a":String(i),order:i,spacing_to_next_m:i%2 ? .265 : .53}));
-    const plane = {...fixture,model:{...model,frames:axis,segments:[{...segment,start_frame_id:"f0",end_frame_id:"f64"}]},
-      workflow:{nodes:[{id:"start",type:"parametric.boundary"},{id:"station",type:"parametric.geometry"}]}};
-    await page.evaluate(plane => window.showAircraft(plane),plane);
-    await page.locator('[data-cad-frame="5a"]').click();
-    assert.equal(await page.locator(".left-rail-blueprint [data-cad-frame]").count(),65);
-    assert.deepEqual(await page.evaluate(() => [window.pick[0],window.pick[2]]),["station","f6"]);
-    assert.equal(await forbidden.count(),0);
+    await page.getByTestId("blueprint-viewport").waitFor();
+    await page.getByTestId("aircraft-design-dock").waitFor();
+    assert.equal(await page.locator('select, input[type="checkbox"]').count(),0);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });

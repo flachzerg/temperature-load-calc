@@ -1,0 +1,515 @@
+/*
+ * agent.css — Bauhaus flat styling for the placeholder Agent dock, ChangePlanCard, and composer.
+ * Strictly consumes var(--wb-*) tokens only; declares zero custom properties and zero hardcoded hex.
+ */
+
+.wb-agent-dock {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--wb-bg-canvas);
+  color: var(--wb-ink-primary);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.wb-agent-dock *,
+.wb-agent-dock *::before,
+.wb-agent-dock *::after {
+  box-sizing: border-box;
+}
+
+.wb-agent-microbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 8px 0 10px;
+  border-bottom: var(--wb-border-pane);
+  background: var(--wb-bg-subtle);
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.wb-agent-microbar-info {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--wb-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-agent-microbar-name {
+  font-weight: 600;
+  color: var(--wb-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-agent-microbar-case {
+  min-width: 0;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--wb-ink-secondary);
+}
+
+.wb-agent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--wb-radius-pill);
+  flex: 0 0 auto;
+  background: var(--wb-ink-disabled);
+}
+
+.wb-agent-dot[data-tone="dirty"] {
+  background: var(--wb-status-warn-border);
+}
+
+.wb-agent-dot[data-tone="stale"] {
+  background: var(--wb-status-info-border);
+}
+
+.wb-agent-dot[data-tone="pass"] {
+  background: var(--wb-status-pass-border);
+}
+
+.wb-agent-stream {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-agent-empty {
+  margin: auto 0;
+  padding: 8px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-agent-empty-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-ink-primary);
+}
+
+.wb-agent-empty-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--wb-ink-muted);
+}
+
+.wb-agent-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-agent-preset-btn {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  height: auto;
+  padding: 6px 8px;
+  white-space: normal;
+  border-color: var(--wb-border-hairline);
+}
+
+.wb-agent-preset-btn:hover {
+  border-color: var(--wb-border-strong);
+}
+
+.wb-agent-preset-label {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--wb-ink-primary);
+  text-align: left;
+}
+
+.wb-agent-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  max-width: 100%;
+}
+
+.wb-agent-msg[data-role="user"] {
+  align-items: flex-end;
+}
+
+.wb-agent-msg[data-role="assistant"] {
+  align-items: stretch;
+}
+
+.wb-agent-msg-bubble {
+  max-width: 92%;
+  padding: 6px 10px;
+  border-radius: var(--wb-radius-control);
+  background: var(--wb-brand-primary);
+  color: var(--wb-brand-primary-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wb-agent-msg-text {
+  color: var(--wb-ink-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wb-agent-msg-files {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--wb-ink-muted);
+}
+
+/* ChangePlanCard — 2px left gate bar mirroring yhlo change_plan_view */
+.wb-cp {
+  position: relative;
+  margin-top: 4px;
+  padding: 8px 10px 8px 12px;
+  background: var(--wb-bg-subtle);
+  border-top: var(--wb-border-pane);
+  border-bottom: var(--wb-border-pane);
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--wb-ink-primary);
+}
+
+.wb-cp::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--wb-border-strong);
+}
+
+.wb-cp[data-gate="pass"]::before,
+.wb-cp[data-gate="applied"]::before {
+  background: var(--wb-status-pass-border);
+}
+
+.wb-cp[data-gate="soft_warn"]::before {
+  background: var(--wb-status-warn-border);
+}
+
+.wb-cp[data-gate="hard_fail"]::before {
+  background: var(--wb-status-fail-border);
+}
+
+.wb-cp[data-gate="cancelled"]::before {
+  background: var(--wb-ink-disabled);
+}
+
+.wb-cp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.wb-cp-intent {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-ink-primary);
+  line-height: 1.35;
+}
+
+.wb-cp-badge-pass {
+  border-color: var(--wb-status-pass-border);
+  background: var(--wb-status-pass-bg);
+  color: var(--wb-status-pass);
+}
+
+.wb-cp-badge-soft_warn {
+  border-color: var(--wb-status-warn-border);
+  background: var(--wb-status-warn-bg);
+  color: var(--wb-status-warn);
+}
+
+.wb-cp-badge-hard_fail {
+  border-color: var(--wb-status-fail-border);
+  background: var(--wb-status-fail-bg);
+  color: var(--wb-status-fail);
+}
+
+.wb-cp-source {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--wb-ink-muted);
+}
+
+.wb-cp-entities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.wb-cp-entity-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  border-color: var(--wb-border-hairline);
+  background: var(--wb-bg-surface);
+  color: var(--wb-ink-secondary);
+}
+
+.wb-cp-entity-btn:hover {
+  border-color: var(--wb-ink-primary);
+  color: var(--wb-ink-primary);
+}
+
+.wb-cp-patches {
+  margin-top: 6px;
+  border-top: var(--wb-border-pane);
+}
+
+.wb-cp-patch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: var(--wb-border-pane);
+  font-size: 12px;
+}
+
+.wb-cp-patch:last-child {
+  border-bottom: none;
+}
+
+.wb-cp-patch-label {
+  font-weight: 600;
+  color: var(--wb-ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-cp-patch-path {
+  grid-column: 1 / -1;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--wb-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-cp-patch-values {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-ink-primary);
+  white-space: nowrap;
+  text-align: right;
+}
+
+.wb-cp-old {
+  color: var(--wb-ink-muted);
+}
+
+.wb-cp-arrow {
+  color: var(--wb-ink-disabled);
+  margin: 0 3px;
+}
+
+.wb-cp-patch-reason {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--wb-ink-muted);
+}
+
+.wb-cp-patch-empty {
+  padding: 6px 0;
+  font-size: 11px;
+  color: var(--wb-ink-muted);
+}
+
+.wb-cp-tech {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: var(--wb-border-pane);
+}
+
+.wb-cp-tech-toggle {
+  height: 20px;
+  padding: 0 4px;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--wb-ink-muted);
+}
+
+.wb-cp-tech-toggle:hover {
+  color: var(--wb-ink-primary);
+}
+
+.wb-cp-tech-list {
+  margin-top: 4px;
+  padding: 5px 6px;
+  border-radius: var(--wb-radius-control);
+  background: var(--wb-bg-surface);
+  border: var(--wb-border-pane);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wb-cp-tech-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wb-cp-tech-name {
+  font-size: 10px;
+  color: var(--wb-ink-secondary);
+}
+
+.wb-cp-warnings {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wb-cp-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 0;
+  border: 0;
+  border-left: 2px solid var(--wb-status-warn-border);
+  background: var(--wb-status-warn-bg);
+  color: var(--wb-status-warn);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.wb-cp-warning[data-severity="error"] {
+  border-left-color: var(--wb-status-fail-border);
+  background: var(--wb-status-fail-bg);
+  color: var(--wb-status-fail);
+}
+
+.wb-cp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.wb-cp-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--wb-ink-muted);
+}
+
+/* Composer — sole 8px rounded elevated-border card */
+.wb-agent-composer-wrap {
+  flex: 0 0 auto;
+  padding: 6px 8px 8px;
+  border-top: var(--wb-border-pane);
+  background: var(--wb-bg-canvas);
+}
+
+.wb-agent-composer {
+  border: 1px solid var(--wb-border-strong);
+  border-radius: var(--wb-radius-composer);
+  background: var(--wb-bg-surface);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-agent-composer-input {
+  border: none;
+  box-shadow: none;
+  padding: 2px 2px;
+  min-height: 36px;
+  max-height: 140px;
+  resize: none;
+  background: transparent;
+}
+
+.wb-agent-composer-input:focus-visible {
+  box-shadow: none;
+  border-color: transparent;
+}
+
+.wb-agent-composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.wb-agent-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+}
+
+.wb-agent-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-agent-composer-spacer {
+  flex: 1 1 auto;
+}
+
+.wb-agent-sr-file {
+  display: none;
+}
+
+.wb-agent-byok-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wb-agent-byok-label {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--wb-ink-muted);
+}
+
+.wb-agent-byok-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--wb-ink-muted);
+}

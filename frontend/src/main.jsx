@@ -20,6 +20,12 @@ import {TooltipProvider} from "@/components/ui/tooltip";
 import {AppTooltip} from "./workbench/ui/AppTooltip";
 import {getDomainUI, registerDomainUI} from "./workbench/domainUI";
 import {registerThermalCabinUI} from "./domains/thermal_cabin/index.js";
+import {exportProject, prepareProject} from "./domains/thermal_cabin/editor/editorModel";
+import {runGuardedDerivation} from "./workbench/state/workbenchHistory.js";
+import {ThemeProvider} from "./design-system/themes/ThemeProvider";
+import "./design-system/tokens/layers.css";
+import "./design-system/tokens/geometry.css";
+import "./design-system/tokens/base.css";
 import "./styles.css";
 import "./workbench/workbench.css";
 
@@ -150,7 +156,7 @@ function Sidebar({
         <Button id="download-version" variant="ghost" size="xs" onClick={onVersionDownload} disabled={busy}>
           <Download /> 本版本输入 JSON
         </Button>
-        <Button id="download-schema" variant="ghost" size="xs" onClick={onSchema}><FileCode2 /> 输入 Schema</Button>
+        <Button id="download-schema" variant="ghost" size="xs" onClick={onSchema}><FileCode2 /> 输入格式说明</Button>
       </div>
     </div>
     <div className="grid min-w-0 gap-2 rounded-lg border bg-muted/25 p-3 sm:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] xl:hidden">
@@ -496,7 +502,7 @@ function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
   return <section className="project-workspace classic-workspace" hidden={!active}>
     {active && <header className="project-header">
       {projectTools}
-      <strong className="classic-badge">v1 经典兼容模式</strong>
+      <strong className="classic-badge">旧版模式</strong>
       <div className="workflow-actions">
         <Button id="save-project" variant="outline" size="sm" aria-label="保存工程 JSON"
           disabled={!project} onClick={saveProject}><Save /><span>保存工程 JSON</span></Button>
@@ -556,7 +562,7 @@ function ClassicWorkbench({active, initialProject, projectTools, onStored}) {
 
 /** Name imported projects from their own metadata, falling back to their filename. @param {object} project @param {string} fileName */
 function projectName(project, fileName) {
-  const name = project.name || project.project_name || project.title || project.aircraft?.name || project.scenario_sets?.[0]?.name || fileName;
+  const name = project.name || project.project_name || project.title || project.model?.name || project.aircraft?.name || project.scenario_sets?.[0]?.name || fileName;
   return String(name).replace(/\s*\u00b7\s*/g, " ");
 }
 
@@ -575,7 +581,7 @@ async function discover(signal) {
     : preset);
 }
 
-/** Choose blank creation or baseline derivation before entering the full-viewport aircraft editor.
+/** Choose blank creation or baseline derivation and drop straight into the 4-zone inline design workbench.
  * @param {{open: boolean, baselines: object[], busy: boolean, error: string, onClose: () => void, onPick: (source: string, name: string) => void}} props */
 function CreateAircraftDialog({open, baselines, busy, error, onClose, onPick}) {
   const [name, setName] = useState("");
@@ -627,7 +633,7 @@ function CreateAircraftDialog({open, baselines, busy, error, onClose, onPick}) {
           <span className="create-aircraft-icon"><Plane size={18}/></span>
           <div>
             <DialogTitle>新建机型</DialogTitle>
-            <DialogDescription>从空白骨架开始，或沿用基准机的参数与工况</DialogDescription>
+            <DialogDescription>创建后直接进入「机体建模」工作区进行编辑</DialogDescription>
           </div>
         </div>
       </DialogHeader>
@@ -641,13 +647,13 @@ function CreateAircraftDialog({open, baselines, busy, error, onClose, onPick}) {
           <Button type="button" variant="outline" className="create-aircraft-card create-aircraft-blank"
             data-create-source="blank" disabled={busy} onClick={() => onPick("blank", name.trim())}>
             <span className="create-aircraft-card-icon"><Plus size={16}/></span>
-            <span className="create-aircraft-card-copy"><strong>空白机型</strong><small>从基础骨架开始，逐项录入尺寸与结构</small></span>
+            <span className="create-aircraft-card-copy"><strong>空白机型</strong><small>从空白模板开始，逐项录入尺寸与结构</small></span>
             <ArrowUpRight size={15} className="create-aircraft-card-arrow" aria-hidden="true"/>
           </Button>
           <div className="create-aircraft-baselines">
             <div className="create-aircraft-section-title">
-              <span><Layers3 size={14} aria-hidden="true"/>基于基准机派生</span>
-              <small className="create-aircraft-count">{baselines.length} 个可用基线</small>
+              <span><Layers3 size={14} aria-hidden="true"/>基于内置模板新建</span>
+              <small className="create-aircraft-count">{baselines.length} 个内置模板</small>
             </div>
             <div className="create-aircraft-baseline-list">
               {baselines.map(item => <Button key={item.key || item.id} type="button" variant="outline"
@@ -674,43 +680,130 @@ function CreateAircraftDialog({open, baselines, busy, error, onClose, onPick}) {
   </Dialog>;
 }
 
-/** Preserve the classic editor and resolve versioned projects through their own manifest. @returns {React.JSX.Element} */
+/** Preserve the classic editor and run all v2/v3/vNext projects inside the 4-zone flat workbench (no fullscreen editor jump).
+ * @returns {React.JSX.Element} */
 function App() {
   const [selected, setSelected] = useState("v2");
   const [sessions, setSessions] = useState({v2: {id: "v2"}});
   const [workflowSessions] = useState(() => new Map());
   const [sessionSummaries, setSessionSummaries] = useState({});
-  const [railPage, setRailPage] = useState("lines");
+  const [focusRightTab, setFocusRightTab] = useState(null);
   const [files, setFiles] = useState({});
+  const [persistedScenarioPacks, setPersistedScenarioPacks] = useState([]);
+  const [materialsCatalog, setMaterialsCatalog] = useState([]);
   const [openError, setOpenError] = useState("");
   const [opening, setOpening] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [createError, setCreateError] = useState("");
-  const [editorSession, setEditorSession] = useState(null);
   const fileControl = useRef(null);
+  const focusSeq = useRef(0);
+  const promotedKeys = useRef(new Set());
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const deriveSeqRef = useRef(0);
   const classic = ["v1", "file-v1", "saved-v1"].includes(selected);
   const [presets, setPresets] = useState([]);
+
   useEffect(() => {
     const controller = new AbortController();
-    discover(controller.signal).then(list => {
+    Promise.all([
+      discover(controller.signal),
+      request("/api/aircraft/baselines-vnext", undefined, false, controller.signal).catch(() => null),
+      request("/api/library/aircraft", undefined, false, controller.signal).catch(() => ({items: []})),
+      request("/api/library/scenarios", undefined, false, controller.signal).catch(() => ({items: []})),
+    ]).then(([list, vnextResp, libAircraftResp, libScenariosResp]) => {
       if (controller.signal.aborted) return;
-      const primary = list.find(p => p.schema_version === 2) || list.find(p => p.schema_version === 3);
+      const primary = list.find(p => p.id === "handoff-cabin-20261220")
+        || list.find(p => p.schema_version === 2)
+        || list.find(p => p.schema_version === 3);
       if (!primary) throw new Error("缺少可编辑工程");
-      const entries = list.filter(p => p.schema_version !== 1).map(p => ({...p,
-        key: p === primary ? "v2" : [p.domain_id, p.workflow_id, p.version, p.id].join("/")}));
+
+      const materials = Array.isArray(vnextResp?.materials) ? vnextResp.materials : [];
+      if (materials.length) setMaterialsCatalog(materials);
+      const vnextById = new Map((vnextResp?.baselines ?? []).map(item => [item.id, item]));
+      const parametricManifest = list.find(p => p.domain_id === "thermal_cabin" && p.workflow_id === "parametric-cabin");
+
+      const entries = list.filter(p => p.schema_version !== 1).map(p => {
+        const key = p === primary ? "v2" : [p.domain_id, p.workflow_id, p.version, p.id].join("/");
+        const vnextBaseline = vnextById.get(p.id);
+        if (vnextBaseline && parametricManifest) {
+          const prepared = prepareProject(vnextBaseline.project, materials);
+          return {
+            ...parametricManifest,
+            id: p.id,
+            title: p.title,
+            subtitle: "",
+            catalog_role: p.catalog_role,
+            domain_id: "thermal_cabin",
+            domain_title: p.domain_title || parametricManifest.domain_title,
+            schema_version: 3,
+            key,
+            isBuiltIn: true,
+            baselineId: p.id,
+            default_project: prepared,
+            default_scenario_set_id: prepared.scenario_sets?.[0]?.id ?? p.default_scenario_set_id,
+          };
+        }
+        return {...p, key, isBuiltIn: true, baselineId: p.id};
+      });
       setPresets(entries);
+
+      // Hydrate persisted user aircraft & derived variants from project-local data/library/aircraft/
+      const savedAircraft = Array.isArray(libAircraftResp?.items) ? libAircraftResp.items : [];
+      if (savedAircraft.length) {
+        const loadedFiles = {};
+        for (const rec of savedAircraft) {
+          if (!rec?.id || !rec?.project) continue;
+          const proj = rec.project?.model?.model_version === "vnext-1"
+            ? prepareProject(rec.project, materials)
+            : rec.project;
+          const matchedPreset = entries.find(item =>
+            item.domain_id === proj.domain_id
+            && item.workflow?.id === proj.workflow?.id
+            && item.workflow?.version === proj.workflow?.version,
+          ) || (proj.domain_id === "thermal_cabin" ? parametricManifest : null) || entries[0];
+          loadedFiles[rec.id] = {
+            project: proj,
+            preset: matchedPreset,
+            label: rec.name || proj.model?.name || "自定义机型",
+            key: `lib-${rec.id}`,
+            libraryId: rec.id,
+            revision: rec.revision ?? proj.model?.revision ?? 1,
+            baseRevision: rec.base_revision ?? 1,
+            parentId: rec.parent_id ?? null,
+            parentName: rec.parent_name ?? null,
+            changeSummary: rec.change_summary ?? "",
+            persisted: true,
+            isUserAircraft: true,
+          };
+        }
+        setFiles(old => ({...loadedFiles, ...old}));
+      }
+
+      // Hydrate persisted reusable scenario packs from project-local data/library/scenarios/
+      const savedPacks = Array.isArray(libScenariosResp?.items) ? libScenariosResp.items : [];
+      if (savedPacks.length) setPersistedScenarioPacks(savedPacks);
     }).catch(error => { if (!controller.signal.aborted) setOpenError(error.message); });
     return () => controller.abort();
   }, []);
+
   const session = sessions.v2;
   const sessionKey = session.key || session.id;
   const preset = session.preset || presets.find(item => item.key === session.id);
+  const isBuiltInPreset = !files[selected] && presets.some(item => item.key === selected);
 
-  /** Record live per-project calculation summaries for the L2 Fleet Rail badges and hover cards. @param {string} key @param {object} summary */
+  /** Request the right dock to reveal a specific tab (`design`, `scenarios`, or `results`, plus optional subTab). @param {string} tab @param {string} [subTab] */
+  function requestRightTab(tab, subTab) {
+    focusSeq.current += 1;
+    setFocusRightTab({tab, subTab, seq: focusSeq.current});
+  }
+
+  /** Record live per-project calculation summaries for the Fleet Rail badges and hover cards. @param {string} key @param {object} summary */
   function updateSessionSummary(key, summary) {
     setSessionSummaries(old => {
       const prev = old[key];
       if (prev?.badgeText === summary.badgeText && prev?.stale === summary.stale && prev?.current === summary.current
+        && prev?.revision === summary.revision && prev?.designDirty === summary.designDirty
         && prev?.expectedCount === summary.expectedCount
         && prev?.envelopeRange?.count === summary.envelopeRange?.count
         && prev?.envelopeRange?.cold?.total_w === summary.envelopeRange?.cold?.total_w
@@ -719,28 +812,298 @@ function App() {
     });
   }
 
-  /** Clone the active project (including any unsaved edits) into an independent editable L2 scheme. */
-  function cloneActiveProject() {
+  /** Serialize a project cleanly for disk persistence under data/library/aircraft/. @param {object} proj */
+  function serializeForLibrary(proj) {
+    if (!proj) return proj;
+    if (proj.model?.model_version === "vnext-1") {
+      try {
+        return exportProject(proj);
+      } catch {
+        return structuredClone(proj);
+      }
+    }
+    return structuredClone(proj);
+  }
+
+  /** Clone the active project (including any unsaved edits) into a persisted user aircraft entry on disk.
+   * @param {object|null} [snapshotOverride] @param {{sourceTitle?: string, name?: string, mode?: "variant"|"standalone", changeSummary?: string}} [meta] */
+  async function cloneActiveProject(snapshotOverride = null, meta = {}) {
     if (!preset) return;
     const cached = workflowSessions.get(sessionKey);
-    const source = structuredClone(cached?.history?.present?.project ?? session.project ?? preset.default_project);
-    const cloneKey = "clone-" + crypto.randomUUID();
-    const baseTitle = (files[selected]?.label || preset.title || "方案").replace(/\s*\|\s*v\d+$/, "").replace(/\s*（方案\s*\d+）$/, "");
-    const variantNum = Object.keys(files).filter(k => k.startsWith("clone-")).length + 2;
-    const label = `${baseTitle}（方案 ${variantNum}）`;
-    const entry = {project: source, preset, label, key: cloneKey};
-    setFiles(old => ({...old, [cloneKey]: entry}));
-    activate(cloneKey, entry);
+    const source = structuredClone(
+      snapshotOverride ?? cached?.history?.present?.project ?? session.project ?? preset.default_project,
+    );
+    const existing = files[selected];
+    const rawBase = meta.sourceTitle || existing?.label || preset.title || "方案";
+    const baseTitle = rawBase.replace(/\s*\|\s*v\d+$/, "").replace(/\s*（方案\s*\d+）$/, "");
+    const variantNum = Object.keys(files).filter(k => !["file-v1", "saved-v1"].includes(k)).length + 2;
+    const label = String(meta.name || `${baseTitle}（方案 ${variantNum}）`).replace(/\u00b7/g, " ").trim();
+    if (source?.model?.model_version === "vnext-1") {
+      source.model = {...source.model, id: "aircraft-" + crypto.randomUUID().slice(0, 8), name: label, revision: 1};
+    } else if (source?.model) {
+      source.model.name = label;
+    }
+    const isStandalone = meta.mode === "standalone";
+    const parentId = isStandalone ? null : (existing?.libraryId || preset.baselineId || preset.id || selected);
+    const parentName = isStandalone ? null : (existing?.label || preset.title || null);
+    const persisted = await request("/api/library/aircraft", {
+      name: label,
+      domain_id: source.domain_id || preset.domain_id || "thermal_cabin",
+      parent_id: parentId,
+      parent_name: parentName,
+      base_revision: existing?.revision ?? 1,
+      revision: 1,
+      change_summary: meta.changeSummary || (isStandalone ? "独立新机型" : "衍生改型"),
+      project: serializeForLibrary(source),
+    });
+    const hydratedProject = persisted.project?.model?.model_version === "vnext-1"
+      ? prepareProject(persisted.project, materialsCatalog)
+      : persisted.project;
+    const entry = {
+      project: hydratedProject,
+      preset,
+      label: persisted.name || label,
+      key: `lib-${persisted.id}`,
+      libraryId: persisted.id,
+      revision: persisted.revision ?? 1,
+      baseRevision: persisted.base_revision ?? 1,
+      parentId: persisted.parent_id ?? null,
+      parentName: persisted.parent_name ?? null,
+      changeSummary: persisted.change_summary ?? "",
+      persisted: true,
+      isUserAircraft: true,
+    };
+    setFiles(old => ({...old, [persisted.id]: entry}));
+    activate(persisted.id, entry);
+    requestRightTab("design");
+    return entry;
+  }
+
+  /** Persist an in-place revision bump (vN -> vN+1) or create a persisted derived variant / standalone aircraft on disk.
+   * Preserves active `sessionKey` when promoting from a built-in baseline so undo history stays intact.
+   * @param {object} savedProject
+   * @param {{revision?: number, sessionKey?: string, isBuiltInPreset?: boolean, mode?: "update"|"variant"|"standalone", name?: string, changeSummary?: string}} [meta] */
+  async function saveActiveAircraft(savedProject, meta = {}) {
+    const activeKey = meta.sessionKey || sessionKey;
+    const existing = files[selected];
+    const mode = meta.mode || (existing ? "update" : "variant");
+    const rawName = meta.name || savedProject?.model?.name || savedProject?.name || existing?.label || preset?.title || "自定义机型";
+    const cleanName = String(rawName).replace(/\u00b7/g, " ").trim();
+
+    if (existing && mode === "update") {
+      const rev = meta.revision ?? savedProject?.model?.revision ?? ((existing.revision ?? 1) + 1);
+      const targetId = existing.libraryId || selected;
+      const toPersist = structuredClone(savedProject);
+      if (toPersist?.model) {
+        toPersist.model.name = cleanName || existing.label;
+        if (toPersist.model.model_version === "vnext-1") toPersist.model.revision = rev;
+      }
+      const record = await request(
+        existing.libraryId ? `/api/library/aircraft/${encodeURIComponent(existing.libraryId)}` : "/api/library/aircraft",
+        {
+          ...(existing.libraryId ? {} : {id: targetId.replace(/[^A-Za-z0-9_.-]/g, "-")}),
+          name: cleanName || existing.label,
+          domain_id: toPersist.domain_id || preset?.domain_id || "thermal_cabin",
+          parent_id: existing.parentId ?? null,
+          parent_name: existing.parentName ?? null,
+          base_revision: existing.baseRevision ?? 1,
+          revision: rev,
+          change_summary: meta.changeSummary || existing.changeSummary || "",
+          project: serializeForLibrary(toPersist),
+        },
+        false,
+        undefined,
+        existing.libraryId ? "PUT" : "POST",
+      );
+      const hydratedProject = record.project?.model?.model_version === "vnext-1"
+        ? prepareProject(record.project, materialsCatalog)
+        : record.project;
+      const updated = {
+        ...existing,
+        project: hydratedProject,
+        label: record.name || cleanName || existing.label,
+        libraryId: record.id,
+        revision: record.revision ?? rev,
+        changeSummary: record.change_summary ?? existing.changeSummary ?? "",
+        persisted: true,
+        isDraft: false,
+        isUserAircraft: true,
+      };
+      setFiles(old => ({...old, [selected]: updated}));
+      setSessions(old => ({...old, v2: {...old.v2, ...updated, id: selected, key: activeKey}}));
+      return {ok: true, revision: updated.revision, project: hydratedProject, id: record.id};
+    }
+
+    // Create a new persisted derived variant or independent standalone aircraft on disk
+    const matchedPreset = preset || await resolveManifest(savedProject);
+    const label = meta.name
+      ? cleanName
+      : (cleanName.endsWith("改型") ? cleanName : `${cleanName} 改型`);
+    const isStandalone = mode === "standalone";
+    const parentId = isStandalone ? null : (existing?.libraryId || matchedPreset?.baselineId || matchedPreset?.id || selected);
+    const parentName = isStandalone ? null : (existing?.label || matchedPreset?.title || null);
+    const nextProject = structuredClone(savedProject);
+    const targetRev = meta.revision ?? 1;
+    if (nextProject?.model) {
+      nextProject.model.name = label;
+      if (nextProject.model.model_version === "vnext-1") {
+        nextProject.model.id = "aircraft-" + crypto.randomUUID().slice(0, 8);
+        nextProject.model.revision = targetRev;
+      }
+    }
+
+    const record = await request("/api/library/aircraft", {
+      name: label,
+      domain_id: nextProject.domain_id || matchedPreset?.domain_id || "thermal_cabin",
+      parent_id: parentId,
+      parent_name: parentName,
+      base_revision: existing?.revision ?? 1,
+      revision: targetRev,
+      change_summary: meta.changeSummary || (isStandalone ? "独立新机型" : "衍生改型"),
+      project: serializeForLibrary(nextProject),
+    });
+
+    const hydratedProject = record.project?.model?.model_version === "vnext-1"
+      ? prepareProject(record.project, materialsCatalog)
+      : record.project;
+    const entryId = record.id;
+    const entry = {
+      project: hydratedProject,
+      preset: matchedPreset,
+      label: record.name || label,
+      key: activeKey,
+      libraryId: record.id,
+      revision: record.revision ?? targetRev,
+      baseRevision: record.base_revision ?? 1,
+      parentId: record.parent_id ?? null,
+      parentName: record.parent_name ?? null,
+      changeSummary: record.change_summary ?? "",
+      persisted: true,
+      isUserAircraft: true,
+      derivedFrom: parentId,
+    };
+    if (!existing) promotedKeys.current.add(selected);
+    deriveSeqRef.current += 1;
+    selectedRef.current = entryId;
+    setFiles(old => ({...old, [entryId]: entry}));
+    setSelected(entryId);
+    setSessions(old => ({...old, v2: {id: entryId, ...entry}}));
+    return {ok: true, revision: entry.revision, project: hydratedProject, id: record.id};
+  }
+
+  /** Delete the active user-owned aircraft from disk and return to the primary baseline. */
+  async function deleteActiveAircraft() {
+    const existing = files[selected];
+    if (!existing) return;
+    if (existing.libraryId) {
+      await request(`/api/library/aircraft/${encodeURIComponent(existing.libraryId)}`, undefined, false, undefined, "DELETE");
+    }
+    setFiles(old => {
+      const next = {...old};
+      delete next[selected];
+      return next;
+    });
+    selectProjectById("v2");
+  }
+
+  /** Persist a reusable scenario pack under data/library/scenarios/ and expose it across compatible aircraft. @param {object} pack */
+  async function persistScenarioPack(pack) {
+    if (!pack?.scenarios?.length) return null;
+    const saved = await request("/api/library/scenarios", {
+      id: pack.id,
+      name: pack.name,
+      domain_id: pack.domain_id || preset?.domain_id || "thermal_cabin",
+      source_aircraft_id: files[selected]?.libraryId || preset?.id || selected,
+      scenarios: pack.scenarios,
+    });
+    setPersistedScenarioPacks(old => [saved, ...old.filter(item => item.id !== saved.id)]);
+    return saved;
+  }
+
+  /** Upgrade a legacy v2 or non-vnext v3 baseline to a clean vnext-1 session via POST /api/aircraft/derive.
+   * Assigns a fresh sessionKey so history starts from a clean vnext-1 baseline (empty past/future) and
+   * cannot undo back into a legacy v2/v3 schema.
+   * Guarded by `deriveSeqRef` + `expectedSelectedId` so switching aircraft while in flight discards stale results (R2-07).
+   * @param {object} sourceProject @param {{sessionKey?: string, scenarioSetId?: string}} [meta]
+   * @returns {Promise<{project: object, preset: object, sessionKey: string} | null>} */
+  async function deriveActiveProjectToVNext(sourceProject, meta = {}) {
+    return runGuardedDerivation({
+      deriveSeqRef,
+      getSelectedId: () => selectedRef.current,
+      isStillValid: meta?.isSourceCurrent,
+      derive: async (expectedSelectedId, isCurrent) => {
+        const existing = files[expectedSelectedId];
+        const baseName = String(
+          sourceProject?.model?.name || sourceProject?.aircraft?.name || existing?.label || preset?.title || "自定义机型",
+        ).replace(/\s*\|\s*v\d+$/i, "").trim();
+        const data = await request("/api/aircraft/derive", {
+          source_project: sourceProject,
+          ...(baseName ? {name: baseName} : {}),
+        });
+        if (!isCurrent()) return null;
+        const derived = prepareProject(data.project, data.materials);
+        if (!derived.scenario_sets?.some(set => set.scenarios?.length)) {
+          const fallbackSet = sharedScenarioLibraries.get(derived.domain_id || "thermal_cabin")?.[0];
+          if (fallbackSet) {
+            derived.scenario_sets = [{id: fallbackSet.id, name: fallbackSet.name, scenarios: structuredClone(fallbackSet.scenarios)}];
+          }
+        }
+        const matchedPreset = await resolveManifest(derived);
+        if (!isCurrent()) return null;
+        const cleanName = String(derived.model?.name || baseName || "自定义机型").trim();
+        const nextKey = "vnext-" + crypto.randomUUID();
+        if (!existing) {
+          const label = cleanName.endsWith("改型") ? cleanName : `${cleanName} 改型`;
+          derived.model = {...derived.model, name: label, revision: 1};
+          return {project: derived, preset: matchedPreset, sessionKey: nextKey, existing: null, label};
+        }
+        return {project: derived, preset: matchedPreset, sessionKey: nextKey, existing, label: cleanName || existing.label};
+      },
+      commit: ({project: derived, preset: matchedPreset, sessionKey: nextKey, existing, label}, expectedSelectedId) => {
+        if (existing) {
+          const updated = {
+            ...existing,
+            project: structuredClone(derived),
+            preset: matchedPreset,
+            label,
+            key: nextKey,
+            revision: derived.model?.revision ?? 1,
+            isUserAircraft: true,
+          };
+          setFiles(old => ({...old, [expectedSelectedId]: updated}));
+          setSessions(old => ({...old, v2: {...old.v2, ...updated, id: expectedSelectedId, key: nextKey}}));
+          requestRightTab("design");
+          return;
+        }
+        const entryId = "user-" + crypto.randomUUID();
+        const entry = {
+          project: structuredClone(derived),
+          preset: matchedPreset,
+          label,
+          key: nextKey,
+          revision: 1,
+          isUserAircraft: true,
+          derivedFrom: expectedSelectedId,
+        };
+        selectedRef.current = entryId;
+        setFiles(old => ({...old, [entryId]: entry}));
+        setSelected(entryId);
+        setSessions(old => ({...old, v2: {id: entryId, ...entry}}));
+        requestRightTab("design");
+      },
+    }).then((res) => (res ? {project: res.project, preset: res.preset, sessionKey: res.sessionKey} : null));
   }
 
   /** Offer the last saved snapshot separately from the unmodified classic example. @param {string|null} text @param {boolean} update */
   function offerSaved(text, update = false) {
-    if (text) setFiles(old => !update && old["saved-v1"] ? old
-      : {...old, "saved-v1": {text, label: "上次保存的工程 v1 经典"}});
+    if (text) setFiles(old => (!update && old["saved-v1"] ? old
+      : {...old, "saved-v1": {text, label: "上次保存的工程（经典模式）"}}));
   }
 
   /** Switch between live editors without resetting the other schema's selection or history. @param {string} id @param {object} [file] */
   function activate(id, file) {
+    deriveSeqRef.current += 1;
+    selectedRef.current = id;
     const version = ["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2";
     setOpenError("");
     setSelected(id);
@@ -758,18 +1121,18 @@ function App() {
       const key = crypto.randomUUID();
       const id = savedId || (version === 1 ? "file-v1" : "file-v" + version + "/" + key);
       const label = projectName(project, file.name);
-      let preset;
+      let matchedPreset;
       if (version !== 1) {
         const matches = presets.filter(item => item.workflow.id === project.workflow.id && item.workflow.version === project.workflow.version
           && (version === 2 ? item.schema_version === 2 : item.domain_id === project.domain_id));
-        preset = matches.find(item => item.default_project.model?.id === project.model?.id) || matches[0];
-        if (!preset && version === 3) {
+        matchedPreset = matches.find(item => item.default_project.model?.id === project.model?.id) || matches[0];
+        if (!matchedPreset && version === 3) {
           const manifest = await request("/api/workflow/catalog", {project});
-          preset = {...manifest, default_project: project, domain_id: project.domain_id};
+          matchedPreset = {...manifest, default_project: project, domain_id: project.domain_id};
         }
-        if (!preset) throw new Error("未注册的工作流 " + project.workflow.id);
+        if (!matchedPreset) throw new Error("未注册的工作流 " + project.workflow.id);
       }
-      const entry = {project, preset, label, key};
+      const entry = {project, preset: matchedPreset, label, key, revision: project.model?.revision ?? 1};
       setFiles(old => ({...old, [id]: entry}));
       activate(id, entry);
     } catch (cause) {
@@ -785,17 +1148,34 @@ function App() {
   const workflowFiles = Object.fromEntries(Object.entries(files).filter(([id]) => !["file-v1", "saved-v1"].includes(id)));
   const projectOptions = [
     ...presets.map(item => ({value: item.key, label: item.title})),
-    {value: "v1", label: "Challenger 3500 演示机 v1 经典"},
+    {value: "v1", label: "Challenger 3500 演示机（经典模式）"},
     ...Object.entries(files).map(([id, file]) => ({value: id, label: file.label})),
   ];
+
   useEffect(() => {
     const title = projectOptions.find(item => item.value === selected)?.label;
     if (title) document.title = title + " — 计算工作台";
   }, [selected, presets, files]);
-  /** Collect compatible public scenario libraries grouped by domain so models can cross-apply envelopes safely. */
+
+  /** Collect compatible public & persisted scenario libraries grouped by domain so models can cross-apply envelopes safely. */
   const sharedScenarioLibraries = React.useMemo(() => {
     const byDomain = new Map();
     const seen = new Set();
+    for (const pack of persistedScenarioPacks) {
+      const domainId = pack.domain_id || "thermal_cabin";
+      const key = `${domainId}::${pack.id}`;
+      if (seen.has(key) || !pack.scenarios?.length) continue;
+      seen.add(key);
+      if (!byDomain.has(domainId)) byDomain.set(domainId, []);
+      byDomain.get(domainId).push({
+        id: pack.id,
+        name: pack.name,
+        scenarios: pack.scenarios,
+        sourceTitle: "已存工况库",
+        persisted: true,
+        domainId,
+      });
+    }
     for (const item of catalogPresets) {
       const domainId = item.domain_id || "thermal_cabin";
       const sets = item.default_project?.scenario_sets ?? [];
@@ -812,7 +1192,7 @@ function App() {
       }
     }
     return byDomain;
-  }, [catalogPresets]);
+  }, [catalogPresets, persistedScenarioPacks]);
 
   /** Resolve a matching workflow manifest for a v3/vNext project without hardcoding preset IDs. @param {object} project */
   async function resolveManifest(project) {
@@ -828,7 +1208,8 @@ function App() {
     return matched;
   }
 
-  /** Start a blank or baseline-derived aircraft editing session via /api/aircraft/*. @param {string} source @param {string} customName */
+  /** Create a blank or baseline-derived aircraft and land directly inside the main workbench on right-pane 机体设计.
+   * @param {string} source @param {string} customName */
   async function startCreateAircraft(source, customName) {
     setOpening(true);
     setCreateError("");
@@ -837,13 +1218,49 @@ function App() {
       const data = source === "blank"
         ? await request("/api/aircraft/blank", customName ? {name: customName} : {})
         : await request("/api/aircraft/derive", {baseline_id: source, ...(customName ? {name: customName} : {})});
+      const created = prepareProject(data.project, data.materials);
+      if (!created.scenario_sets?.some(set => set.scenarios?.length)) {
+        const fallbackSet = sharedScenarioLibraries.get(created.domain_id || "thermal_cabin")?.[0];
+        created.scenario_sets = fallbackSet
+          ? [{id: fallbackSet.id, name: fallbackSet.name, scenarios: structuredClone(fallbackSet.scenarios)}]
+          : [{id: "default", name: "自定义工况", scenarios: []}];
+      }
+      const matchedPreset = await resolveManifest(created);
+      const freshKey = crypto.randomUUID();
+      const label = String(created.model?.name || customName || (source === "blank" ? "新建机型" : (baseline?.title || source) + " 改型")).replace(/\u00b7/g, " ").trim();
+      if (created.model) created.model.name = label;
+      const savedRecord = await request("/api/library/aircraft", {
+        name: label,
+        domain_id: created.domain_id || "thermal_cabin",
+        parent_id: source === "blank" ? null : source,
+        parent_name: source === "blank" ? null : (baseline?.title || null),
+        base_revision: 1,
+        revision: created.model?.revision ?? 1,
+        change_summary: source === "blank" ? "空白新建" : "基于内置模板新建",
+        project: serializeForLibrary(created),
+      }).catch(() => null);
+      const entryId = savedRecord?.id || ("custom-" + crypto.randomUUID());
+      const hydrated = savedRecord?.project?.model?.model_version === "vnext-1"
+        ? prepareProject(savedRecord.project, data.materials || materialsCatalog)
+        : created;
+      const entry = {
+        project: hydrated,
+        preset: matchedPreset,
+        label: savedRecord?.name || label,
+        key: savedRecord ? `lib-${savedRecord.id}` : freshKey,
+        libraryId: savedRecord?.id ?? null,
+        revision: savedRecord?.revision ?? created.model?.revision ?? 1,
+        baseRevision: 1,
+        parentId: savedRecord?.parent_id ?? (source === "blank" ? null : source),
+        parentName: savedRecord?.parent_name ?? (source === "blank" ? null : (baseline?.title || null)),
+        changeSummary: savedRecord?.change_summary ?? (source === "blank" ? "空白新建" : "基于内置模板新建"),
+        persisted: Boolean(savedRecord),
+        isUserAircraft: true,
+      };
       setCreateDialogOpen(false);
-      setEditorSession({
-        project: data.project,
-        materials: data.materials ?? data.project?.model?.materials ?? [],
-        sourceLabel: source === "blank" ? "空白新建" : "派生自 " + (baseline?.title || source),
-        editKey: null,
-      });
+      setFiles(old => ({...old, [entryId]: entry}));
+      activate(entryId, entry);
+      requestRightTab("design");
     } catch (cause) {
       setCreateError(cause.message);
     } finally {
@@ -851,103 +1268,67 @@ function App() {
     }
   }
 
-  /** Open an existing user aircraft or derive an editable copy of a baseline in the 6-step editor. @param {string} key */
-  async function editAircraftByKey(key) {
+  /** Jump straight to inline right-pane 机体设计 for any fleet item without launching a separate fullscreen editor.
+   * @param {string} key */
+  function editAircraftByKey(key) {
     const targetKey = key || selected;
-    const fileEntry = files[targetKey];
-    const baselineEntry = presets.find(item => item.key === targetKey);
-    if (!fileEntry && !baselineEntry) return;
-    setOpening(true);
-    setOpenError("");
-    try {
-      if (fileEntry) {
-        const live = workflowSessions.get(fileEntry.key)?.history?.present?.project ?? fileEntry.project;
-        if (live?.model?.model_version === "vnext-1") {
-          setEditorSession({
-            project: structuredClone(live),
-            materials: live.model.materials ?? [],
-            sourceLabel: fileEntry.isDraft ? "草稿" : "编辑机型",
-            editKey: targetKey,
-          });
-          return;
-        }
-        const data = await request("/api/aircraft/derive", {source_project: live, name: fileEntry.label});
-        setEditorSession({
-          project: data.project,
-          materials: data.materials ?? data.project?.model?.materials ?? [],
-          sourceLabel: "编辑机型",
-          editKey: targetKey,
-        });
-        return;
-      }
-      const data = await request("/api/aircraft/derive", {
-        baseline_id: baselineEntry.id,
-        name: baselineEntry.title + " 改型",
-      });
-      setEditorSession({
-        project: data.project,
-        materials: data.materials ?? data.project?.model?.materials ?? [],
-        sourceLabel: "派生自 " + baselineEntry.title,
-        editKey: null,
-      });
-    } catch (cause) {
-      setOpenError("打开机型编辑器失败：" + cause.message);
-    } finally {
-      setOpening(false);
+    if (targetKey && targetKey !== selected) {
+      selectProjectById(targetKey);
     }
-  }
-
-  /** Persist a draft, finalized aircraft, or finalized aircraft with immediate Page 2 calculation. @param {object} out @param {{draft?: boolean, calculate?: boolean}} mode */
-  async function commitAircraftEditor(out, {draft = false, calculate = false} = {}) {
-    const matchedPreset = await resolveManifest(out);
-    const entryId = editorSession?.editKey || ("custom-" + crypto.randomUUID());
-    const freshKey = crypto.randomUUID();
-    const label = String(out.model?.name || "新建机型").trim() || "新建机型";
-    const entry = {project: out, preset: matchedPreset, label, key: freshKey, isDraft: draft};
-    setFiles(old => ({...old, [entryId]: entry}));
-    setEditorSession(null);
-    if (draft) {
-      setRailPage("lines");
-      return;
-    }
-    activate(entryId, entry);
-    setRailPage(calculate ? "cases" : "lines");
+    requestRightTab("design");
   }
 
   /** Switch to any catalog preset, classic workspace, or opened file without losing unsaved drafts. @param {string} id */
   function selectProjectById(id) {
-    if (files[id]?.isDraft) {
-      editAircraftByKey(id);
-      return;
-    }
     const targetSession = sessions[["v1", "file-v1", "saved-v1"].includes(id) ? "v1" : "v2"];
     if (targetSession?.id === id) activate(id, targetSession);
     else if (files[id]?.text) openProject(files[id], id);
-    else activate(id, files[id]);
+    else if (!files[id] && promotedKeys.current.has(id)) {
+      activate(id, {key: `${id}::fresh-${crypto.randomUUID().slice(0, 8)}`});
+    } else activate(id, files[id]);
   }
-  const fleetCatalog = {
-    presets: catalogPresets,
+
+  // Keep only a single built-in locked baseline per domain in FleetRail (all 5 templates remain in CreateAircraftDialog).
+  const fleetRailPresets = React.useMemo(() => {
+    const seenDomain = new Set();
+    return catalogPresets.filter(item => {
+      const domain = item.domain_id || "thermal_cabin";
+      if (seenDomain.has(domain)) return false;
+      seenDomain.add(domain);
+      return true;
+    });
+  }, [catalogPresets]);
+
+  const fleetActionsRef = useRef({});
+  fleetActionsRef.current = {
+    selectProjectById,
+    editAircraftByKey,
+    cloneActiveProject,
+    selected,
+  };
+
+  const fleetCallbacks = React.useMemo(() => ({
+    onSelect: (id) => fleetActionsRef.current.selectProjectById(id),
+    onEnterCases: (id) => {
+      if (id && id !== fleetActionsRef.current.selected) fleetActionsRef.current.selectProjectById(id);
+    },
+    onCreateAircraft: () => { setCreateError(""); setCreateDialogOpen(true); },
+    onEditAircraft: (key) => fleetActionsRef.current.editAircraftByKey(key),
+    onClone: () => fleetActionsRef.current.cloneActiveProject(),
+    onOpenFile: () => fileControl.current?.click(),
+    getSilhouette: (item) => getDomainUI(item?.domain_id)?.catalogSilhouette?.(item) ?? null,
+    getBreakdown: (item, summary) => getDomainUI(item?.domain_id)?.catalogBreakdown?.(item, summary) ?? null,
+  }), []);
+
+  const fleetCatalog = React.useMemo(() => ({
+    presets: fleetRailPresets,
     files: workflowFiles,
     selectedId: selected,
     disabled: opening,
     sessionSummaries,
-    onSelect: selectProjectById,
-    onEnterCases: id => {
-      if (files[id]?.isDraft) {
-        editAircraftByKey(id);
-        return;
-      }
-      if (id && id !== selected) selectProjectById(id);
-      setRailPage("cases");
-    },
-    onCreateAircraft: () => { setCreateError(""); setCreateDialogOpen(true); },
-    onEditAircraft: editAircraftByKey,
-    onClone: cloneActiveProject,
-    onOpenFile: () => fileControl.current?.click(),
-    getSilhouette: item => getDomainUI(item?.domain_id)?.catalogSilhouette?.(item) ?? null,
-    getBreakdown: (item, summary) => getDomainUI(item?.domain_id)?.catalogBreakdown?.(item, summary) ?? null,
-  };
-  const AircraftEditor = editorSession ? getDomainUI(editorSession.project?.domain_id || "thermal_cabin")?.aircraftEditor : null;
+    ...fleetCallbacks,
+  }), [fleetRailPresets, workflowFiles, selected, opening, sessionSummaries, fleetCallbacks]);
+
   const projectTools = <div className="project-tools">
     <LayoutGrid className="project-plane" size={26} aria-hidden="true"/>
     <WorkflowSelect data-testid="project-switcher" aria-label="切换工程" className="project-switcher-select"
@@ -965,32 +1346,36 @@ function App() {
       event.target.value = "";
       if (file) openProject(file);
     }}/>
-    {AircraftEditor && <AircraftEditor
-      project={editorSession.project}
-      materials={editorSession.materials}
-      sourceLabel={editorSession.sourceLabel}
-      busy={opening}
-      defaultScenarioSet={sharedScenarioLibraries.get(editorSession.project?.domain_id || "thermal_cabin")?.[0] ?? null}
-      onResolve={proj => request("/api/aircraft/resolve", {project: proj})}
-      onSaveDraft={proj => commitAircraftEditor(proj, {draft: true})}
-      onSave={proj => commitAircraftEditor(proj, {draft: false, calculate: false})}
-      onSaveAndCalculate={proj => commitAircraftEditor(proj, {draft: false, calculate: true})}
-      onClose={() => setEditorSession(null)}
-    />}
-    {preset && <WorkflowWorkbench key={sessionKey} sessionKey={sessionKey} sessions={workflowSessions}
-      railTab={railPage} onRailTabChange={setRailPage}
+    {preset && <WorkflowWorkbench
+      key={sessionKey}
+      sessionKey={sessionKey}
+      sessions={workflowSessions}
       sharedScenarioLibraries={sharedScenarioLibraries}
       onSummaryChange={updateSessionSummary}
-      active={!classic && !AircraftEditor} initialProject={session.project} preset={preset} fleetCatalog={fleetCatalog}/>}
-    {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic && !AircraftEditor}
+      savedRevision={session.revision ?? session.project?.model?.revision ?? 1}
+      isBuiltInPreset={isBuiltInPreset}
+      onSaveAircraft={saveActiveAircraft}
+      onSaveAsAircraft={cloneActiveProject}
+      onDeleteAircraft={!isBuiltInPreset && files[selected] ? deleteActiveAircraft : null}
+      onPersistScenarioPack={persistScenarioPack}
+      onDeriveToVNext={deriveActiveProjectToVNext}
+      focusRightTab={focusRightTab}
+      active={!classic}
+      initialProject={session.project}
+      preset={preset}
+      fleetCatalog={fleetCatalog}
+    />}
+    {sessions.v1 && <ClassicWorkbench key={sessions.v1.key || "v1"} active={classic}
       initialProject={sessions.v1.project} projectTools={projectTools} onStored={offerSaved}/>}
-    {!AircraftEditor && <CreateAircraftDialog open={createDialogOpen} baselines={catalogPresets} busy={opening} error={createError}
-      onClose={() => setCreateDialogOpen(false)} onPick={startCreateAircraft}/>}
+    <CreateAircraftDialog open={createDialogOpen} baselines={catalogPresets} busy={opening} error={createError}
+      onClose={() => setCreateDialogOpen(false)} onPick={startCreateAircraft}/>
     {openError && <div className="project-message is-error" role="alert">{openError}
       <Button variant="ghost" size="sm" type="button" onClick={() => setOpenError("")}>关闭</Button></div>}
   </>;
 }
 
 createRoot(document.getElementById("root")).render(
-  <TooltipProvider delayDuration={320} skipDelayDuration={200} disableHoverableContent><App /></TooltipProvider>
+  <ThemeProvider defaultTheme="bauhaus-light">
+    <TooltipProvider delayDuration={320} skipDelayDuration={200} disableHoverableContent><App /></TooltipProvider>
+  </ThemeProvider>
 );

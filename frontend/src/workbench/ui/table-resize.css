@@ -1,0 +1,57 @@
+/*
+ * table-resize.css — Zero-rerender Bauhaus column resizer handles for engineering tables.
+ * Uses var(--wb-*) tokens exclusively; zero hardcoded hex colors.
+ */
+
+body.wb-col-resizing,
+body.wb-col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.wb-resizable-table {
+  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+}
+
+.wb-resizable-table thead th {
+  position: sticky;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-resizable-table tbody td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 4;
+  touch-action: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.wb-col-resizer::after {
+  content: "";
+  width: 1px;
+  height: 60%;
+  margin-right: 1px;
+  background: var(--wb-border-hairline);
+  transition: background-color 120ms ease, width 120ms ease, height 120ms ease;
+}
+
+.wb-col-resizer:hover::after,
+.wb-col-resizer[data-resizing="true"]::after {
+  width: 2px;
+  height: 100%;
+  background: var(--wb-blueprint-accent);
+}

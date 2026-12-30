@@ -2,57 +2,66 @@
   position: relative;
   isolation: isolate;
 }
-.wf-sliding-tabs > :not(.wf-sliding-indicator) {
+.wf-sliding-tabs.is-pill,
+.wf-sliding-tabs.is-solid-pill {
+  border-radius: var(--wb-radius-control);
+}
+.wf-sliding-tabs:not([data-indicator-ready="false"]) > :not(.wf-sliding-indicator) {
   position: relative;
   z-index: 1;
   /* Component and page hover rules must never paint over the shared slider. */
   background-color: transparent !important;
 }
+.wf-sliding-tabs[data-slot="segmented-control"][data-indicator-ready="true"] > [data-slot="segmented-control-item"][data-state="on"] {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
 .wf-sliding-tabs.is-underline > :not(.wf-sliding-indicator) {
   border-radius: 0 !important;
 }
 .wf-sliding-tabs:is(.is-underline, .is-pill) > :enabled:hover:not(
-  [aria-selected="true"], [aria-pressed="true"], [data-state="active"], [aria-disabled="true"]
+  [aria-selected="true"], [aria-pressed="true"], [data-state="active"], [data-state="on"], [aria-disabled="true"]
 ) {
-  background-color: color-mix(in srgb, var(--ds-brand, #155b60) 4%, transparent) !important;
+  background-color: color-mix(in srgb, var(--wb-brand-primary) 5%, transparent) !important;
 }
 .wf-sliding-indicator {
   position: absolute;
   pointer-events: none;
   z-index: 0;
+  top: 0;
   left: 0;
-  will-change: transform, width;
+  box-sizing: border-box;
+  will-change: transform, width, height;
 }
 .wf-sliding-tabs.is-animated .wf-sliding-indicator {
-  transition: transform 220ms var(--ds-ease), width 220ms var(--ds-ease), opacity 140ms ease;
+  transition: transform 200ms var(--wb-ease), width 200ms var(--wb-ease), opacity 140ms ease;
 }
 
 .wf-sliding-tabs.is-underline .wf-sliding-indicator {
   z-index: 2;
+  top: auto;
   bottom: 0;
-  height: 2.5px;
-  border-radius: 2px 2px 0 0;
-  background: var(--ds-brand, #155b60);
+  height: 2px !important;
+  border-radius: 0;
+  background: var(--wb-brand-primary);
 }
 
 .wf-sliding-tabs.is-pill .wf-sliding-indicator {
-  top: 2px;
-  bottom: 2px;
-  border-radius: var(--ds-radius-5);
-  background: var(--ds-surface);
-  box-shadow: 0 1px 3px #155b6026, 0 0 0 1px #155b6012;
+  border-radius: max(0px, calc(var(--wb-radius-control) - 1px));
+  background: var(--wb-bg-surface);
+  border: 1px solid var(--wb-border-strong);
+  box-shadow: var(--wb-shadow-control);
 }
 
 .wf-sliding-tabs.is-solid-pill .wf-sliding-indicator {
-  top: 2px;
-  bottom: 2px;
-  border-radius: var(--ds-radius-5);
-  background: var(--ds-brand, #155b60);
-  box-shadow: 0 1px 4px #155b6030;
+  border-radius: max(0px, calc(var(--wb-radius-control) - 1px));
+  background: var(--wb-brand-primary);
+  border: 1px solid var(--wb-brand-primary);
+  box-shadow: var(--wb-shadow-control);
 }
 
 .dock-content:not([hidden]) {
-  animation: wfTabPanelEnter 170ms var(--ds-ease);
+  animation: wfTabPanelEnter 170ms var(--wb-ease);
 }
 @keyframes wfTabPanelEnter {
   from { opacity: 0; transform: translateY(4px); }
