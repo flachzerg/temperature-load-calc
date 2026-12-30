@@ -13,7 +13,7 @@ import {DISPLAY_ONLY_TYPES, endpoint, nameOf, portVariable} from "./graph";
 import {displayText, InputGroups, TraceDetail} from "./Formula";
 import {MathSymbol} from "./MathSymbol";
 import {WorkflowSelect} from "./Select";
-import {measure} from "./values";
+import {formatDiagnosticSummary, measure} from "./values";
 import {
   effectiveStrategyId,
 } from "./strategy/strategyModel";
@@ -268,7 +268,7 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
     try {
       const report = await request("/api/workflow/plan", serializePayload(next, scenarioSetId, compare), false, controller.signal);
       if (controller.signal.aborted) return;
-      if (!report.valid) throw new Error(report.errors?.join("、") || "执行计划无效");
+      if (!report.valid) throw new Error(formatDiagnosticSummary(report.errors) || "流程校验未通过");
       if (dirty) onApply(next, compare);
       setSaving(false);
       finishClose();
@@ -291,19 +291,19 @@ export function Inspector({node, nodeDiagram: NodeDiagram, generic, initialSlot,
       <header className="ndv-header">
         <div className="ndv-title"><Settings2 size={19}/><DialogTitle>{displayText(nameOf(node))}</DialogTitle></div>
         <div className="ndv-actions">
-          {canToggle && <Button variant="ghost" size="sm" type="button" data-ndv-action="disable" className="button button-quiet" onClick={() => { clearFeedback(); setEnabled(!enabled); }}>
+          {canToggle && <Button variant="ghost" size="sm" type="button" data-ndv-action="disable" onClick={() => { clearFeedback(); setEnabled(!enabled); }}>
             {enabled ? <Pause size={14}/> : <Check size={14}/>}{enabled ? "停用" : "启用"}</Button>}
-          <Button variant="ghost" size="sm" type="button" data-ndv-action="cancel" className="button" disabled={saving} onClick={() => requestClose()}>{readOnly ? "关闭" : "取消"}</Button>
-          {!readOnly && <Button variant="ghost" size="sm" type="button" onClick={save} data-ndv-action="save" className="button button-primary" disabled={saving}>{saving ? "校验中…" : "保存并应用"}</Button>}
-          <Button variant="ghost" size="sm" type="button" className="button button-quiet" aria-label="关闭" disabled={saving}
+          <Button variant="outline" size="sm" type="button" data-ndv-action="cancel" disabled={saving} onClick={() => requestClose()}>{readOnly ? "关闭" : "取消"}</Button>
+          {!readOnly && <Button variant="default" size="sm" type="button" onClick={save} data-ndv-action="save" disabled={saving}>{saving ? "校验中…" : "保存并应用"}</Button>}
+          <Button variant="ghost" size="icon-sm" type="button" aria-label="关闭" disabled={saving}
             onClick={() => requestClose()}><X size={16}/></Button>
         </div>
       </header>
       {pendingClose && dirty && <div className="ndv-discard" role="alert">
         <strong>有未保存修改</strong>
-        <Button variant="ghost" size="sm" type="button" className="button" disabled={saving}
+        <Button variant="outline" size="sm" type="button" disabled={saving}
           onClick={() => requestClose(pendingClose.destination, true)}>放弃修改</Button>
-        <Button variant="ghost" size="sm" type="button" className="button button-primary" onClick={() => setPendingClose(null)}>继续编辑</Button>
+        <Button variant="default" size="sm" type="button" onClick={() => setPendingClose(null)}>继续编辑</Button>
       </div>}
       {saveError && <p className="wf-error" data-testid="save-error" role="alert">{saveError}</p>}
       <div className="ndv-columns">

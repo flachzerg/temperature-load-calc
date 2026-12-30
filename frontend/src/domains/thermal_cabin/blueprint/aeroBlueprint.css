@@ -1,26 +1,26 @@
-/* Deep-navy aerospace CAD blueprint engine — ISO 128-2 2:1 stroke hierarchy */
+/* Theme-reactive aerospace CAD blueprint engine — ISO 128-2 2:1 stroke hierarchy */
 
 .ab-root,
 .ab-svg {
-  --ab-bg: #0d2230;
-  --ab-bar-bg: #091823;
-  --ab-grid-minor: rgba(88, 142, 160, 0.09);
-  --ab-grid-major: rgba(88, 142, 160, 0.2);
-  --ab-l1: #e6f4f8;
-  --ab-l2: #9fd4e0;
-  --ab-l3: #588ea0;
-  --ab-cl: #6ea7ba;
-  --ab-hull: #122d3f;
-  --ab-glass: rgba(56, 189, 248, 0.16);
-  --ab-glass-glint: rgba(224, 242, 254, 0.42);
-  --ab-floor: rgba(245, 158, 11, 0.14);
-  --ab-floor-line: rgba(245, 158, 11, 0.62);
-  --ab-dome: rgba(125, 211, 252, 0.13);
-  --ab-amber: #f59e0b;
-  --ab-cyan: #38bdf8;
-  --ab-teal: #2dd4bf;
-  --ab-text: #d8ecf3;
-  --ab-muted: #7eaab8;
+  --ab-bg: var(--wb-blueprint-bg);
+  --ab-bar-bg: var(--wb-bg-surface);
+  --ab-grid-minor: color-mix(in srgb, var(--wb-blueprint-grid) 45%, transparent);
+  --ab-grid-major: color-mix(in srgb, var(--wb-blueprint-grid) 90%, transparent);
+  --ab-l1: var(--wb-blueprint-ink);
+  --ab-l2: color-mix(in srgb, var(--wb-blueprint-ink) 74%, var(--wb-blueprint-bg));
+  --ab-l3: color-mix(in srgb, var(--wb-blueprint-ink) 45%, var(--wb-blueprint-bg));
+  --ab-cl: var(--wb-blueprint-accent);
+  --ab-hull: color-mix(in srgb, var(--wb-blueprint-accent) 7%, var(--wb-blueprint-bg));
+  --ab-glass: color-mix(in srgb, var(--wb-thermal-cold) 18%, transparent);
+  --ab-glass-glint: color-mix(in srgb, var(--wb-thermal-cold) 45%, var(--wb-blueprint-bg));
+  --ab-floor: color-mix(in srgb, var(--wb-thermal-hot) 16%, transparent);
+  --ab-floor-line: color-mix(in srgb, var(--wb-thermal-hot) 68%, transparent);
+  --ab-dome: color-mix(in srgb, var(--wb-blueprint-accent) 14%, transparent);
+  --ab-amber: var(--wb-thermal-hot);
+  --ab-cyan: var(--wb-thermal-cold);
+  --ab-teal: var(--wb-blueprint-accent);
+  --ab-text: var(--wb-blueprint-ink);
+  --ab-muted: var(--wb-ink-muted);
   --ab-mono: var(--ds-font-mono, var(--font-mono, "JetBrains Mono", "Cascadia Mono", Consolas, monospace));
 }
 
@@ -46,8 +46,8 @@
 }
 
 .ab-root.ab-frame-card {
-  border: 1px solid rgba(110, 167, 186, 0.28);
-  border-radius: 8px;
+  border: 1px solid var(--wb-border-hairline);
+  border-radius: var(--wb-radius-card);
 }
 
 .ab-root[data-collapsed="true"] {
@@ -63,7 +63,7 @@
   height: 32px;
   min-height: 32px;
   padding: 0 6px 0 10px;
-  border-bottom: 1px solid rgba(110, 167, 186, 0.22);
+  border-bottom: 1px solid var(--wb-border-hairline);
   background: var(--ab-bar-bg);
   font-size: 11px;
   line-height: 1;
@@ -98,16 +98,16 @@
   font-size: 11px;
   font-weight: 600;
   padding: 2px 6px;
-  border-radius: 999px;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.34);
+  border-radius: var(--wb-radius-control);
+  background: var(--wb-status-warn-bg);
+  border: 1px solid var(--wb-status-warn-border);
   font-variant-numeric: tabular-nums;
 }
 
 .ab-readout-meta.is-cold {
   color: var(--ab-cyan);
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.34);
+  background: var(--wb-status-info-bg);
+  border-color: var(--wb-status-info-border);
 }
 
 .ab-bar-btn {
@@ -120,8 +120,8 @@
 }
 
 .ab-bar-btn:hover {
-  background: rgba(45, 212, 191, 0.16);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--ab-teal) 16%, transparent);
+  color: var(--ab-l1);
 }
 
 .ab-viewport {
@@ -157,10 +157,9 @@
   z-index: 2;
   max-width: calc(100% - 12px);
   padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(9, 24, 35, 0.76);
-  border: 1px solid rgba(110, 167, 186, 0.24);
-  backdrop-filter: blur(4px);
+  border-radius: var(--wb-radius-control);
+  background: color-mix(in srgb, var(--wb-bg-surface) 92%, var(--wb-blueprint-bg));
+  border: 1px solid var(--wb-border-hairline);
   font-size: 10.5px;
   gap: 6px;
   pointer-events: none;
@@ -219,7 +218,7 @@
 }
 
 .ab-proj-fill {
-  fill: rgba(18, 45, 63, 0.62);
+  fill: color-mix(in srgb, var(--wb-blueprint-ink) 7%, var(--wb-blueprint-bg));
 }
 
 .ab-glass-fill {
@@ -257,13 +256,13 @@
 }
 
 .ab-skin-band {
-  fill: rgba(125, 211, 252, 0.08);
+  fill: color-mix(in srgb, var(--ab-cyan) 10%, transparent);
   stroke: var(--ab-l3);
   stroke-width: 0.55;
 }
 
 .ab-door {
-  fill: rgba(13, 34, 48, 0.5);
+  fill: color-mix(in srgb, var(--wb-blueprint-ink) 6%, var(--wb-blueprint-bg));
   stroke: var(--ab-l2);
   stroke-width: 0.65;
 }
@@ -300,7 +299,7 @@
 }
 
 .ab-frame-tag-text {
-  fill: #071923;
+  fill: var(--wb-brand-primary-fg);
   font-size: 6.8px;
   font-weight: 700;
   text-anchor: middle;
@@ -314,25 +313,25 @@
 
 /* Interactive heat/load glyphs (minimalist technical, no cartoonish sun/humans) */
 .ab-solar-ray {
-  stroke: rgba(245, 158, 11, 0.68);
+  stroke: color-mix(in srgb, var(--ab-amber) 72%, transparent);
   stroke-width: 0.9;
   stroke-dasharray: 3 2;
 }
 
 .ab-solar-head {
   fill: none;
-  stroke: rgba(245, 158, 11, 0.85);
+  stroke: color-mix(in srgb, var(--ab-amber) 88%, transparent);
   stroke-width: 0.85;
 }
 
 .ab-equip-box {
-  fill: rgba(56, 189, 248, 0.14);
+  fill: color-mix(in srgb, var(--ab-cyan) 14%, transparent);
   stroke: var(--ab-l2);
   stroke-width: 0.85;
 }
 
 .ab-equip-led {
-  fill: #2dd4bf;
+  fill: var(--ab-teal);
 }
 
 .ab-equipment.is-muted .ab-equip-box {
@@ -371,63 +370,63 @@
 }
 
 .ab-part:is(:hover, :focus-visible) :is(.tc-zone, .ab-seg-hit) {
-  fill: rgba(45, 212, 191, 0.16);
+  fill: color-mix(in srgb, var(--ab-teal) 14%, transparent);
   stroke: var(--ab-teal);
   stroke-width: 1.25;
 }
 
 .ab-part.is-active :is(.tc-zone, .ab-seg-hit) {
-  fill: rgba(245, 158, 11, 0.18);
+  fill: color-mix(in srgb, var(--ab-amber) 16%, transparent);
   stroke: var(--ab-amber);
   stroke-width: 1.5;
 }
 
 .ab-part.is-active .ab-seg-label,
 .ab-part:is(:hover, :focus-visible) .ab-seg-label {
-  fill: #fef3c7;
+  fill: var(--ab-amber);
   font-weight: 700;
 }
 
 .ab-part.is-active :is(.ab-skin-band, .ab-skin-outer) {
   stroke: var(--ab-amber);
-  fill: rgba(245, 158, 11, 0.16);
+  fill: color-mix(in srgb, var(--ab-amber) 16%, transparent);
   stroke-width: 1.85;
 }
 
 .ab-part.is-active .ab-floor-band,
 .ab-part.is-active .ab-floor-flange {
   stroke: var(--ab-amber);
-  fill: rgba(245, 158, 11, 0.28);
+  fill: color-mix(in srgb, var(--ab-amber) 24%, transparent);
   stroke-width: 1.6;
 }
 
 .ab-part.is-active .ab-dome-fill,
 .ab-part.is-active .ab-bulkhead-hit {
-  fill: rgba(245, 158, 11, 0.26);
+  fill: color-mix(in srgb, var(--ab-amber) 22%, transparent);
   stroke: var(--ab-amber);
   stroke-width: 1.6;
 }
 
 .ab-part.is-active .ab-glass-fill {
-  fill: rgba(245, 158, 11, 0.28);
-  stroke: #fcd34d;
+  fill: color-mix(in srgb, var(--ab-amber) 28%, transparent);
+  stroke: var(--ab-amber);
   stroke-width: 1.3;
 }
 
 .ab-part.is-active .ab-solar-ray,
 .ab-part.is-active .ab-solar-head {
-  stroke: #fcd34d;
+  stroke: var(--ab-amber);
   stroke-width: 1.3;
 }
 
 .ab-part.is-active .ab-equip-box {
-  fill: rgba(245, 158, 11, 0.24);
+  fill: color-mix(in srgb, var(--ab-amber) 24%, transparent);
   stroke: var(--ab-amber);
   stroke-width: 1.35;
 }
 
 .ab-part.is-active .ab-occ-mark {
-  stroke: #fcd34d;
+  stroke: var(--ab-amber);
   stroke-width: 1.25;
 }
 
@@ -450,13 +449,13 @@
 }
 
 .ab-part.is-active .ab-envelope-rect {
-  fill: rgba(45, 212, 191, 0.08);
+  fill: color-mix(in srgb, var(--ab-teal) 8%, transparent);
   stroke: var(--ab-teal);
   stroke-width: 1.4;
 }
 
 .ab-corner-mark {
-  stroke: rgba(110, 167, 186, 0.36);
+  stroke: color-mix(in srgb, var(--wb-blueprint-ink) 28%, transparent);
   stroke-width: 0.7;
   fill: none;
   pointer-events: none;
@@ -479,7 +478,7 @@
 }
 
 .tc-cad-pick:is(:hover, :focus-visible, [aria-pressed="true"]) rect {
-  fill: rgba(45, 212, 191, 0.16);
+  fill: color-mix(in srgb, var(--ab-teal) 14%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -487,4 +486,27 @@
   .tc-cad-pick {
     transition: none;
   }
+}
+
+/* Workbench vNext theme token bridge and bidirectional hover highlight */
+.ab-root.ab-themed {
+  --ab-bg: var(--wb-blueprint-bg);
+  --ab-bar-bg: var(--wb-bg-surface);
+  --ab-grid-minor: color-mix(in srgb, var(--wb-blueprint-grid) 45%, transparent);
+  --ab-grid-major: color-mix(in srgb, var(--wb-blueprint-grid) 90%, transparent);
+  --ab-l1: var(--wb-blueprint-ink);
+  --ab-l2: color-mix(in srgb, var(--wb-blueprint-ink) 74%, var(--wb-blueprint-bg));
+  --ab-l3: color-mix(in srgb, var(--wb-blueprint-ink) 45%, var(--wb-blueprint-bg));
+  --ab-cl: var(--wb-blueprint-accent);
+  --ab-amber: var(--wb-thermal-hot);
+  --ab-cyan: var(--wb-thermal-cold);
+  --ab-teal: var(--wb-blueprint-accent);
+  --ab-text: var(--wb-blueprint-ink);
+  --ab-muted: var(--wb-ink-muted);
+}
+
+.ab-part.is-hover :is(.tc-zone, .ab-seg-hit) {
+  fill: color-mix(in srgb, var(--wb-blueprint-accent) 16%, transparent);
+  stroke: var(--wb-blueprint-accent);
+  stroke-width: 1.25;
 }

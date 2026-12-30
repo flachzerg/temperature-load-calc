@@ -1,0 +1,125 @@
+.wb-solver-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 36px;
+  flex: 0 0 36px;
+  padding: 0 12px;
+  background: var(--wb-bg-subtle);
+  border-bottom: 1px solid var(--wb-border-hairline);
+  min-width: 0;
+}
+
+.wb-solver-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--wb-text-xs);
+  color: var(--wb-ink-secondary);
+}
+
+.wb-solver-context-line,
+.wb-solver-compare-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-solver-focus {
+  color: var(--wb-ink-primary);
+  font-weight: 650;
+  font-size: var(--wb-text-sm);
+}
+
+.wb-solver-metric {
+  font-family: var(--wb-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-ink-secondary);
+}
+
+.wb-solver-metric em {
+  font-style: normal;
+  font-weight: 650;
+}
+
+.wb-solver-metric[data-tone="hot"],
+.wb-solver-metric em[data-tone="hot"] {
+  color: var(--wb-thermal-hot);
+}
+
+.wb-solver-metric[data-tone="cold"],
+.wb-solver-metric em[data-tone="cold"] {
+  color: var(--wb-thermal-cold);
+}
+
+.wb-solver-status-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.wb-solver-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--wb-text-xs);
+  color: var(--wb-ink-muted);
+  white-space: nowrap;
+}
+
+.wb-solver-status-pill[data-state="ok"] {
+  color: var(--wb-status-pass);
+}
+
+.wb-solver-status-pill[data-state="dirty"] {
+  color: var(--wb-status-warn);
+}
+
+.wb-solver-status-pill[data-state="error"] {
+  color: var(--wb-status-fail);
+}
+
+.wb-solver-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--wb-ink-muted);
+  flex: none;
+}
+
+.wb-solver-dot.is-ok {
+  background: var(--wb-status-pass);
+}
+
+.wb-solver-dot.is-warn {
+  background: var(--wb-status-warn);
+}
+
+.wb-solver-timing {
+  font-family: var(--wb-font-mono);
+  font-size: 10.5px;
+  color: var(--wb-ink-muted);
+  padding-left: 3px;
+}
+
+.wb-solver-strip-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.wb-solver-cta {
+  height: 26px;
+  padding-inline: 12px;
+  font-size: var(--wb-text-xs);
+  font-weight: 650;
+}

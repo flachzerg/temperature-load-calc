@@ -5,8 +5,14 @@ const empty = Object.freeze({});
 /** Install a static plugin without modifying its caller's object.
  * @param {string} domainId
  * @param {object} plugin
- * @param {(props: object) => import("react").ReactNode} [plugin.physicsOptions] Optional HUD render callback.
- * @param {import("react").ComponentType} [plugin.transientView] Optional result panel for the active case.
+ * @param {(props: object) => import("react").ReactNode} [plugin.physicsOptions] Optional top-bar physics trigger callback.
+ * @param {import("react").ComponentType} [plugin.transientView] Optional transient curve view for the active case.
+ * @param {import("react").ComponentType} [plugin.blueprintViewport] Optional interactive center-top blueprint viewport.
+ * @param {import("react").ComponentType} [plugin.designWorkspace] Optional right-pane inline structural design workspace.
+ * @param {import("react").ComponentType} [plugin.scenarioWorkspace] Optional right-pane inline scenario input workspace.
+ * @param {import("react").ComponentType} [plugin.agentDock] Optional left-pane Agent sidebar dock.
+ * @param {boolean} [plugin.supportsBlueprint] Optional explicit indicator for center-top blueprint visibility.
+ * @param {string} [plugin.designTabLabel] Optional domain-specific label for the right-pane design tab.
  * @param {(id: string, workflow: object) => boolean} [plugin.isBranchOff] Domain-specific branch state.
  * @returns {void} */
 export function registerDomainUI(domainId, plugin) {

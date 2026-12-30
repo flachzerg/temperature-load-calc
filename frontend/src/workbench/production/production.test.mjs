@@ -82,9 +82,10 @@ test("production remains domain independent and free of native selectors, middle
   assert.doesNotMatch(source, /<\s*select\b|<\s*input\b[^>]*type\s*=\s*["']checkbox["']|\u00b7|#(?:28d7b8|07141a|061218)/i);
   assert.doesNotMatch(source, /\u5ea7\u8231|\u98de\u673a|\u9a7e\u9a76\u8231|\u5ba2\u8231|\u673a\u8eab|\u9694\u6846/u);
   assert.doesNotMatch(source, /(?:from|import)\s+["'][^"']*domains\/|preset:|\b(?:air\x63raft|ca\x62in|cock\x70it|fuse\x6cage)\b/i);
-  for (const color of ["#ffffff", "#dce5e5", "#155b60", "#0d2230"]) {
-    assert.ok(source.includes(color), color);
+  for (const token of ["--wb-bg-surface", "--wb-border-hairline", "--wb-brand-primary", "--wb-blueprint-bg"]) {
+    assert.ok(source.includes(token), token);
   }
+  assert.doesNotMatch(source, /#(?:[0-9a-f]{3,8})\b/i);
   assert.match(source, /prefers-reduced-motion: reduce/);
 });
 

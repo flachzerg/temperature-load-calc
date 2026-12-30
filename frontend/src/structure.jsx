@@ -1,8 +1,9 @@
 import React, {useState} from "react";
-import {Button} from "@/components/ui/button";
-import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "@/components/ui/dialog";
-import {Input} from "@/components/ui/input";
-import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs";
+import {
+  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+  Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+  Tabs, TabsContent, TabsList, TabsTrigger,
+} from "@/design-system/index.js";
 import {locate, numeric} from "./model";
 
 /** One numeric cell bound to a structure path. */
@@ -13,11 +14,11 @@ function Num({value, onChange, label, name, step = "any", className = "w-24"}) {
 }
 
 function Cell({children, className = ""}) {
-  return <td className={"px-1.5 py-1 align-middle " + className}>{children}</td>;
+  return <TableCell className={"px-1.5 py-1 align-middle " + className}>{children}</TableCell>;
 }
 
 function Head({children, className = ""}) {
-  return <th scope="col" className={"px-1.5 py-1.5 text-left text-xs font-medium text-muted-foreground " + className}>{children}</th>;
+  return <TableHead scope="col" className={"px-1.5 py-1.5 text-left text-xs font-medium text-muted-foreground " + className}>{children}</TableHead>;
 }
 
 /**
@@ -58,13 +59,13 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
         </TabsList>
 
         <TabsContent value="frames" className="mt-3 max-h-[52vh] overflow-auto">
-          <table className="w-full text-sm">
-            <thead><tr>
+          <Table className="w-full text-sm">
+            <TableHeader><TableRow>
               <Head>框号</Head><Head>道数</Head><Head>框高 m</Head><Head>框厚 m</Head>
               <Head>周向长度 m</Head><Head className="w-16"></Head>
-            </tr></thead>
-            <tbody>
-              {structure.frames.map((frame, index) => <tr key={index} className="border-t">
+            </TableRow></TableHeader>
+            <TableBody>
+              {structure.frames.map((frame, index) => <TableRow key={index} className="border-t">
                 <Cell><Input className="h-8 w-20" value={frame.id} aria-label={"第 " + (index + 1) + " 道框号"}
                   onChange={(event) => update("frames", index, "id", event.target.value)} /></Cell>
                 <Cell><Num className="w-16" step="1" name={"frame-count-" + index} value={frame.count} label="道数"
@@ -76,9 +77,9 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
                 <Cell><Num className="w-24" value={frame.perimeter_m} label="周向长度"
                   onChange={(value) => update("frames", index, "perimeter_m", value)} /></Cell>
                 <Cell><Button type="button" size="sm" variant="ghost" onClick={() => remove("frames", index)}>删除</Button></Cell>
-              </tr>)}
-            </tbody>
-          </table>
+              </TableRow>)}
+            </TableBody>
+          </Table>
           <Button type="button" size="sm" variant="outline" className="mt-3" onClick={addFrame}>添加隔框</Button>
         </TabsContent>
 
@@ -104,13 +105,13 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
         </TabsContent>
 
         <TabsContent value="bands" className="mt-3 max-h-[52vh] overflow-auto">
-          <table className="w-full text-sm">
-            <thead><tr>
+          <Table className="w-full text-sm">
+            <TableHeader><TableRow>
               <Head>标识</Head><Head>名称</Head><Head>蒙皮面积 m²</Head>
               <Head>蒙皮侧隔热层 m</Head><Head>框桁侧隔热层 m</Head><Head className="w-16"></Head>
-            </tr></thead>
-            <tbody>
-              {structure.bands.map((band, index) => <tr key={index} className="border-t">
+            </TableRow></TableHeader>
+            <TableBody>
+              {structure.bands.map((band, index) => <TableRow key={index} className="border-t">
                 <Cell><Input className="h-8 w-20" value={band.id} aria-label="分带标识"
                   onChange={(event) => update("bands", index, "id", event.target.value)} /></Cell>
                 <Cell><Input className="h-8 w-32" value={band.name || ""} aria-label="分带名称"
@@ -122,9 +123,9 @@ export function StructureDialog({open, onClose, zonePath, editor}) {
                 <Cell><Num value={band.frame_insulation_m} label="框桁侧隔热层"
                   onChange={(value) => update("bands", index, "frame_insulation_m", value)} /></Cell>
                 <Cell><Button type="button" size="sm" variant="ghost" onClick={() => remove("bands", index)}>删除</Button></Cell>
-              </tr>)}
-            </tbody>
-          </table>
+              </TableRow>)}
+            </TableBody>
+          </Table>
           <Button type="button" size="sm" variant="outline" className="mt-3" onClick={addBand}>添加分带</Button>
         </TabsContent>
 

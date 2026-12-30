@@ -3,6 +3,7 @@ import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {ToggleGroup, ToggleGroupItem} from "@/components/ui/toggle-group";
 import {Switch} from "@/components/ui/switch";
+import {SegmentedControl} from "@/design-system/index.js";
 import {FieldControl, Hint} from "../../workbench/forms/SchemaForm";
 import {LockKeyhole, Star} from "lucide-react";
 /** High-density single-interface strategy editor reused by Inspector and Canvas Quick Editor. */
@@ -156,14 +157,46 @@ export function StrategySection({
       </div>
     </header>
 
-    {mode === "empty" && <p className="wf-error">该策略接口未注册可用实现。</p>}
+    {mode === "empty" && <p className="wf-error">当前暂无可选计算方法。</p>}
 
     {mode === "fixed" && selectedSpec && <div className="strat-fixed-row" data-strategy-id={selectedSpec.id}>
       <Hint text="不可切换"><LockKeyhole size={13}/></Hint><span className="strat-fixed-name">{cleanStrategyText(selectedSpec.title)}</span>
     </div>}
 
-    {(mode === "segmented" || mode === "grid") && <ToggleGroup type="single" value={activeId} onValueChange={id => { if (id) choose(id); }}
-      className={`strat-control is-${mode}`}
+    {mode === "segmented" && <SegmentedControl
+      size="sm"
+      value={activeId}
+      onValueChange={choose}
+      className="strat-control is-segmented"
+      role="radiogroup"
+      aria-label={cleanStrategyText(slot.label)}
+      options={strategies.map(option => {
+        const isSelected = option.id === activeId;
+        const isDefault = option.id === slot.default_strategy_id;
+        return {
+          value: option.id,
+          disabled,
+          className: `strat-seg-btn ${isSelected ? "is-selected" : ""}`,
+          icon: isSelected ? <Check size={12} strokeWidth={2.8} className="strat-seg-check"/> : null,
+          label: <>
+            <span className="strat-seg-label">{shortStrategyTitle(option, slot)}</span>
+            {isDefault && <Hint text="默认"><Star size={11} aria-label="默认"/></Hint>}
+          </>,
+          itemProps: {
+            role: "radio",
+            "aria-checked": isSelected,
+            "data-strategy-id": option.id,
+            onMouseEnter: () => setHoveredId(option.id),
+            onMouseLeave: () => setHoveredId(null),
+            onFocus: () => setHoveredId(option.id),
+            onBlur: () => setHoveredId(null),
+          },
+        };
+      })}
+    />}
+
+    {mode === "grid" && <ToggleGroup type="single" value={activeId} onValueChange={id => { if (id) choose(id); }}
+      className="strat-control is-grid"
       role="radiogroup"
       aria-label={cleanStrategyText(slot.label)}
     >
@@ -171,6 +204,7 @@ export function StrategySection({
         const isSelected = option.id === activeId;
         const isDefault = option.id === slot.default_strategy_id;
         return <ToggleGroupItem value={option.id}
+          size="sm"
           key={option.id}
           type="button"
           role="radio"
@@ -182,7 +216,6 @@ export function StrategySection({
           onMouseLeave={() => setHoveredId(null)}
           onFocus={() => setHoveredId(option.id)}
           onBlur={() => setHoveredId(null)}
-
         >
           {isSelected && <Check size={12} strokeWidth={2.8} className="strat-seg-check"/>}
           <span className="strat-seg-label">{shortStrategyTitle(option, slot)}</span>

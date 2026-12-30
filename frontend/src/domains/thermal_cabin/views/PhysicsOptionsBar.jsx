@@ -11,108 +11,108 @@ import {SlidingTabContainer} from "../../../workflow/TabsBar";
 import {formatValue} from "../../../workflow/values";
 import "./physics-options.css";
 
-const PROFILES = {handoff_compat: "交接包兼容", ch3_steady_full: "第三章稳态", ch3_transient: "第三章瞬态"};
+const PROFILES = {handoff_compat: "标准模式", ch3_steady_full: "完整稳态模型", ch3_transient: "瞬态仿真"};
 const PROFILE_DOCS = {
   handoff_compat: {
-    title: "交接包兼容口径",
-    formula: "基准回归",
-    summary: "沿用原工程交接包的查表蒙皮温度、经典空气夹层与基础分项配置，保证 164 组交接基准与 78 座客机参考结果精确复现。",
-    effect: "关闭内表面辐射、防冰射流、空气泄漏、强迫通风夹层与瞬态求解；保持既有工程零回归。",
+    title: "标准模式",
+    formula: "默认",
+    summary: "采用标准查表蒙皮温度、经典空气夹层与基础分项配置，保证既有基准与 78 座客机参考结果精确复现。",
+    effect: "关闭内表面辐射、防冰射流、空气泄漏、强迫通风夹层与瞬态求解；保持既有工程稳定复现。",
   },
   ch3_steady_full: {
-    title: "教材第三章稳态全项",
+    title: "完整稳态模型",
     formula: "§3.1 式 3-1 至 3-77",
-    summary: "完整启用《飞行器环境控制》第三章全部稳态传热与辐射方程，包含外表面耦合热平衡、Eckert 参考温度、密度修正对流、气隙腔高倾角、隔板边缘肋片及内辐射、防冰、漏气。",
-    effect: "不修改飞机本体几何，仅切换求解方程口径；若机型未配置防冰或漏气硬件，对应附加项安全计为 0 W。",
+    summary: "完整启用《飞行器环境控制》稳态传热与辐射方程，包含外表面耦合热平衡、Eckert 参考温度、密度修正对流、气隙腔高倾角、隔板边缘肋片及内辐射、防冰、漏气。",
+    effect: "不修改飞机本体几何，仅切换求解方程模型；若机型未配置防冰或漏气参数，对应附加项计为 0 W。",
   },
   ch3_transient: {
-    title: "教材第三章瞬态求解",
+    title: "瞬态仿真",
     formula: "§3.2 式 3-81 至 3-131",
-    summary: "在第三章全项稳态基础上开启时间历程瞬态求解，默认启用一维隐式有限差分法沿工况剖面步进，输出外温、内壁温、舱温与热载荷瞬态响应曲线。",
+    summary: "在完整稳态模型基础上开启时间历程瞬态求解，默认启用一维隐式有限差分法沿工况剖面步进，输出外温、内壁温、舱温与热载荷瞬态响应曲线。",
     effect: "右侧「热流构成」面板自动展示双轴瞬态响应曲线，适合分析爬升、巡航、地面暴晒热惯性与温升峰值。",
   },
 };
 
 const SWITCHES = {
-  wall: ["外壁与框桁", "围护结构", true, "计算机身净蒙皮、隔热层、空气夹层以及隔框与长桁肋片的稳态传热。", "关闭后外壁与框桁热流置为 0 W，并记入未计入项，用于单分项敏感性拆解。"],
-  floor: ["气密地板", "分层导热", true, "计算客舱气密地板的梁间通道与地板梁肋片传热（式 3-47 至 3-58 或指定 U 值）。", "关闭后跳过所有舱段地板分支，便于评估货舱或翼盒传热占比。"],
-  partitions: ["隔舱壁", "式 3-43", true, "计算外端压力隔框与舱间隔板的导热及周边蒙皮边缘肋片热桥。", "关闭后跳过全部端隔板与舱间隔板，舱间互传热流置为 0 W。"],
-  glazing_conduction: ["透明面导热", "温差传热", true, "计算风挡、观察窗与舷窗因内外温差引起的导热传热项。", "关闭后透明面导热置为 0 W，不影响太阳辐射透射项的独立开关。"],
-  solar_radiation: ["太阳辐射", "式 3-41", true, "计算太阳直射经透明面透射（及可选玻璃吸收二次放热）进入座舱的辐射热载荷。", "关闭后太阳辐射热流置为 0 W，适合模拟夜间或无日照遮蔽工况。"],
-  internal_radiation: ["内表面辐射", "式 3-59", false, "计算座舱热蒙皮或透明面内表面与舱内冷壁之间的长波辐射换热。", "需在机型本体「附加热源与边界硬件」中配置内辐射偶对；未配置时安全计为 0 W。"],
-  personnel: ["人员热载荷", "表 3-1", true, "计算机组与乘客显热散热（支持活动等级、冷天系数及潜热散湿参考读数）。", "关闭后人员散热置为 0 W，适合空机地面冷浸或纯结构漏热评估。"],
-  equipment: ["电子设备", "式 3-61", true, "按额定功率、机械效率与占空比计算座舱内电子电气设备净发热量。", "关闭后设备散热置为 0 W；交接包机型沿用画布设备节点开关作为唯一控制权。"],
-  anti_icing: ["防冰装置", "式 3-62", false, "计算热空气防冰平曲面射流（式 3-62 至 3-65）或电热风挡膜（§5.2）向座舱传入的附加热载荷。", "需在机型本体配置防冰硬件并在工况开启防冰；未配置时安全计为 0 W。"],
-  leakage: ["空气泄漏", "式 3-66", false, "计算增压座舱冷气外泄损失或外气渗入引起的热载荷，并按 §2.4 校核允许漏气率。", "冷气外泄按质量流量 × 比热 × 舱内外温差计入制冷负荷；未配置泄漏路径时计为 0 W。"],
-  ventilated_gap: ["通风夹层", "式 3-36", false, "启用强迫通风空气夹层模型（舱内排气或逆向送风，式 3-26 至 3-39），自动联动空气夹层口径。", "无夹层流量时自动退回静止气隙模型，防止除零或非物理发散。"],
-  transient: ["瞬态求解", "时间历程", false, "开启 §3.2 瞬态热载荷求解，根据选定瞬态算法与时间步长计算壁温与舱温时间历程。", "开启后下方显示时长、步长与网格数配置，并在右侧「热流构成」绘制瞬态曲线。"],
+  wall: ["外壁与隔框", "围护结构", true, "计算机身净蒙皮、隔热层、空气夹层以及隔框与长桁肋片的稳态传热。", "关闭后外壁与隔框热流置为 0 W，并记入未计入项，用于单分项敏感性拆解。", "围护结构"],
+  floor: ["气密地板", "分层导热", true, "计算客舱气密地板的梁间通道与地板梁肋片传热（式 3-47 至 3-58 或指定 U 值）。", "关闭后跳过所有舱段地板分支，便于评估货舱或翼盒传热占比。", "式 3-47 至 3-58"],
+  partitions: ["隔舱壁", "端隔板与隔框", true, "计算外端压力隔框与舱间隔板的导热及周边蒙皮边缘肋片热桥。", "关闭后跳过全部端隔板与舱间隔板，舱间互传热流置为 0 W。", "式 3-43"],
+  glazing_conduction: ["舷窗导热", "温差传热", true, "计算风挡、观察窗与舷窗因内外温差引起的导热传热项。", "关闭后舷窗导热置为 0 W，不影响太阳辐射透射项的独立开关。", "温差传热"],
+  solar_radiation: ["太阳辐射", "日照透射", true, "计算太阳直射经舷窗与风挡透射（及可选玻璃吸收二次放热）进入座舱的辐射热载荷。", "关闭后太阳辐射热流置为 0 W，适合模拟夜间或无日照遮蔽工况。", "式 3-41"],
+  internal_radiation: ["内表面辐射", "长波辐射", false, "计算座舱热蒙皮或舷窗内表面与舱内冷壁之间的长波辐射换热。", "需在「防冰、泄漏与内表面辐射」中配置内辐射偶对；未配置时计为 0 W。", "式 3-59"],
+  personnel: ["人员热载荷", "机组与乘客", true, "计算机组与乘客显热散热（支持活动等级、冷天系数及潜热散湿参考读数）。", "关闭后人员散热置为 0 W，适合空机地面冷浸或纯结构漏热评估。", "表 3-1"],
+  equipment: ["电子设备", "机载散热", true, "按额定功率、机械效率与占空比计算座舱内电子电气设备净发热量。", "关闭后设备散热置为 0 W；当前方案由画布上的设备节点开关控制。", "式 3-61"],
+  anti_icing: ["防冰装置", "防冰附加热", false, "计算热空气防冰平曲面射流（式 3-62 至 3-65）或电热风挡膜（§5.2）向座舱传入的附加热载荷。", "需在机型本体配置防冰参数并在工况开启防冰；未配置时计为 0 W。", "式 3-62"],
+  leakage: ["空气泄漏", "气密漏气", false, "计算增压座舱冷气外泄损失或外气渗入引起的热载荷，并按 §2.4 校核允许漏气率。", "冷气外泄按质量流量 × 比热 × 舱内外温差计入制冷负荷；未配置泄漏路径时计为 0 W。", "式 3-66"],
+  ventilated_gap: ["通风夹层", "强迫通风", false, "启用强迫通风空气夹层模型（舱内排气或逆向送风，式 3-26 至 3-39），自动联动空气夹层计算模型。", "无流量时按静止夹层计算。", "式 3-36"],
+  transient: ["瞬态求解", "时间历程", false, "开启 §3.2 瞬态热载荷求解，根据选定瞬态算法与时间步长计算壁温与舱温时间历程。", "开启后下方显示时长、步长与网格数配置，并在右侧「热流构成」绘制瞬态曲线。", "§3.2 时间历程"],
 };
 
 const METHODS = {
   skin_boundary: ["蒙皮边界", {
-    handoff_table: "交接包查表", adiabatic_recovery: "绝热恢复温度",
-    adiabatic_radiation_3_68: "绝热辐射 3-68", coupled_balance_3_67: "耦合热平衡 3-67",
+    handoff_table: "标准查表", adiabatic_recovery: "绝热恢复温度",
+    adiabatic_radiation_3_68: "绝热辐射平衡", coupled_balance_3_67: "耦合热平衡",
   }, {
     formula: "式 3-67 至 3-69",
     summary: "决定蒙皮外表面温度的推导方程，覆盖工程经验表、气动恢复温度与辐射对流联立平衡。",
     choices: {
-      handoff_table: "沿用交接包恢复系数表与地面经验式，保证既有工程数值完全一致。",
+      handoff_table: "沿用标准恢复系数表与地面经验式，保证既有工程数值完全一致。",
       adiabatic_recovery: "按绝热恢复温度 Tₑ = Tₕ(1 + 0.2 r Ma²) 计算高速气动加热边界。",
-      adiabatic_radiation_3_68: "忽略壁面导热项，联立外流对流、太阳吸收与天空地面长波辐射求解蒙皮温度。",
-      coupled_balance_3_67: "最完整口径：将外流对流、太阳吸收、天空地面长波辐射与壁面导热联立迭代求解。",
+      adiabatic_radiation_3_68: "忽略壁面导热项，联立外流对流、太阳吸收与天空地面长波辐射求解蒙皮温度（式 3-68）。",
+      coupled_balance_3_67: "最完整模型：将外流对流、太阳吸收、天空地面长波辐射与壁面导热联立迭代求解（式 3-67）。",
     },
   }],
   exterior_h: ["外流换热", {
-    none: "不计算", laminar_plate_3_76: "层流平板 3-76", turbulent_plate_3_76p: "湍流平板 3-76′",
+    none: "不计算", laminar_plate_3_76: "层流平板", turbulent_plate_3_76p: "湍流平板",
   }, {
     formula: "式 3-76、3-76′、3-77",
-    summary: "计算蒙皮外表面对流换热系数，结合 Eckert 参考温度 T* 评估高速可压缩物性；地面静风自动切自然对流兜底。",
+    summary: "计算蒙皮外表面对流换热系数，结合 Eckert 参考温度 T* 评估高速可压缩物性；地面静风自动改用自然对流。",
     choices: {
       none: "直接采用显式或查表蒙皮温度，不额外求解外流边界层。",
-      laminar_plate_3_76: "层流局部平板关联式 Nu = 0.332 Re^0.5 Pr^0.33，适合低雷诺数前缘段。",
-      turbulent_plate_3_76p: "湍流局部平板关联式 Nu = 0.0296 Re^0.8 Pr^0.4，适合大多数机身段巡航工况。",
+      laminar_plate_3_76: "层流局部平板关联式 Nu = 0.332 Re^0.5 Pr^0.33（式 3-76），适合低雷诺数前缘段。",
+      turbulent_plate_3_76p: "湍流局部平板关联式 Nu = 0.0296 Re^0.8 Pr^0.4（式 3-76′），适合大多数机身段巡航工况。",
     },
   }],
   interior_h: ["舱内换热", {
-    direct: "直接指定", velocity_linear_3_75: "流速线性 3-75", density_corrected_3_71: "密度修正 3-71",
-    cabin_flow_3_73: "舱内流量 3-73", passenger_plate_3_72: "客机平板 3-72",
+    direct: "直接指定", velocity_linear_3_75: "按流速估算", density_corrected_3_71: "按空气密度修正",
+    cabin_flow_3_73: "按舱内流量估算", passenger_plate_3_72: "按客机壁面估算",
   }, {
     formula: "式 3-70 至 3-75",
     summary: "决定舱内壁面对流换热系数的关联式，可体现舱压密度变化或环控送风量影响。",
     choices: {
       direct: "使用机型壁面物性中直接指定的常数对流系数。",
-      velocity_linear_3_75: "按组合线性式 10.85 + 4.97 v 计算。",
-      density_corrected_3_71: "计入座舱空气密度修正 (8.23 + 4.28 v) × √(ρ / ρ₀)，适合高空低压座舱。",
-      cabin_flow_3_73: "按环控质量流量（kg/h）计算 11.33 + 0.0104 qₘ。",
-      passenger_plate_3_72: "按客机平板式 11.34 + 5.84 v 计算。",
+      velocity_linear_3_75: "按组合线性式 10.85 + 4.97 v 计算（式 3-75）。",
+      density_corrected_3_71: "计入座舱空气密度修正 (8.23 + 4.28 v) × √(ρ / ρ₀)（式 3-71），适合高空低压座舱。",
+      cabin_flow_3_73: "按环控质量流量（kg/h）计算 11.33 + 0.0104 qₘ（式 3-73）。",
+      passenger_plate_3_72: "按客机平板式 11.34 + 5.84 v 计算（式 3-72）。",
     },
   }],
   air_gap: ["空气夹层", {
-    handoff_legacy: "交接包算法", textbook_cavity_3_15_20: "静止气隙 3-15 至 3-20",
-    ventilated_gap_3_36_39: "通风夹层 3-36 至 3-39",
+    handoff_legacy: "标准夹层模型", textbook_cavity_3_15_20: "静止气隙模型",
+    ventilated_gap_3_36_39: "强迫通风模型",
   }, {
     formula: "式 3-15 至 3-20、3-36 至 3-39",
     summary: "决定壁面空气夹层的自然对流、辐射与强迫通风传热计算方法。",
     choices: {
-      handoff_legacy: "沿用交接包经典空气夹层迭代算法，保证基准完全一致。",
-      textbook_cavity_3_15_20: "完整计入腔高比 (δ/h)^(1/9)、竖直水平与倾斜修正以及过渡区诊断。",
-      ventilated_gap_3_36_39: "按强迫通风夹层排气或逆向暖风公式计算，并自动开启「通风夹层」开关。",
+      handoff_legacy: "沿用标准经典空气夹层迭代算法，保证基准完全一致。",
+      textbook_cavity_3_15_20: "完整计入腔高比 (δ/h)^(1/9)、竖直水平与倾斜修正以及过渡区诊断（式 3-15 至 3-20）。",
+      ventilated_gap_3_36_39: "按强迫通风夹层排气或逆向暖风公式计算（式 3-36 至 3-39），并自动开启「通风夹层」开关。",
     },
   }],
-  partition: ["隔舱壁模型", {simple_1d: "一维导热", textbook_edge_fin_3_43: "边缘肋片 3-43"}, {
+  partition: ["隔舱壁模型", {simple_1d: "一维导热", textbook_edge_fin_3_43: "含边缘热桥"}, {
     formula: "式 3-43 至 3-46",
     summary: "决定端隔板与舱间隔板的传热算法，决定是否计入周边蒙皮接触的热桥肋片。",
     choices: {
-      simple_1d: "采用一维串联热阻计算隔板传热，保持既有参数化基线口径。",
-      textbook_edge_fin_3_43: "计入双侧对流膜阻、独立金属与隔热层导热系数及周边蒙皮边缘肋片热桥。",
+      simple_1d: "采用一维串联热阻计算隔板传热，与默认模型一致。",
+      textbook_edge_fin_3_43: "计入双侧对流膜阻、独立金属与隔热层导热系数及周边蒙皮边缘肋片热桥（式 3-43）。",
     },
   }],
-  glazing_optics: ["透明面光学", {single_transmittance: "单层透射", multilayer_reflection_3_41: "多层反射 3-41"}, {
+  glazing_optics: ["舷窗光学", {single_transmittance: "单层透射", multilayer_reflection_3_41: "多层玻璃反射"}, {
     formula: "式 3-40 至 3-42",
     summary: "决定太阳辐射透过单层或多层风挡舷窗的透射率及玻璃吸收二次放热计算方式。",
     choices: {
       single_transmittance: "直接使用窗组给定的等效总透射率 τ，按 τ × qₛ × Aₚ 计算。",
-      multilayer_reflection_3_41: "按多层多次反射 τ = ∏τᵢ / (1 − ∏ρᵢ) 计算，并按吸收比例计入二次向舱放热。",
+      multilayer_reflection_3_41: "按多层多次反射 τ = ∏τᵢ / (1 − ∏ρᵢ) 计算（式 3-41），并按吸收比例计入二次向舱放热。",
     },
   }],
   transient_solver: ["瞬态算法", {
@@ -174,7 +174,7 @@ function choices(field, labels) {
   const items = Array.isArray(field) ? field : field?.options ?? field?.choices ?? field?.enum ?? field?.values;
   return (Array.isArray(items) ? items : Object.keys(labels)).map(item => {
     const value = typeof item === "string" ? item : item.value ?? item.id;
-    return {value, label: item.label ?? item.title ?? labels[value]};
+    return {value, label: labels[value] ?? item.label ?? item.title};
   }).filter(item => item.label);
 }
 
@@ -268,7 +268,7 @@ function TimeField({name, value, busy, minimum, onCommit, onInspect}) {
 
 /** Render the registered HUD slot as an isolated component fiber so hooks never leak into callers.
  * @param {object} props @returns {React.JSX.Element} */
-function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions}) {
+function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions, iconOnly = false}) {
   const [popoverOpen, setPopoverOpen] = React.useState(false);
   const [tipOpen, setTipOpen] = React.useState(false);
   const [activeDoc, setActiveDoc] = React.useState(null);
@@ -298,16 +298,25 @@ function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions}) {
     <Tooltip open={!popoverOpen && tipOpen} onOpenChange={next => setTipOpen(!popoverOpen && next)} disableHoverableContent>
       <TooltipTrigger asChild onPointerDownCapture={() => setTipOpen(false)} onClickCapture={() => setTipOpen(false)}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="sm" type="button" className="tc-physics-trigger" disabled={busy}
-            data-testid="physics-options-trigger" data-profile={profile} aria-label={`计算选项 ${badge}`}>
-            <SlidersHorizontal size={15}/><span>计算选项</span><strong>{badge}</strong><ChevronDown size={13}/>
-          </Button>
+          {iconOnly ? (
+            <Button variant="ghost" size="icon-xs" type="button" className="tc-physics-trigger wb-vrail-btn" disabled={busy}
+              data-testid="physics-options-trigger" data-profile={profile} aria-label={`计算选项 ${badge}`}>
+              <SlidersHorizontal size={15}/>
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" type="button" className="tc-physics-trigger" disabled={busy}
+              data-testid="physics-options-trigger" data-profile={profile} aria-label={`计算选项 ${badge}`}>
+              <SlidersHorizontal size={15}/><span>计算选项</span><strong>{badge}</strong><ChevronDown size={13}/>
+            </Button>
+          )}
         </PopoverTrigger>
       </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={8}>控制热载荷分项开关与公式口径</TooltipContent>
+      <TooltipContent side={iconOnly ? "left" : "bottom"} sideOffset={8}>
+        {iconOnly ? `计算选项（${badge}）` : "控制热负荷分项开关与计算模型"}
+      </TooltipContent>
     </Tooltip>
     <PopoverContent className="tc-physics-panel" data-testid="physics-options-popover" aria-label="计算选项"
-      align="start" side="bottom" collisionPadding={12} sideOffset={9}
+      align="start" side={iconOnly ? "left" : "bottom"} collisionPadding={12} sideOffset={9}
       onOpenAutoFocus={event => event.preventDefault()}
       onMouseLeave={() => setActiveDoc(null)}>
       <header>
@@ -315,7 +324,7 @@ function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions}) {
           <strong>计算选项</strong>
           <span aria-live="polite">{badge}</span>
         </div>
-        <SlidingTabContainer activeKey={profile} variant="pill" className="tc-physics-presets" role="group" aria-label="口径预设">
+        <SlidingTabContainer activeKey={profile} variant="pill" className="tc-physics-presets" role="group" aria-label="计算模式预设">
           {Object.entries(PROFILES).map(([id, label]) => {
             const doc = PROFILE_DOCS[id];
             const info = {title: doc.title, formula: doc.formula, summary: doc.summary, detail: doc.effect, detailLabel: "切换效果"};
@@ -329,16 +338,16 @@ function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions}) {
       <section>
         <h3>物理分项开关</h3>
         <div className="tc-physics-grid">
-          {Object.entries(SWITCHES).map(([key, [label, hint, , summary, effect]]) => {
+          {Object.entries(SWITCHES).map(([key, [label, hint, , summary, effect, formula]]) => {
             const field = descriptor(schema.switches, key);
             const owned = key === "equipment" && equipmentNode;
-            const title = field?.label ?? label;
+            const title = label ?? field?.label;
             const checked = owned ? equipmentNode.enabled !== false : switches[key];
             const info = {
               title,
-              formula: field?.formula || hint,
+              formula: field?.formula || formula || hint,
               summary: field?.description || summary,
-              detail: owned ? "当前交接包由画布上的电子设备节点独立控制开关状态，避免与计算选项冲突。" : effect,
+              detail: owned ? "当前方案由画布上的电子设备节点独立控制开关状态，避免与计算选项冲突。" : effect,
               detailLabel: checked ? "当前已开启" : "当前已关闭",
             };
             return <Label key={key} className="tc-physics-switch"
@@ -352,11 +361,11 @@ function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions}) {
         </div>
       </section>
       <section>
-        <h3>公式与求解口径</h3>
+        <h3>计算模型</h3>
         <div className="tc-physics-grid tc-methods">
           {Object.entries(METHODS).map(([key, [label, labels, doc]]) => {
             const field = descriptor(schema.methods, key);
-            const title = /[\u4e00-\u9fff]/.test(field?.label) ? field.label : label;
+            const title = label || (/[\u4e00-\u9fff]/.test(field?.label) ? field.label : key);
             const currentVal = methods[key];
             const currentLabel = labels[currentVal] || currentVal;
             const currentDetail = doc.choices[currentVal] || "";
@@ -365,7 +374,7 @@ function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions}) {
               formula: doc.formula,
               summary: field?.description || doc.summary,
               detail: `${currentLabel}：${currentDetail}`,
-              detailLabel: "当前口径",
+              detailLabel: "当前模型",
             };
             return <div className="tc-physics-method" key={key}
               onMouseEnter={() => setActiveDoc(info)} onFocus={() => setActiveDoc(info)}>
@@ -397,7 +406,7 @@ function PhysicsOptionsBarContent({project, preset, busy, onChangeOptions}) {
           </div>}
         </> : <div className="tc-option-doc-idle">
           <Info size={14}/>
-          <span>悬停任意预设、分项开关或公式口径，在此实时查看物理含义与教材公式</span>
+          <span>把鼠标放在任意选项上查看说明</span>
         </div>}
       </footer>
     </PopoverContent>

@@ -4,31 +4,31 @@ import { cn } from "@/lib/utils"
 import { Slot } from "radix-ui"
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent text-[13px] font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 outline-none select-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[var(--wb-radius-control)] border border-transparent text-[length:var(--wb-text-md)] font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 outline-none select-none focus-visible:border-[var(--wb-brand-ring)] focus-visible:ring-[2px] focus-visible:ring-[var(--wb-brand-focus-shadow)] disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-[var(--wb-status-fail)] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground border-primary shadow-xs hover:bg-primary/90 active:translate-y-[0.5px]",
+          "bg-[var(--wb-brand-primary)] text-[color:var(--wb-brand-primary-fg)] border-[var(--wb-brand-primary)] shadow-[var(--wb-shadow-control)] hover:bg-[var(--wb-brand-primary-hover)] hover:border-[var(--wb-brand-primary-hover)] hover:text-[color:var(--wb-brand-primary-fg)] active:bg-[var(--wb-brand-primary-active)] active:translate-y-[0.5px]",
         destructive:
-          "bg-destructive text-white border-destructive shadow-xs hover:bg-destructive/90 active:translate-y-[0.5px] focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40",
+          "bg-[var(--wb-status-fail)] text-[color:var(--wb-status-fail-fg)] border-[var(--wb-status-fail)] shadow-[var(--wb-shadow-control)] hover:bg-[var(--wb-status-fail-hover)] hover:border-[var(--wb-status-fail-hover)] hover:text-[color:var(--wb-status-fail-fg)] active:bg-[var(--wb-status-fail-active)] active:translate-y-[0.5px]",
         outline:
-          "border-border bg-card text-card-foreground shadow-none hover:bg-accent hover:text-accent-foreground active:translate-y-[0.5px]",
+          "border-[var(--wb-control-border)] bg-[var(--wb-control-bg)] text-[color:var(--wb-ink-primary)] shadow-[var(--wb-shadow-control)] hover:bg-[var(--wb-control-hover-bg)] hover:border-[var(--wb-control-border-hover)] hover:text-[color:var(--wb-ink-accent)] active:bg-[var(--wb-control-active-bg)] active:translate-y-[0.5px]",
         secondary:
-          "bg-secondary text-secondary-foreground border-transparent hover:bg-secondary/80 active:translate-y-[0.5px]",
+          "bg-[var(--wb-bg-accent)] text-[color:var(--wb-ink-secondary)] border-[var(--wb-border-hairline)] hover:bg-[var(--wb-control-hover-bg)] hover:border-[var(--wb-border-strong)] hover:text-[color:var(--wb-ink-primary)] active:bg-[var(--wb-control-active-bg)] active:translate-y-[0.5px]",
         ghost:
-          "border-transparent bg-transparent hover:bg-accent hover:text-accent-foreground active:translate-y-[0.5px] dark:hover:bg-accent/50",
-        link: "border-transparent bg-transparent text-primary underline-offset-4 hover:underline",
+          "border-transparent bg-transparent text-inherit hover:bg-[var(--wb-control-hover-bg)] hover:text-[color:var(--wb-ink-accent)] active:bg-[var(--wb-control-active-bg)] active:translate-y-[0.5px]",
+        link: "border-transparent bg-transparent text-[color:var(--wb-brand-primary)] underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-8 gap-1.5 rounded-md px-3 text-[13px]",
-        xs: "h-6 gap-1 rounded-md px-2 text-[11.5px] [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1.5 rounded-md px-2.5 text-xs [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-[38px] gap-[7px] rounded-md px-4 text-[13.5px]",
-        icon: "size-8 p-0 rounded-md",
-        "icon-xs": "size-6 p-0 rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-7 p-0 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
-        "icon-lg": "size-[38px] p-0 rounded-md",
+        default: "h-[var(--wb-control-button-height)] gap-1.5 px-3 text-[length:var(--wb-text-md)]",
+        xs: "h-[var(--wb-control-xs)] gap-1 px-2 text-[length:var(--wb-text-xs)] [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-[var(--wb-control-sm)] gap-1.5 px-2.5 text-[length:var(--wb-text-sm)] [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-[var(--wb-control-lg)] gap-[7px] px-4 text-[length:var(--wb-text-lg)]",
+        icon: "size-[var(--wb-control-button-height)] p-0",
+        "icon-xs": "size-[var(--wb-control-xs)] p-0 [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-[var(--wb-control-sm)] p-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "icon-lg": "size-[var(--wb-control-lg)] p-0",
       },
     },
     defaultVariants: {

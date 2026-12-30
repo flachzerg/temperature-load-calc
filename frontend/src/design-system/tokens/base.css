@@ -1,0 +1,103 @@
+/*
+ * base.css — Static Bauhaus Flat Light fallback values for all semantic --wb-* color tokens.
+ * Ensures zero-FOUC first paint before ThemeEngine mounts <style id="wb-active-theme">.
+ * Every foreground/background pair meets WCAG 2.1 AA (>= 4.5:1).
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --wb-bg-canvas: #ffffff;
+  --wb-bg-surface: #ffffff;
+  --wb-bg-subtle: #fafafa;
+  --wb-bg-muted: #f1f5f9;
+  --wb-bg-elevated: #ffffff;
+  --wb-bg-active-row: #f8fafc;
+  --wb-bg-row-alt: #fafafa;
+  --wb-bg-row-hover: #f1f5f9;
+  --wb-bg-table-head: #fafafa;
+  --wb-bg-selected: #f1f5f9;
+  --wb-bg-accent: #f1f5f9;
+  --wb-bg-input: #ffffff;
+  --wb-bg-input-disabled: #f1f5f9;
+  --wb-bg-overlay: rgba(15, 23, 42, 0.42);
+
+  /* Ink & typography */
+  --wb-ink-primary: #0f172a;
+  --wb-ink-secondary: #334155;
+  --wb-ink-muted: #475569;
+  --wb-ink-disabled: #94a3b8;
+  --wb-ink-accent: #0f172a;
+  --wb-ink-inverse: #ffffff;
+
+  /* Borders & hairlines */
+  --wb-border-hairline: #e5e7eb;
+  --wb-border-strong: #cbd5e1;
+  --wb-border-hover: #94a3b8;
+  --wb-border-input: #cbd5e1;
+  --wb-border-popover: #cbd5e1;
+
+  /* Brand & interactive focus */
+  --wb-brand-primary: #0f172a;
+  --wb-brand-primary-hover: #1e293b;
+  --wb-brand-primary-active: #020617;
+  --wb-brand-primary-fg: #ffffff;
+  --wb-brand-ring: #0f172a;
+  --wb-brand-focus-shadow: rgba(15, 23, 42, 0.16);
+
+  /* Controls */
+  --wb-control-bg: #ffffff;
+  --wb-control-hover-bg: #f1f5f9;
+  --wb-control-active-bg: #e2e8f0;
+  --wb-control-border: #cbd5e1;
+  --wb-control-border-hover: #64748b;
+  --wb-control-switch-track: #cbd5e1;
+  --wb-control-switch-track-hover: #94a3b8;
+  --wb-control-switch-thumb: #ffffff;
+  --wb-control-scroll-thumb: #cbd5e1;
+
+  /* Tooltip & keyboard shortcut caps */
+  --wb-tooltip-bg: #0f172a;
+  --wb-tooltip-fg: #ffffff;
+  --wb-tooltip-border: #334155;
+  --wb-tooltip-kbd-bg: #1e293b;
+  --wb-tooltip-kbd-fg: #f8fafc;
+  --wb-tooltip-kbd-border: #475569;
+
+  /* Semantic statuses (WCAG 2.1 AA >= 4.5:1) */
+  --wb-status-pass: #166534;
+  --wb-status-pass-bg: #dcfce7;
+  --wb-status-pass-border: #86efac;
+  --wb-status-warn: #78350f;
+  --wb-status-warn-bg: #fef3c7;
+  --wb-status-warn-border: #d97706;
+  --wb-status-fail: #991b1b;
+  --wb-status-fail-hover: #7f1d1d;
+  --wb-status-fail-active: #691515;
+  --wb-status-fail-fg: #ffffff;
+  --wb-status-fail-bg: #fee2e2;
+  --wb-status-fail-border: #f87171;
+  --wb-status-invalid-bg: #fef2f2;
+  --wb-status-info: #0c4a6e;
+  --wb-status-info-bg: #e0f2fe;
+  --wb-status-info-border: #0284c7;
+
+  /* Thermal & physical signal palette */
+  --wb-thermal-hot: #b45309;
+  --wb-thermal-cold: #0369a1;
+  --wb-thermal-neutral: #334155;
+
+  /* Canvas & minimap */
+  --wb-canvas-bg: #fafafa;
+  --wb-canvas-grid: #cbd5e1;
+  --wb-canvas-minimap-node: #334155;
+  --wb-canvas-minimap-child: #94a3b8;
+  --wb-canvas-minimap-mask: rgba(15, 23, 42, 0.08);
+
+  /* Engineering blueprint */
+  --wb-blueprint-bg: #ffffff;
+  --wb-blueprint-grid: #e5e7eb;
+  --wb-blueprint-ink: #0f172a;
+  --wb-blueprint-accent: #0369a1;
+}

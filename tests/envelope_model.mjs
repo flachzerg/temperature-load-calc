@@ -189,7 +189,7 @@ if (process.argv.includes("--render")) test("JSX and CSS parse, legacy and edita
     assert.match(html, /零热流基准面 Z = 0 W/);
     if (scenarioSet) {
       assert.match(html, /待计算/);
-      assert.match(html, /重新计算包线/);
+      assert.match(html, /重新计算全部工况/);
       assert.equal(html.match(/data-field="altitude_m"/g).length, 83);
     } else assert.match(html, /data-sort="total_w"/);
   }

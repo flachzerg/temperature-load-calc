@@ -1,11 +1,9 @@
 import {Check, ListFilter} from "lucide-react";
 import {AppTooltip} from "../workbench/ui/AppTooltip";
-import {Button} from "@/components/ui/button";
-import {Input} from "@/components/ui/input";
-import {Label} from "@/components/ui/label";
-import {Checkbox} from "@/components/ui/checkbox";
-import {Switch} from "@/components/ui/switch";
-import {Popover, PopoverTrigger, PopoverContent} from "@/components/ui/popover";
+import {
+  Button, Checkbox, Input, Label, Popover, PopoverContent, PopoverTrigger, Switch,
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "@/design-system/index.js";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import {ArrowRight, Download, RotateCcw, Search, Upload} from "lucide-react";
 import {request, saveFile} from "../model";
@@ -227,18 +225,18 @@ function ParameterTable({group, controller}) {
       delta: sortDeltaValue,
     });
     const scalarCols = [["label", "参数"], ["symbol", "符号"], ["value", "数值"], ["delta", difference]];
-    return <table className="param-sheet param-scalars" data-param-table={group.id}>
-      <thead><tr>{scalarCols.map(([key, name]) => {
+    return <Table className="param-sheet param-scalars" data-param-table={group.id}>
+      <TableHeader><TableRow>{scalarCols.map(([key, name]) => {
         const dir = sort?.key === key ? sort.direction : undefined;
-        return <th key={key} scope="col" aria-sort={ariaSort(dir)} data-sort-key={key}>
+        return <TableHead key={key} scope="col" aria-sort={ariaSort(dir)} data-sort-key={key}>
           <SortButton direction={dir} data-param-sort={`${group.id}:${key}`} onClick={() => toggle(key)}>{name}</SortButton>
-        </th>;
-      })}</tr></thead>
-      <tbody>{sortedMatches.map(item => <tr key={item.id} data-changed={item.changed} {...focusEvents(item, controller)}>
-        <th scope="row">{item.label}</th><td><LatexSymbol latex={item.symbol_latex}/></td>
-        <td data-changed={item.changed}><Quantity {...{item, controller}}/></td><td><Difference {...{item, controller}}/></td>
-      </tr>)}</tbody>
-    </table>;
+        </TableHead>;
+      })}</TableRow></TableHeader>
+      <TableBody>{sortedMatches.map(item => <TableRow key={item.id} data-changed={item.changed} {...focusEvents(item, controller)}>
+        <TableHead scope="row">{item.label}</TableHead><TableCell><LatexSymbol latex={item.symbol_latex}/></TableCell>
+        <TableCell data-changed={item.changed}><Quantity {...{item, controller}}/></TableCell><TableCell><Difference {...{item, controller}}/></TableCell>
+      </TableRow>)}</TableBody>
+    </Table>;
   }
 
   const ids = new Set(matches.map(item => item.id));
@@ -257,38 +255,38 @@ function ParameterTable({group, controller}) {
   const first = schema.rows[0];
   const keyDir = sort?.key === "__key" ? sort.direction : undefined;
   const deltaDir = sort?.key === "__delta" ? sort.direction : undefined;
-  return <div className="param-scroll"><table className="param-sheet" data-param-table={group.id}>
-    <thead><tr>
-      <th scope="col" aria-sort={ariaSort(keyDir)} data-sort-key="__key">
+  return <div className="param-scroll"><Table className="param-sheet" data-param-table={group.id}>
+    <TableHeader><TableRow>
+      <TableHead scope="col" aria-sort={ariaSort(keyDir)} data-sort-key="__key">
         <SortButton direction={keyDir} data-param-sort={`${group.id}:__key`} onClick={() => toggle("__key")}>{heading}</SortButton>
-      </th>
+      </TableHead>
       {schema.columns.map(column => {
         const item = first.items.find(cell => cell.column === column);
         const symbol = item.symbol_latex.replace("," + first[schema.key] + "}", ",i}").replace("{" + first[schema.key] + "}", "{i}");
         const dir = sort?.key === column ? sort.direction : undefined;
-        return <th key={column} scope="col" aria-sort={ariaSort(dir)} data-sort-key={column}>
+        return <TableHead key={column} scope="col" aria-sort={ariaSort(dir)} data-sort-key={column}>
           <SortButton direction={dir} data-param-sort={`${group.id}:${column}`} onClick={() => toggle(column)}>
             {item.label.slice(first.label.length).trim()} <LatexSymbol latex={symbol}/>
           </SortButton>
-        </th>;
+        </TableHead>;
       })}
-      <th scope="col" aria-sort={ariaSort(deltaDir)} data-sort-key="__delta">
+      <TableHead scope="col" aria-sort={ariaSort(deltaDir)} data-sort-key="__delta">
         <SortButton direction={deltaDir} data-param-sort={`${group.id}:__delta`} onClick={() => toggle("__delta")}>{difference}</SortButton>
-      </th>
-    </tr></thead>
-    <tbody>{rows.map(row => {
+      </TableHead>
+    </TableRow></TableHeader>
+    <TableBody>{rows.map(row => {
       const changed = row.items.filter(item => item.changed);
       const target = row.items.find(item => ids.has(item.id));
-      return <tr key={row[schema.key]} data-changed={!!changed.length}>
-        <th scope="row" {...focusEvents(target, controller)}>{row.label}</th>
-        {row.items.map(item => <td key={item.id} data-changed={item.changed} {...focusEvents(item, controller)}>
-          <Quantity {...{item, controller}}/></td>)}
-        <td {...focusEvents(target, controller)}>{changed.length ? changed.map(item =>
+      return <TableRow key={row[schema.key]} data-changed={!!changed.length}>
+        <TableHead scope="row" {...focusEvents(target, controller)}>{row.label}</TableHead>
+        {row.items.map(item => <TableCell key={item.id} data-changed={item.changed} {...focusEvents(item, controller)}>
+          <Quantity {...{item, controller}}/></TableCell>)}
+        <TableCell {...focusEvents(target, controller)}>{changed.length ? changed.map(item =>
           <div key={item.id}>{changed.length > 1 && item.label.slice(row.label.length)}
-            <Difference {...{item, controller}}/></div>) : <AppTooltip text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></AppTooltip>}</td>
-      </tr>;
-    })}</tbody>
-  </table></div>;
+            <Difference {...{item, controller}}/></div>) : <AppTooltip text={controller.baseline}><Check className="wb-default" size={14} aria-label={controller.baseline}/></AppTooltip>}</TableCell>
+      </TableRow>;
+    })}</TableBody>
+  </Table></div>;
 }
 
 /** Edit original catalog paths while grouping rows by engineering category. @param {object} props */

@@ -1,5 +1,6 @@
 import React, {useMemo, useState} from "react";
 import {Check, Gauge} from "lucide-react";
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/design-system/index.js";
 import {ariaSort, nextSingleSort, SortButton, sortRows} from "./TableSort";
 import {formatValue, measure, records} from "./values";
 import {MathSymbol} from "./MathSymbol";
@@ -96,26 +97,26 @@ export function TraceDetail({trace, expression, error, pending, formatText = dis
     {!pending && !error && !trace && <p className="wf-muted">暂无该节点的计算记录</p>}
     {outputs.length > 0 && <div className="trace-output-grid">{outputs.map((item, i) =>
       <div key={i}><span>{formatText(item.label || item.name)}</span><b>{formatText(measure(item))}</b></div>)}</div>}
-    {symbols.length > 0 && <table className="iteration-table"><thead><tr>{symbolCols.map(([key, label]) => {
+    {symbols.length > 0 && <Table className="iteration-table"><TableHeader><TableRow>{symbolCols.map(([key, label]) => {
       const dir = symbolSort?.key === key ? symbolSort.direction : undefined;
-      return <th key={key} scope="col" aria-sort={ariaSort(dir)}>
+      return <TableHead key={key} scope="col" aria-sort={ariaSort(dir)}>
         <SortButton direction={dir} onClick={() => setSymbolSort(prev => nextSingleSort(prev, key))}>{label}</SortButton>
-      </th>;
-    })}</tr></thead>
-      <tbody>{sortedSymbols.map((s, i) => <tr key={i}><td><MathSymbol text={s.symbol || s.key || s.name}/></td>
-        <td>{formatText(s.description || s.meaning || s.label || s.value || s.name)}</td><td>{formatText(s.unit || "—")}</td></tr>)}</tbody></table>}
+      </TableHead>;
+    })}</TableRow></TableHeader>
+      <TableBody>{sortedSymbols.map((s, i) => <TableRow key={i}><TableCell><MathSymbol text={s.symbol || s.key || s.name}/></TableCell>
+        <TableCell>{formatText(s.description || s.meaning || s.label || s.value || s.name)}</TableCell><TableCell>{formatText(s.unit || "—")}</TableCell></TableRow>)}</TableBody></Table>}
     {trace?.substitutions?.length > 0 && <div className="wf-substitutions"><b>数值代入</b>
       {records(trace.substitutions).map((item, i) => <span key={i}><MathSymbol text={item.name || item.symbol || item.label}/>
         {(item.name || item.symbol || item.label) && " = "}{formatText(measure(item))}</span>)}</div>}
-    {steps.length > 0 && <table className="iteration-table"><thead><tr>{stepCols.map(([key, label]) => {
+    {steps.length > 0 && <Table className="iteration-table"><TableHeader><TableRow>{stepCols.map(([key, label]) => {
       const dir = stepSort?.key === key ? stepSort.direction : undefined;
-      return <th key={key} scope="col" aria-sort={ariaSort(dir)}>
+      return <TableHead key={key} scope="col" aria-sort={ariaSort(dir)}>
         <SortButton direction={dir} onClick={() => setStepSort(prev => nextSingleSort(prev, key))}>{label}</SortButton>
-      </th>;
-    })}</tr></thead>
-      <tbody>{sortedSteps.map((row, i) => <tr key={i}><td>{row.iteration ?? row.round ?? row._index}</td>
-        <td>{formatValue(row.h_air, 3)}</td><td>{formatValue(row.h_rad, 3)}</td>
-        <td>{formatValue(row.delta_r ?? row.residual_w ?? row.residual, 6)}</td>
-        <td>{(row.accepted ?? row.converged) ? <Check size={14}/> : "迭代"}</td></tr>)}</tbody></table>}
+      </TableHead>;
+    })}</TableRow></TableHeader>
+      <TableBody>{sortedSteps.map((row, i) => <TableRow key={i}><TableCell>{row.iteration ?? row.round ?? row._index}</TableCell>
+        <TableCell>{formatValue(row.h_air, 3)}</TableCell><TableCell>{formatValue(row.h_rad, 3)}</TableCell>
+        <TableCell>{formatValue(row.delta_r ?? row.residual_w ?? row.residual, 6)}</TableCell>
+        <TableCell>{(row.accepted ?? row.converged) ? <Check size={14}/> : "迭代"}</TableCell></TableRow>)}</TableBody></Table>}
   </div>;
 }

@@ -1,4 +1,5 @@
 /** Shared view metadata and typed paths for the scenario workspace. */
+import {formatDiagnosticSummary} from "./workflow/values.js";
 
 export const METHODS = {
   overview: {label: "批次总览", title: "稳态热载荷", summary: "当前工况、舱段结果和批次报告"},
@@ -30,14 +31,20 @@ export const STORAGE_KEY = "temperature-load-project-v1";
  * @param {AbortSignal} [signal]
  * @returns {Promise<object|Blob>}
  */
-export async function request(path, body, download = false, signal) {
-  const response = await fetch(path, body === undefined ? {signal} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal,
-  });
+export async function request(path, body, download = false, signal, methodOverride) {
+  const method = methodOverride || (body === undefined ? "GET" : "POST");
+  const init = body === undefined
+    ? {method, signal}
+    : {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal};
+  const response = await fetch(path, init);
   if (!response.ok) {
     const payload = response.headers.get("content-type")?.includes("json")
       ? await response.json() : {error: await response.text()};
-    const error = new Error(payload.error || payload.errors?.join(" / ") || ("HTTP " + response.status));
+    const message = (typeof payload.error === "string" && payload.error.trim())
+      || formatDiagnosticSummary(payload.errors)
+      || formatDiagnosticSummary(payload.diagnostics)
+      || ("HTTP " + response.status);
+    const error = new Error(message);
     Object.assign(error, {status: response.status, nodeId: payload.node_id, errors: payload.errors,
       scenarioId: payload.scenario_id, port: payload.port});
     throw error;

@@ -44,7 +44,7 @@ function HoverCardContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "z-[2800] rounded-[8px] bg-white border border-[#cfe0e1] text-[#192c33] shadow-[var(--ds-shadow-float)] w-80 origin-(--radix-hover-card-content-transform-origin) p-3 outline-hidden data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:pointer-events-none data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
+          "z-[var(--wb-z-hover)] w-80 origin-(--radix-hover-card-content-transform-origin) rounded-[var(--wb-radius-popover)] border border-[var(--wb-border-popover)] bg-[var(--wb-bg-elevated)] p-3 text-[var(--wb-ink-primary)] shadow-[var(--wb-shadow-popover)] outline-hidden data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:pointer-events-none data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
           className
         )}
         {...props}

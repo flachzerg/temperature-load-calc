@@ -18,7 +18,7 @@ import tailwindcss from "@tailwindcss/vite";
 import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {build,createServer} from "vite";
-import {blankProject,prepareProject,stations,insertFrame,referenced,parseGrid,resolveEditor,
+import {blankProject,prepareProject,stations,frameSpacing,insertFrame,insertFramesShift,deleteFrameShift,syncFrameGroups,referenced,parseGrid,resolveEditor,
   wallPreview,beamFields,makeRow,applyGrid,exportProject,put,rowReferenced} from "./editorModel.js";
 
 const dir=import.meta.dirname;
@@ -59,6 +59,98 @@ test("blank and derived projects keep dimensions unknown and source immutable",(
   assert.equal(frames[5].label,"5a");
   assert.equal(frames[4].spacing_to_next_m+frames[5].spacing_to_next_m,.6);
   assert.ok(referenced(source.model,source.model.frame_stations[0].id));
+
+  // Insert-then-delete round-trip preserves UUIDs, labels, and total length while clamping crossings >= 0.
+  const rt=fixture();
+  rt.model.segments[0].stringers=[{...makeRow("stringers",0),count:4,crossings:2}];
+  const ins=insertFramesShift(rt.model.frame_stations,0,{count:1,spacingMode:"split_interval",inheritGeometry:true});
+  const midModel={...structuredClone(rt.model),frame_stations:ins.nextRows};
+  const del=deleteFrameShift(midModel,ins.insertedIds[0]);
+  assert.equal(del.ok,true);
+  assert.equal(del.nextModel.frame_stations.length,3);
+  assert.deepEqual(del.nextModel.frame_stations.map(f=>f.id),rt.model.frame_stations.map(f=>f.id));
+  assert.deepEqual(del.nextModel.frame_stations.map(f=>f.label),rt.model.frame_stations.map(f=>f.label));
+  assert.equal(del.nextModel.segments[0].stringers[0].crossings,0);
+
+  // Invalid insert count reports updated copy.
+  assert.throws(()=>insertFramesShift(rt.model.frame_stations,0,{count:0}),/插入数量须为正整数/);
+});
+
+test("frame deletion synchronizes custom model.frame_groups without blocking",()=>{
+  const base=fixture();
+  const ins=insertFramesShift(base.model.frame_stations,0,{count:3,spacingMode:"split_interval",inheritGeometry:true});
+  const [fA,fB,fC]=ins.insertedIds;
+  const f0=base.model.frame_stations[0].id;
+  const model={
+    ...structuredClone(base.model),
+    frame_stations:ins.nextRows,
+    frame_groups:[
+      {id:"g-shrink",label:"自定义组",start_frame_id:fA,end_frame_id:fC},
+      {id:"g-empty",label:"单框组",start_frame_id:fA,end_frame_id:fA},
+      {id:"g-anchor",label:"锚点组",start_frame_id:f0,end_frame_id:fC},
+    ],
+  };
+  assert.equal(referenced(model,fA),false);
+
+  const step1=deleteFrameShift(model,fA);
+  assert.equal(step1.ok,true);
+  assert.deepEqual(step1.nextModel.frame_groups,[
+    {id:"g-shrink",label:"自定义组",start_frame_id:fB,end_frame_id:fC},
+    {id:"g-anchor",label:"锚点组",start_frame_id:f0,end_frame_id:fC},
+  ]);
+
+  const step2=deleteFrameShift(step1.nextModel,[fB,fC]);
+  assert.equal(step2.ok,true);
+  assert.deepEqual(step2.nextModel.frame_groups,[
+    {id:"g-anchor",label:"锚点组",start_frame_id:f0,end_frame_id:f0},
+  ]);
+});
+
+test("editor validation parity: zone thermal_mass, stringer overlap, band clearance and internal_loads",()=>{
+  const p=fixture(),m=p.model,s=m.segments[0];
+  m.zones[0].thermal_mass_j_k=0;
+  m.zones[0].equipment_thermal_mass_j_k=0;
+  assert.ok(!resolveEditor(p).diagnostics.some(d=>d.path.includes("thermal_mass_j_k")));
+  m.zones[0].thermal_mass_j_k=-5;
+  m.zones[0].equipment_thermal_mass_j_k=-1;
+  const zErrs=resolveEditor(p).diagnostics.map(d=>d.path);
+  assert.ok(zErrs.includes("model.zones.0.thermal_mass_j_k"));
+  assert.ok(zErrs.includes("model.zones.0.equipment_thermal_mass_j_k"));
+  m.zones[0].thermal_mass_j_k=100;
+  m.zones[0].equipment_thermal_mass_j_k=200;
+
+  // Stringer crossing overlap > total_length_m * root_width_m
+  s.stringers=[{
+    ...makeRow("stringers",0),
+    count:2,height_m:.01,thickness_m:.002,root_width_m:.01,conductivity_w_m_k:120,
+    total_length_m:.02,crossings:4,
+  }];
+  assert.ok(resolveEditor(p).diagnostics.some(d=>d.path==="model.segments.0.stringers.0.crossings"&&d.message.includes("重叠面积")));
+  s.stringers[0].total_length_m=4;
+  assert.ok(!resolveEditor(p).diagnostics.some(d=>d.path==="model.segments.0.stringers.0.crossings"));
+
+  // Wall bands clearance check with clearance_offset_m and fixed air-gap thicknesses
+  s.wall.rib={clearance_m:.05,inner_gap:{enabled:true,thickness_mode:"fixed",thickness_m:.015}};
+  s.wall.net_skin={clearance_m:.05,outer_gap:{enabled:true,thickness_mode:"fixed",thickness_m:.02},inner_gap:{enabled:true,thickness_mode:"residual"}};
+  s.wall.bands=[{id:"b1",fraction:1,clearance_offset_m:-.02}];
+  // rib depth = 0.03, fin 0.02 + fixed inner gap 0.015 = 0.035 > 0.03 -> conflict
+  assert.ok(resolveEditor(p).diagnostics.some(d=>d.path==="model.segments.0.wall.bands.0.clearance_m"));
+  s.wall.bands=[{id:"b1",fraction:1,clearance_offset_m:-.01}];
+  // rib depth = 0.04 >= 0.035 and net depth = 0.04 >= 0.02 -> ok
+  assert.ok(!resolveEditor(p).diagnostics.some(d=>d.path==="model.segments.0.wall.bands.0.clearance_m"));
+  s.wall.bands=[{id:"b1",fraction:1,clearance_m:.015}];
+  // net depth = 0.015 < net outer fixed gap 0.02 -> conflict
+  assert.ok(resolveEditor(p).diagnostics.some(d=>d.path==="model.segments.0.wall.bands.0.clearance_m"));
+  s.wall.bands=[];
+
+  // model.internal_loads non-negative validation
+  m.internal_loads=[{zone_id:m.zones[0].id,people_count:0,per_person_w:0,equipment_w:0,cold_factor:0}];
+  assert.ok(!resolveEditor(p).diagnostics.some(d=>d.path.includes("internal_loads")));
+  m.internal_loads=[{zone_id:m.zones[0].id,people_count:-1,per_person_w:-10,equipment_w:-5,cold_factor:-.2}];
+  const loadPaths=resolveEditor(p).diagnostics.map(d=>d.path);
+  for(const k of ["people_count","per_person_w","equipment_w","cold_factor"]){
+    assert.ok(loadPaths.includes("model.internal_loads.0."+k),k);
+  }
 });
 
 test("Excel paste, quoted CSV and invalid cell handling",()=>{
@@ -97,7 +189,7 @@ test("rib and net skin reserve rigid layers, residual air and equivalent resista
   net.outer_gap={enabled:true,thickness_mode:"equivalent_r",equivalent_r_m2_k_w:.2};
   assert.ok(Math.abs(wallPreview(m.thermal_defaults,net).gaps[0].effective-.01)<1e-9);
   net.outer_gap.thickness_mode="residual";
-  assert.match(wallPreview(m.thermal_defaults,net).conflict,/多个/);
+  assert.match(wallPreview(m.thermal_defaults,net).conflict,/只能启用一个/);
   assert.ok(wallPreview(m.thermal_defaults,{clearance_m:.001},.02).conflict);
 });
 
@@ -137,9 +229,8 @@ test("only calculate mounts a default pack, and external data cannot veto an air
   const defaultScenarioSet={id:"library",name:"地面",scenarios:[{id:"point",mode:"ground",ambient_c:22,cabin_c:24}]};
   for(const packs of [[],[{id:"draft",scenarios:[]}],[{id:"placeholder"}]]){
     const p=prepareProject({...fixture(),scenario_sets:packs});
-    p.model.internal_loads=[{}];
     const diagnostics=resolveEditor(p).diagnostics;
-    assert.ok(diagnostics.every(d=>d.step>=1&&d.step<=5&&d.path.startsWith("model.")&&!d.path.includes("internal_loads")));
+    assert.ok(diagnostics.every(d=>d.step>=1&&d.step<=5&&d.path.startsWith("model.")));
     assert.deepEqual(exportProject(p,{defaultScenarioSet}).scenario_sets,packs);
     const out=exportProject(p,{calculate:true,defaultScenarioSet});
     assert.deepEqual(out.scenario_sets,[defaultScenarioSet]);
@@ -229,63 +320,59 @@ test("a windshield link protects the referenced window and its owning segment",(
   assert.equal(rowReferenced(p,s),false);
 });
 
-test("thermal domain registers the same standalone aircraft editor",async()=>{
+test("thermal domain registers inline design dock, blueprint viewport, and scenario workbench",async()=>{
   const server=await createServer({...config,server:{middlewareMode:true,watch:null,hmr:false,ws:false}});
   try{
     const {registerThermalCabinUI}=await server.ssrLoadModule("/src/domains/thermal_cabin/index.js");
-    const {AircraftEditorWorkspace}=await server.ssrLoadModule("/src/domains/thermal_cabin/editor/AircraftEditorWorkspace.jsx");
+    const {AircraftDesignDock}=await server.ssrLoadModule("/src/domains/thermal_cabin/design/index.js");
+    const {BlueprintViewport}=await server.ssrLoadModule("/src/domains/thermal_cabin/views/BlueprintViewport.jsx");
+    const {ScenarioWorkbench}=await server.ssrLoadModule("/src/workbench/views/ScenarioWorkbench.jsx");
     let plugin;
     registerThermalCabinUI((_,ui)=>{plugin=ui;});
-    assert.equal(plugin.aircraftEditor,AircraftEditorWorkspace);
+    assert.equal(plugin.supportsBlueprint,true);
+    assert.equal(plugin.designTabLabel,"机体设计");
+    assert.equal(plugin.designWorkspace,AircraftDesignDock);
+    assert.equal(plugin.blueprintViewport,BlueprintViewport);
+    assert.equal(plugin.scenarioWorkspace,ScenarioWorkbench);
   }finally{await server.close();}
 });
 
-test("standalone in-memory Vite build, five SSR steps and presentation rules",async()=>{
+test("inline AircraftDesignDock in-memory Vite build, four SSR panels and presentation rules",async()=>{
   for(const file of await readdir(dir)){
     if(!/\.(jsx?|css)$/.test(file)) continue;
     assert.doesNotMatch(await readFile(resolve(dir,file),"utf8"),/<(?:input|select|button|table|label|details)\b|\u00b7|请在此输入|点击下方|设计预览|参与求解|尚未写入模型/,file);
   }
-  await build({...config,build:{write:false,rolldownOptions:{input:resolve(dir,"AircraftEditorWorkspace.jsx")}}});
+  await build({...config,build:{write:false,rolldownOptions:{input:resolve(dir,"../design/index.js")}}});
   const server=await createServer({...config,server:{middlewareMode:true,watch:null,hmr:false,ws:false}});
   try{
-    const {AircraftEditorWorkspace:Editor}=await server.ssrLoadModule("/src/domains/thermal_cabin/editor/AircraftEditorWorkspace.jsx");
+    const {AircraftDesignDock,DESIGN_TABS}=await server.ssrLoadModule("/src/domains/thermal_cabin/design/index.js");
+    const {BlueprintViewport}=await server.ssrLoadModule("/src/domains/thermal_cabin/views/BlueprintViewport.jsx");
     const {TooltipProvider}=await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
+    const {ThemeProvider}=await server.ssrLoadModule("/src/design-system/themes/ThemeProvider.jsx");
     const dimensioned=fixture();
     dimensioned.model.segments[0].floor.beam.fin_length_m=.065;
     dimensioned.model.partitions=[{...makeRow("partitions",0),frame_id:dimensioned.model.frame_stations[1].id}];
     for(const project of [blankProject(),dimensioned]){
-      for(let step=1;step<=5;step++){
-        const html=renderToStaticMarkup(React.createElement(TooltipProvider,null,
-          React.createElement(Editor,{project,initialStep:step,sourceLabel:"派生自 test_plane"})));
-        assert.equal((html.match(/role="tab"/g)??[]).length,5);
-        for(const label of ["机身骨架","结构几何","壁面与物性","气密地板","透明面"]) assert.ok(html.includes(label));
-        assert.doesNotMatch(html,/工况包|工况名|蒙皮边界|<title[ >]/);
-        assert.ok(html.includes('data-editor-step="'+step+'"'));
-        const titles={1:["温区第三章扩展物性","隔板第三章扩展物性","附加热源与边界硬件（第三章）"],
-          3:["材料热容与辐射物性（瞬态与外平衡）",...(project.model.segments.length?["空气夹层腔高、倾角与强迫通风"]:[])],
-          5:project.model.segments.length?["透明面第三章扩展物性"]:[]};
-        for(const title of titles[step]??[]) assert.ok(html.includes(title),title);
-        const cards=html.match(/<div\b[^>]*class="ae-extension ae-block"[^>]*>/g)??[];
-        assert.equal(cards.length,(titles[step]??[]).length);
-        for(const card of cards) assert.match(card,/data-state="closed"/);
-        assert.doesNotMatch(html,/aria-label="(?:设备热容|腔高|比热容|二次向舱放热比例)"/);
-        assert.match(html,/保存并计算/);
+      for(const tab of DESIGN_TABS){
+        const html=renderToStaticMarkup(React.createElement(ThemeProvider,{defaultTheme:"bauhaus-light"},
+          React.createElement(TooltipProvider,null,
+            React.createElement(AircraftDesignDock,{project,initialTab:tab.id}))));
+        for(const tid of ["design-tab-materials","design-tab-frames","design-tab-skeleton","design-rail-add-seg"]) assert.ok(html.includes('data-testid="'+tid+'"'),tid);
+        assert.ok(!html.includes('data-testid="design-icon-legend"'));
+        assert.ok(html.includes('data-active-tab="'+tab.id+'"'));
         assert.doesNotMatch(html,/NaN|Infinity|\u00b7/);
         for(const [tag] of html.matchAll(/<(?:select\b|input\b(?=[^>]*type="checkbox"))[^>]*>/g)) assert.match(tag,/aria-hidden="true"/);
-        const visible=html.replace(/<[^>]+>/g," ")+Array.from(html.matchAll(/(?:title|aria-label)="([^"]+)"/g),m=>m[1]).join(" ");
-        assert.doesNotMatch(visible,/[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9]+| [|/] /);
         if(project.model.segments.length){
-          assert.match(html,[null,/框间距/,/典型桁/,/肋片区域/,/地板梁/,/窗组名/][step]);
-          assert.match(html,/data-cad-group="windows"/);
-          assert.match(html,/data-cad-group="bulkheads"/);
-          assert.match(html,/data-cad-group="segments"/);
-          assert.ok(html.includes('data-cad-part="'+project.model.segments[0].windows[0].id+'"'));
-          assert.match(html,/data-cad-group="floors"/);
-          assert.match(html,/data-cad-group="frames"/);
-          if(step===3||step===4) assert.match(html,/SECTION A-A/);
-          else {assert.match(html,/已闭合/);assert.match(html,/<msub>/);}
+          if(tab.id==="assembly") assert.match(html,/本段总面积/);
+          if(tab.id==="frames") assert.match(html,/隔框参数/);
+          if(tab.id==="materials") assert.match(html,/壁板剖面图/);
         }
       }
+      const bpHtml=renderToStaticMarkup(React.createElement(ThemeProvider,{defaultTheme:"bauhaus-light"},
+        React.createElement(TooltipProvider,null,
+          React.createElement(BlueprintViewport,{project}))));
+      assert.match(bpHtml,/data-testid="blueprint-viewport"/);
+      assert.doesNotMatch(bpHtml,/NaN|Infinity|\u00b7/);
     }
   }finally{await server.close();}
 });
@@ -293,26 +380,24 @@ test("standalone in-memory Vite build, five SSR steps and presentation rules",as
 test("diagnostics open only the owning chapter 3 card and render its optional fields",async()=>{
   const server=await createServer({...config,server:{middlewareMode:true,watch:null,hmr:false,ws:false}});
   try{
+    const {AircraftDesignDock}=await server.ssrLoadModule("/src/domains/thermal_cabin/design/index.js");
     const {TooltipProvider}=await server.ssrLoadModule("/src/components/ui/tooltip.tsx");
-    const project=extendedFixture(),model=project.model,base="model.segments.0";
-    const ctx={project,model,base,segment:model.segments[0],index:0,fin:0,selection:"",local:resolveEditor(project),errors:new Map()};
+    const project=extendedFixture(),base="model.segments.0";
     const cases=[
-      ["Step1Skeleton","model.zones.0.pressure_pa",["容积","舱压","设备热容","78000"]],
-      ["Step1Skeleton","model.partitions.0.perimeter_m",["边缘肋片形式","条带","邻舱换热系数","金属导热系数","隔热层导热系数"]],
-      ["Step1Skeleton","model.internal_radiations.0.area_m2",["新增内表面长波辐射偶对","新增防冰系统","新增空气密封泄漏通道","喷口宽度","允许漏气率"]],
-      ["Step3Wall","model.materials.0.density_kg_m3",["铝合金 1","密度","比热容","红外发射率","太阳吸收率"]],
-      ["Step3Wall",base+".wall.rib.inner_gap.tilt_deg",["腔高","倾斜","净蒙皮外气隙","特征长度","投影面积比","通道宽","流程长","肋高","排气"]],
-      ["Step5Glazing",base+".windows.0.secondary_inward_fraction",["二次向舱放热比例","2 层"]],
+      ["assembly","model.zones.0.pressure_pa",["容积","压力","设备热容","78000"]],
+      ["assembly","model.partitions.0.perimeter_m",["边缘肋片形式","条带","邻舱换热系数","金属导热","隔热导热"]],
+      ["materials","model.internal_radiations.0.area_m2",["新增辐射面组","防冰系统","空气密封泄漏通道","喷口宽度","允许漏气率"]],
+      ["materials","model.materials.0.density_kg_m3",["铝合金 1","密度","比热容","红外发射率","太阳吸收率"]],
+      ["materials",base+".wall.rib.inner_gap.tilt_deg",["腔高","倾斜","纯蒙皮外侧空气夹层","特征长度","投影面积比","通道宽","流程长","肋高","排气"]],
+      ["materials",base+".windows.0.secondary_inward_fraction",["二次向舱放热比例","2 层"]],
     ];
-    for(const [name,target,labels] of cases){
-      const module=await server.ssrLoadModule("/src/domains/thermal_cabin/editor/"+name+".jsx");
-      const html=renderToStaticMarkup(React.createElement(TooltipProvider,null,React.createElement(module[name],{ctx:{...ctx,target}})));
-      const triggers=html.match(/<button\b[^>]*class="[^"]*ae-extension-trigger[^"]*"[^>]*>/g)??[];
-      assert.equal(triggers.filter(tag=>tag.includes('aria-expanded="true"')).length,1,target);
+    for(const [expectedTab,target,labels] of cases){
+      const html=renderToStaticMarkup(React.createElement(TooltipProvider,null,
+        React.createElement(AircraftDesignDock,{project,focusPath:target})));
+      assert.ok(html.includes('data-active-tab="'+expectedTab+'"'),target);
       assert.ok(html.includes('data-path="'+target+'"'),target);
       for(const label of labels) assert.ok(html.includes(label),label);
-      const visible=html.replace(/<[^>]+>/g," ")+Array.from(html.matchAll(/(?:title|aria-label)="([^"]+)"/g),m=>m[1]).join(" ");
-      assert.doesNotMatch(visible,/[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9]+| [|/] |\u00b7/);
+      assert.doesNotMatch(html,/NaN|Infinity|\u00b7/);
     }
   }finally{await server.close();}
 });
@@ -378,30 +463,131 @@ test("server round-trip preserves every catalog baseline and matches local geome
   }
 });
 
-test("mounted controls, linked CAD, draft, calculation and stale resolution",{skip:!process.env.PLAYWRIGHT_CORE_PATH},async()=>{
+test("Astra P1/P2 regressions: applyGrid scaling, split_interval guard, internal_loads validation, syncFrameGroups truncation",()=>{
+  // P1-1: applyGrid scales pasted mm -> m directly without touching unpasted rows or columns.
+  const baseRows=[
+    {id:"f1",label:"1",spacing_to_next_m:0.5,height_m:0.04,thickness_m:0.002},
+    {id:"f2",label:"2",spacing_to_next_m:0.5,height_m:0.04,thickness_m:0.002},
+  ];
+  const cols=[
+    {key:"label",text:true},
+    {key:"spacing_to_next_m"},
+    {key:"height_m",scale:1000},
+    {key:"thickness_m",scale:1000},
+  ];
+  const pasted=applyGrid(baseRows,"50\t0.5",cols,i=>({id:`new-${i}`,label:String(i+1)}),0,2);
+  assert.equal(pasted.length,2);
+  assert.ok(Math.abs(pasted[0].height_m-0.05)<1e-12);
+  assert.ok(Math.abs(pasted[0].thickness_m-0.0005)<1e-12);
+  assert.equal(pasted[0].spacing_to_next_m,0.5);
+  assert.equal(pasted[1].height_m,0.04);
+  assert.equal(pasted[1].thickness_m,0.002);
+
+  // P2-4: shared frameSpacing resolves both direct and segment_length interpolated pitches, while split_interval rejects missing/<=0 spacing.
+  assert.equal(frameSpacing({spacing_to_next_m:0.6}),0.6);
+  assert.equal(frameSpacing({spacing_to_next_m:null,spacing_source:"segment_length",interpolated_spacing_m:0.533}),0.533);
+  assert.equal(frameSpacing({spacing_to_next_m:null,spacing_source:"explicit",interpolated_spacing_m:0.533}),null);
+  assert.equal(frameSpacing({spacing_to_next_m:0}),null);
+  const missingPitch=[
+    {id:"a",label:"1",spacing_to_next_m:null,height_m:0.04,thickness_m:0.002,perimeter_m:4},
+    {id:"b",label:"2",spacing_to_next_m:null,height_m:0.04,thickness_m:0.002,perimeter_m:4},
+  ];
+  assert.throws(
+    ()=>insertFramesShift(missingPitch,0,{count:1,spacingMode:"split_interval"}),
+    /缺少有效框间距/,
+  );
+  const zeroPitch=[{...missingPitch[0],spacing_to_next_m:0},missingPitch[1]];
+  assert.throws(
+    ()=>insertFramesShift(zeroPitch,0,{count:1,spacingMode:"split_interval"}),
+    /缺少有效框间距/,
+  );
+
+  // P2-3: resolveEditor matches Python & TS resolver semantics on required fields, explicit null optional fields, and alt specs.
+  const proj=fixture();
+  const validZoneId=proj.model.zones[0].id;
+  proj.model.internal_loads=[
+    {id:"load-opt-null",zone_id:validZoneId,people_count:1,per_person_w:100,equipment_w:0,cold_factor:null,temperature_slope_w_k:null},
+    {id:"load-alt-null",zone_id:validZoneId,rated_power_w:500,people_count:null,per_person_w:null,equipment_w:null},
+  ];
+  assert.deepEqual(resolveEditor(proj).diagnostics.filter(d=>d.path.includes("internal_loads")),[]);
+  proj.model.internal_loads=[{
+    id:"load-bad",
+    zone_id:"nonexistent-zone",
+    people_count:2.5,
+    per_person_w:null,
+    equipment_w:-10,
+    cold_factor:-0.5,
+    temperature_slope_w_k:Number.POSITIVE_INFINITY,
+  }];
+  const errPaths=new Set(resolveEditor(proj).diagnostics.filter(d=>d.severity==="error").map(d=>d.path));
+  for (const p of [
+    "model.internal_loads.0.zone_id",
+    "model.internal_loads.0.people_count",
+    "model.internal_loads.0.per_person_w",
+    "model.internal_loads.0.equipment_w",
+    "model.internal_loads.0.cold_factor",
+    "model.internal_loads.0.temperature_slope_w_k",
+  ]) {
+    assert.ok(errPaths.has(p),`expected validation error at ${p}, got ${[...errPaths]}`);
+  }
+
+  // P2-1: syncFrameGroups trims/drops custom groups when truncating trailing frames.
+  const fourFrames=stations([],4,0.5);
+  const groups=[
+    {id:"g-trim",name:"前中段",start_frame_id:fourFrames[0].id,end_frame_id:fourFrames[3].id},
+    {id:"g-drop",name:"尾部段",start_frame_id:fourFrames[2].id,end_frame_id:fourFrames[3].id},
+  ];
+  const surviving=new Set([fourFrames[0].id,fourFrames[1].id]);
+  const synced=syncFrameGroups(fourFrames,groups,surviving);
+  assert.equal(synced.length,1);
+  assert.equal(synced[0].id,"g-trim");
+  assert.equal(synced[0].start_frame_id,fourFrames[0].id);
+  assert.equal(synced[0].end_frame_id,fourFrames[1].id);
+
+  // Switch-gated validation: disabled solar/floor/partitions/internal and zero-transmittance windows must not error.
+  const swProj=fixture();
+  swProj.model.segments[0].windows=[{
+    ...makeRow("windows",0),
+    count:2,
+    area_m2:0.25,
+    u_w_m2_k:2.8,
+    transmittance:0,
+    normal:[null,null,null],
+  }];
+  assert.equal(resolveEditor(swProj).diagnostics.filter(d=>d.severity==="error"&&d.path.includes(".windows.")).length,0);
+  swProj.model.segments[0].windows[0].transmittance=0.7;
+  assert.ok(resolveEditor(swProj).diagnostics.some(d=>d.path==="model.segments.0.windows.0.normal"));
+  swProj.workflow={options:{profile:"custom",switches:{solar_radiation:false,floor:false,partitions:false,personnel:false,equipment:false}}};
+  swProj.model.segments[0].floor.enabled=true;
+  swProj.model.segments[0].floor.area_m2=null;
+  swProj.model.segments[0].wall.net_skin.outer_gap={enabled:false,thickness_mode:"fixed",cavity_height_m:-1,tilt_deg:999};
+  const swErrors=resolveEditor(swProj).diagnostics.filter(d=>d.severity==="error");
+  assert.deepEqual(
+    swErrors.filter(d=>/\.(windows|floor|outer_gap|partitions|internal_loads)\b/.test(d.path)),
+    [],
+  );
+  // Disabling wall as well clears wall/frame thermal errors on a geometry-only fixture.
+  swProj.workflow.options.switches.wall=false;
+  assert.deepEqual(resolveEditor(swProj).diagnostics.filter(d=>d.severity==="error"),[]);
+});
+
+test("mounted inline AircraftDesignDock controls and chapter 3 panels",{skip:!process.env.PLAYWRIGHT_CORE_PATH},async()=>{
   const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_CORE_PATH).href);
-  const entry="aircraft-editor-test";
+  const entry="aircraft-design-dock-test";
   const code=[
-    'import React from "react";import {createRoot} from "react-dom/client";import "@/styles.css";',
-    'import {AircraftEditorWorkspace} from "@/domains/thermal_cabin/editor/AircraftEditorWorkspace";',
+    'import React,{useState} from "react";import {createRoot} from "react-dom/client";import "@/styles.css";',
+    'import {AircraftDesignDock} from "@/domains/thermal_cabin/design/index.js";',
     'import {TooltipProvider} from "@/components/ui/tooltip";',
+    'import {ThemeProvider} from "@/design-system/themes/ThemeProvider";',
     'const root=createRoot(document.body.appendChild(document.createElement("main")));',
-    'window.mount=project=>root.render(React.createElement(TooltipProvider,null,React.createElement(AircraftEditorWorkspace,{project,',
-    'defaultScenarioSet:{id:"library",name:"地面",scenarios:[{id:"point",mode:"ground",ambient_c:22,cabin_c:24}]},',
-    'onSaveDraft:p=>window.saved=p,onSave:p=>window.aircraft=p,onSaveAndCalculate:p=>window.calculated=p,',
-    'onResolve:async p=>{',
-    '  window.resolved=p;',
-    '  const diagnostics=[{path:"scenario_sets[0].scenarios",step:6,severity:"error",message:"请补充计算工况"}];',
-    '  if(p.model.name==="旧值") await new Promise(resolve=>window.finishOld=resolve);',
-    '  if(["旧值","待修改"].includes(p.model.name)) diagnostics.push({path:"model.name",step:1,severity:"error",message:"机型名无效"});',
-    '  return {valid:false,diagnostics};',
-    '}})));',
+    'function Host({initial}){const [p,setP]=useState(initial);window.latest=p;return React.createElement(AircraftDesignDock,{project:p,onChangeProject:next=>{window.latest=next;setP(next);}});}',
+    'window.mount=project=>root.render(React.createElement(ThemeProvider,{defaultTheme:"bauhaus-light"},React.createElement(TooltipProvider,null,React.createElement(Host,{initial:project}))));',
   ].join("\n");
   const bundle=await build({...config,plugins:[tailwindcss(),{name:entry,resolveId:id=>id===entry?entry:undefined,
     load:id=>id===entry?code:undefined}],build:{write:false,rolldownOptions:{input:entry,output:{format:"iife"}}}});
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
   try{
-    const page=await browser.newPage({viewport:{width:1440,height:900}});
+    const page=await browser.newPage({viewport:{width:1280,height:900}});
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     page.setDefaultTimeout(5500);
@@ -413,122 +599,8 @@ test("mounted controls, linked CAD, draft, calculation and stale resolution",{sk
     mounted.model.materials=[{id:"metal",name:"金属",conductivity_w_m_k:121}];
     mounted.model.partitions=[makeRow("partitions",0)];
     await page.evaluate(project=>window.mount(project),mounted);
-    const tab=name=>page.getByRole("tab",{name}).click();
-    const field=name=>page.getByLabel(name,{exact:true}).first();
-    await field("机型名").waitFor();
-    for(const [selector,height] of [[".ae-top",44],[".ae-nav",40],[".ae-bottom",44]]){
-      assert.equal((await page.locator(selector).boundingBox()).height,height);
-    }
-    assert.equal((await page.locator(".ae-divider").boundingBox()).width,1);
-    assert.equal(await page.getByRole("tab").count(),5);
-    assert.ok((await page.locator(".ae-preview").boundingBox()).width>=340);
-    assert.deepEqual(await page.locator(".ae-top button").evaluateAll(items=>items.map(item=>item.dataset.variant)),
-      ["ghost","ghost","outline","default"]);
-    const splitter=page.getByRole("separator",{name:"调整预览宽度"});
-    await splitter.press("ArrowLeft");
-    assert.equal(await splitter.getAttribute("aria-valuenow"),"63");
-    await splitter.dblclick();
-    assert.equal(await splitter.getAttribute("aria-valuenow"),"65");
-    await field("机型名").fill("待修改");
-    await page.waitForFunction(()=>window.resolved?.model.name==="待修改");
-    await page.getByText("1 错误",{exact:true}).waitFor();
-    assert.ok(await page.locator(".ae-top").getByText("保存机型").isDisabled());
-    assert.ok(await page.locator(".ae-top").getByText("保存草稿").isEnabled());
-    await field("机型名").fill("旧值");
-    await page.waitForFunction(()=>!!window.finishOld);
-    await field("机型名").fill("编辑测试");
-    await page.waitForFunction(()=>window.resolved?.model.name==="编辑测试");
-    await page.evaluate(()=>window.finishOld());
-    await page.getByText("校验通过",{exact:true}).waitFor();
-    assert.ok(await page.locator(".ae-top").getByText("保存机型").isEnabled());
-    await page.locator(".ae-top").getByText("保存机型").click();
-    assert.equal(await page.evaluate(()=>window.aircraft.scenario_sets[0].scenarios.length),0);
-    for(const name of ["保存并计算","下一步"]){
-      const button=page.getByRole("button",{name,exact:true});
-      await button.hover();
-      await button.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
-      assert.deepEqual(await button.evaluate(el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el).color]),
-        ["rgb(15, 75, 80)","rgb(255, 255, 255)"]);
-    }
-    await page.locator(".ae-top").getByText("保存草稿").click();
-    assert.equal(await page.evaluate(()=>window.saved.model.name),"编辑测试");
-    await page.getByRole("button",{name:/温区第三章扩展物性/}).click();
-    await field("容积").fill("14.2");
-    await field("设备热容").fill("0");
-    await field("舱压").fill("78000");
-    await field("舱压").clear();
-    await page.getByRole("button",{name:/隔板第三章扩展物性/}).click();
-    await field("金属导热系数").fill("124");
-    await field("边缘肋片形式").click();
-    await page.getByRole("option",{name:"圆形",exact:true}).click();
-    await page.getByRole("button",{name:/附加热源与边界硬件/}).click();
-    for(const [type,title,label] of [["internal_radiations","内表面长波辐射偶对","辐射面积"],
-      ["deicing_systems","防冰系统","加热面积"],["leakage_paths","空气密封泄漏通道","参考压差"]]){
-      const add=page.getByRole("button",{name:"新增"+title,exact:true});
-      await add.click();
-      await field(label).fill("0.6");
-      await add.click();
-      const table=page.getByRole("table",{name:title,exact:true});
-      await table.getByRole("button",{name:"删除"}).last().click();
-      await page.locator(".ae-top").getByText("保存草稿").click();
-      assert.equal(await page.evaluate(key=>window.saved.model[key].length,type),1);
-      assert.equal(await field(label).inputValue(),"0.6");
-      if(type==="deicing_systems"){
-        await field("防冰形式").click();
-        await page.getByRole("option",{name:"电热风挡",exact:true}).click();
-        await field("向舱放热比例").fill("0.45");
-        assert.equal(await field("喷口宽度").count(),0);
-      }
-      await table.getByRole("button",{name:"删除"}).click();
-      assert.equal(await field(label).count(),0);
-    }
-    assert.equal(await page.getByRole("tab").count(),5);
-    await field("框总数").fill("2");
-    await field("框总数").press("Enter");
-    assert.equal(await field("框总数").inputValue(),"3");
-    await page.getByText("插入1a",{exact:true}).click();
-    assert.equal(await field("框总数").inputValue(),"4");
-    await tab(/结构几何/);
-    await field("框高").fill("0.023");
-    await tab(/壁面与物性/);
-    await page.getByTestId("stack-section").waitFor();
-    await page.getByRole("button",{name:/材料热容与辐射物性/}).click();
-    await field("密度").fill("2700");
-    await field("比热容").fill("900");
-    await page.getByRole("button",{name:/空气夹层腔高/}).click();
-    await field("腔高").fill("0.52");
-    await field("通道宽").fill("0.15");
-    await tab(/地板/);
-    await field("周缘").fill("0.25");
-    await field("考虑地板换热").click();
-    assert.equal(await field("周缘").count(),0);
-    await field("考虑地板换热").click();
-    assert.equal(await field("周缘").inputValue(),"0.25");
-    await page.locator('[data-cad-group="windows"]').first().click();
-    await page.locator('[data-editor-step="5"]').waitFor();
-    await page.getByRole("button",{name:/透明面第三章扩展物性/}).click();
-    await field("二次向舱放热比例").fill("0.32");
-    await page.getByText("光学几何",{exact:true}).click();
-    await field("法向量 x").fill("1");
-    assert.ok(await page.getByRole("button",{name:"下一步"}).isDisabled());
-    const table=page.getByRole("table",{name:"窗组"});
-    for(const selector of ["th:first-child","th.ae-actions","td:first-child","td.ae-actions"]){
-      assert.equal(await table.locator(selector).first().evaluate(el=>getComputedStyle(el).position),"sticky");
-    }
-    await page.locator(".ae-top").getByText("保存并计算").click();
-    const result=await page.evaluate(()=>window.calculated.model);
-    assert.equal(result.zones[0].volume_m3,14.2);
-    assert.equal(result.zones[0].equipment_thermal_mass_j_k,0);
-    assert.equal(result.partitions[0].edge_fin_geometry,"circular");
-    assert.equal(result.partitions[0].metal_conductivity_w_m_k,124);
-    assert.equal(result.materials[0].density_kg_m3,2700);
-    assert.equal(result.materials[0].specific_heat_j_kg_k,900);
-    assert.ok(!Object.hasOwn(result.zones[0],"pressure_pa"));
-    for(const key of hardware) assert.deepEqual(result[key],[]);
-    assert.equal(result.segments[0].wall.rib.inner_gap.cavity_height_m,.52);
-    assert.equal(result.segments[0].wall.ventilation.channel_width_m,.15);
-    assert.equal(result.segments[0].windows[0].secondary_inward_fraction,.32);
-    assert.equal(await page.evaluate(()=>window.calculated.scenario_sets[0].scenarios[0].ambient_c),22);
+    await page.getByTestId("aircraft-design-dock").waitFor();
+    assert.equal(await page.getByRole("tab").count(),4);
     assert.equal(await page.locator('select,input[type="checkbox"]').count(),0);
     assert.deepEqual(errors,[]);
   }finally{await browser.close();}

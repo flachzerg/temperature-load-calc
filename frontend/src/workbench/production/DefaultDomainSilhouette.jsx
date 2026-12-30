@@ -5,11 +5,11 @@ export function DefaultDomainSilhouette({preset}) {
   const nodes = preset?.default_project?.workflow?.nodes ?? preset?.workflow?.nodes ?? preset?.node_catalog;
   const ports = Math.max(1, Math.min(6, nodes?.length ?? 4));
   return <svg className="tno-chassis" viewBox="0 0 224 128" aria-hidden="true" fill="none"
-    stroke="#94a3b8" strokeWidth="0.9" strokeLinejoin="round" strokeLinecap="round">
-    <g stroke="#64748b" strokeWidth="0.7" strokeDasharray="12 3 2 3">
+    stroke="var(--wb-blueprint-ink)" strokeOpacity="0.65" strokeWidth="0.9" strokeLinejoin="round" strokeLinecap="round">
+    <g stroke="var(--wb-blueprint-ink)" strokeOpacity="0.45" strokeWidth="0.7" strokeDasharray="12 3 2 3">
       <path vectorEffect="non-scaling-stroke" d="M34 92 190 2M33 18 191 109M112 2v124"/>
     </g>
-    <g stroke="#e6edf3" strokeWidth="1.6">
+    <g stroke="var(--wb-blueprint-ink)" strokeOpacity="1" strokeWidth="1.6">
       <path vectorEffect="non-scaling-stroke" d="M48 46 116 6.76 176 41.38V81.38L108 120.62 48 86Z"/>
       <path vectorEffect="non-scaling-stroke" d="M48 46 108 80.62 176 41.38M108 80.62v40"/>
     </g>

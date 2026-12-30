@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Switch as SwitchPrimitive } from "radix-ui"
+import { cn } from "@/lib/utils"
 
 function Switch({
   className,
@@ -14,7 +15,7 @@ function Switch({
     <SwitchPrimitive.Root
       data-slot="switch"
       data-size={size}
-      className={className}
+      className={cn(className)}
       {...props}
     >
       <SwitchPrimitive.Thumb

@@ -1,5 +1,6 @@
 import React from "react";
 import {ArrowDown, ArrowUp, ArrowUpDown} from "lucide-react";
+import {Button} from "@/design-system/index.js";
 import {AppTooltip} from "../workbench/ui/AppTooltip";
 import "./table-sort.css";
 
@@ -74,12 +75,12 @@ export function SortIcon({direction, size = 12}) {
 export function SortButton({direction, order, align = "left", title, tooltip, className = "", onClick, children, ...rest}) {
   const tip = tooltip ?? title ?? (direction === 1 ? "当前升序，点击切换降序" : direction === -1 ? "当前降序，点击恢复默认顺序" : "点击按此列升序排序");
   return <AppTooltip label={tip} side="top">
-    <button type="button" className={`wf-sort-btn is-${align} ${direction ? "is-sorted" : ""} ${className}`}
+    <Button variant="ghost" size="xs" type="button" className={`wf-sort-btn is-${align} ${direction ? "is-sorted" : ""} ${className}`}
       onClick={onClick} {...rest}>
       <span className="wf-sort-label">{children}</span>
       <SortIcon direction={direction}/>
       {order > 0 && <span className="wf-sort-order">{order}</span>}
-    </button>
+    </Button>
   </AppTooltip>;
 }
 

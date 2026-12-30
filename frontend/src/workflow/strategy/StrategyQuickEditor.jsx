@@ -90,7 +90,7 @@ export function StrategyQuickEditor({
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      if (!report.valid) throw new Error(report.errors?.join(" / ") || "执行计划校验未通过");
+      if (!report.valid) throw new Error(report.errors?.join(" / ") || "流程校验未通过");
       onCommit(nextProject, nextCompare);
       onClose();
     } catch (cause) {
@@ -148,7 +148,7 @@ export function StrategyQuickEditor({
       {isFixed ? <>
         <StrategyInfoCard spec={fixedSpec}/>
         {paramLink && onNavigateParamGroup && <div className="strat-quick-footer is-fixed">
-          <Button variant="ghost" size="sm" type="button" className="button" onClick={() => {
+          <Button variant="outline" size="sm" type="button" onClick={() => {
             onClose();
             onNavigateParamGroup(paramLink.category, paramLink.group, nodeId);
           }}>
@@ -185,8 +185,8 @@ export function StrategyQuickEditor({
         />
         {serverError && <p className="wf-error strat-quick-error" role="alert">{cleanStrategyText(serverError)}</p>}
         {needsFooter && <footer className="strat-quick-footer">
-          <Button variant="ghost" size="sm" type="button" className="button button-quiet" disabled={saving} onClick={onClose}>取消</Button>
-          <Button variant="ghost" size="sm" type="button" onClick={() => commitCandidate(local)} className="button button-primary" data-quick-action="apply" disabled={saving || !dirty}>
+          <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={onClose}>取消</Button>
+          <Button variant="default" size="sm" type="button" onClick={() => commitCandidate(local)} data-quick-action="apply" disabled={saving || !dirty}>
             {saving ? "校验中…" : "应用"}
           </Button>
         </footer>}

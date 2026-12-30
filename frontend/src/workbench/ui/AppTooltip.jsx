@@ -56,7 +56,7 @@ export function AppTooltip({
         <span className="inline-flex items-center gap-1.5">
           <span>{content}</span>
           {shortcut && (
-            <kbd className="rounded bg-white/15 px-1 py-0.5 font-mono text-[10px] leading-none text-white/90">
+            <kbd className="rounded-[var(--wb-radius-control)] border border-[var(--wb-tooltip-kbd-border)] bg-[var(--wb-tooltip-kbd-bg)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--wb-tooltip-kbd-fg)]">
               {shortcut}
             </kbd>
           )}

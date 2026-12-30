@@ -1,0 +1,34 @@
+/*
+ * layers.css — Stacking (z-index), motion, and offline typography tokens.
+ * Single canonical source for --wb-z-*, --wb-ease, --wb-duration-*, --wb-font-*, --wb-text-*.
+ * 100% offline-safe: zero external fonts or network URLs.
+ */
+
+:root {
+  /* Stacking order covering Radix Portals (Popover / HoverCard / Tooltip / Dialog / Select) */
+  --wb-z-base: 0;
+  --wb-z-sticky: 20;
+  --wb-z-overlay: 1000;
+  --wb-z-popover: 2700;
+  --wb-z-hover: 2800;
+  --wb-z-tooltip: 2900;
+  --wb-z-dialog: 3000;
+  --wb-z-select: 3100;
+
+  /* Motion & easing */
+  --wb-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --wb-duration-fast: 110ms;
+  --wb-duration-normal: 160ms;
+  --wb-duration-slow: 220ms;
+
+  /* Offline typography stacks */
+  --wb-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --wb-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* Type scale */
+  --wb-text-xs: 11px;
+  --wb-text-sm: 12px;
+  --wb-text-md: 13px;
+  --wb-text-lg: 14px;
+  --wb-text-xl: 17px;
+}

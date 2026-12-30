@@ -4,6 +4,7 @@ import {
   Check, ChevronDown, Cpu, Grid2x2, Layers, LoaderCircle, Plane, Play, Plug, Plus, Scale, Settings,
   SlidersHorizontal, Sun, ThermometerSun, Trash2, Users, X,
 } from "lucide-react";
+import {Button, Input, Switch} from "@/design-system/index.js";
 import {endpoint, removeSteps, slotLabel} from "./graph.js";
 import {
   branchOptions, branchTitle, insertBranch, moduleContributions, projectModules,
@@ -83,7 +84,7 @@ function PipelineMenu({ui, slot, children}) {
 function Quantity({field}) {
   return <label className="mp-field">
     <span>{field.label}</span>
-    <input type="number" name={field.name} required defaultValue={field.initial} min={field.min} max={field.max} step="any"/>
+    <Input type="number" size="sm" name={field.name} required defaultValue={field.initial} min={field.min} max={field.max} step="any"/>
     <small>{field.unit}</small>
   </label>;
 }
@@ -100,7 +101,7 @@ function StrategyMenu({ui, slot}) {
     ui.commit(withStrategy(ui.draft, slot, pending, values));
   }
   return <>
-    {slot.strategies.map(option => <button type="button" className="mp-option" key={option.id}
+    {slot.strategies.map(option => <Button variant="ghost" size="sm" type="button" className="mp-option" key={option.id}
       data-strategy-id={option.id} aria-pressed={(pending || selected) === option.id}
       onClick={() => {
         if (strategyFields(ui.draft, slot, option.id).length) setPending(option.id);
@@ -111,10 +112,10 @@ function StrategyMenu({ui, slot}) {
       }}>
       <span>{display(option.title)}{option.description && <small>{display(option.description)}</small>}</span>
       {(pending || selected) === option.id && <Check size={15}/>}
-    </button>)}
+    </Button>)}
     {pending && <form onSubmit={confirm}>
       {fields.map(field => <Quantity key={field.name} field={field}/>)}
-      <footer><button type="button" onClick={ui.close}>取消</button><button type="submit">确认切换</button></footer>
+      <footer><Button variant="outline" size="sm" type="button" onClick={ui.close}>取消</Button><Button variant="default" size="sm" type="submit">确认切换</Button></footer>
     </form>}
   </>;
 }
@@ -142,10 +143,10 @@ function BranchMenu({ui}) {
   if (!choice) return options.map(option => {
     const Icon = ICONS[option.type] ?? Plug;
     const hint = option.reason || (option.plugin && !option.intent.to ? "独立输出，不计入总热平衡" : "");
-    return <button type="button" className="mp-option" key={option.type + (option.scope ?? "")}
+    return <Button variant="ghost" size="sm" type="button" className="mp-option" key={option.type + (option.scope ?? "")}
       data-add-type={option.type} data-scope={option.scope} disabled={!!option.reason} onClick={() => setChoice(option)}>
       <Icon size={17}/><span>{display(option.label)}{hint && <small>{display(hint)}</small>}</span>
-    </button>;
+    </Button>;
   });
   const {type, spec, inputs, edges} = choice;
   const fields = BRANCH_FIELDS[type] ?? [];
@@ -162,7 +163,7 @@ function BranchMenu({ui}) {
   }
   return <form onSubmit={submit}>
     <strong>{display(choice.label)}</strong>
-    {!choice.plugin && <label className="mp-field">名称<input name="label" required pattern=".*\S.*" maxLength={128}
+    {!choice.plugin && <label className="mp-field">名称<Input size="sm" name="label" required pattern=".*\S.*" maxLength={128}
       defaultValue={display(choice.scope ? choice.label : spec.default_config?.label || choice.label)}/></label>}
     {edges && <div className="mp-field">热流支路
       <BranchSelect aria-label="热流支路" value={edgeId ?? edges[0]?.id} onChange={setEdgeId}
@@ -176,18 +177,19 @@ function BranchMenu({ui}) {
     {fields.map(([name, label, unit, min, max]) => <Quantity key={name}
       field={{name, label, unit, min, max, initial: spec.default_config?.[name]}}/>)}
     {type === "custom.formula" && <small>添加后在详情中编辑公式与分舱设置。</small>}
-    <footer><button type="button" onClick={() => { setChoice(null); setEdgeId(null); setPorts({}); }}>返回</button><button type="submit">确认添加</button></footer>
+    <footer><Button variant="outline" size="sm" type="button" onClick={() => { setChoice(null); setEdgeId(null); setPorts({}); }}>返回</Button><Button variant="default" size="sm" type="submit">确认添加</Button></footer>
   </form>;
 }
 
 /** Toggle the actual instance, preserving every configuration and wiring field. @param {object} props */
 function EnableSwitch({node, ui, label}) {
   const enabled = node.enabled !== false;
-  return <button className="mp-switch" type="button" role="switch" disabled={ui.busy} aria-checked={enabled}
-    data-toggle-node={node.id} aria-label={label} onClick={() => ui.commit({...ui.draft,
-      nodes: ui.draft.nodes.map(n => n.id === node.id ? {...n, enabled: !enabled} : n)})}>
-    <i/>{node.type === "loads.equipment" ? "设备" : ""}{enabled ? "开启" : "关闭"}
-  </button>;
+  return <label className="mp-switch" data-checked={enabled} aria-disabled={ui.busy || undefined}>
+    <Switch size="sm" disabled={ui.busy} checked={enabled} data-toggle-node={node.id} aria-label={label}
+      onCheckedChange={checked => ui.commit({...ui.draft,
+        nodes: ui.draft.nodes.map(n => n.id === node.id ? {...n, enabled: checked} : n)})}/>
+    <span>{node.type === "loads.equipment" ? "设备" : ""}{enabled ? "开启" : "关闭"}</span>
+  </label>;
 }
 
 /** Display the main physical readout separately from intermediate formula outputs. @param {object} props */
@@ -230,10 +232,10 @@ function ReadingButton({module, ui, label}) {
   const sources = ui.current?.sankey?.sources;
   const missing = !ui.stale && dynamic && sources && !sources.some(row => (row.node_id ?? row.id) === nodeId)
     && values?.total_w !== undefined;
-  const trigger = <button type="button" className="mp-reading" aria-label={"选择" + label} data-module-select={id}
+  const trigger = <Button variant="ghost" size="sm" type="button" className="mp-reading" aria-label={"选择" + label} data-module-select={id}
     disabled={!node} onClick={() => ui.onSelectModule(id, nodeId)}>
     {missing ? <span>{node?.enabled === false ? "已停用" : "未计入总热平衡"}</span> : <Readout module={module} ui={ui}/>}
-  </button>;
+  </Button>;
   if (missing || ui.stale || !ui.current || id === "mod_balance" || !Number.isFinite(values?.total_w)) return trigger;
   return <HoverCard.Root openDelay={140} closeDelay={120}>
     <HoverCard.Trigger asChild>{trigger}</HoverCard.Trigger>
@@ -275,19 +277,19 @@ function ModuleCard({module, ui}) {
     data-dynamic={!!dynamic} data-disabled={dynamic && node.enabled === false}
     onMouseEnter={() => ui.onHover(hover)} onMouseLeave={() => ui.onHover(null)}
     onClick={event => {
-      if (node && event.currentTarget.contains(event.target) && !event.target.closest("button")) ui.onSelectModule(id, nodeId);
+      if (node && event.currentTarget.contains(event.target) && !event.target.closest("button, .mp-switch")) ui.onSelectModule(id, nodeId);
     }}>
     <header>
-      <button type="button" className="mp-title" aria-label={title + "详情"} disabled={!node}
+      <Button variant="ghost" size="sm" type="button" className="mp-title" aria-label={title + "详情"} disabled={!node}
         onClick={() => ui.onOpenInspector(nodeId)}>
         <Icon size={19} aria-hidden="true" data-module-icon={id}/><span>{title}</span>
-      </button>
-      <button type="button" className="mp-icon" data-module-inspect={id} disabled={!node}
-        aria-label={"编辑" + title} onClick={() => ui.onOpenInspector(nodeId)}><Settings size={14}/></button>
-      <button type="button" className="mp-icon mp-expand" data-module-expand={id}
+      </Button>
+      <Button variant="ghost" size="icon-xs" type="button" className="mp-icon" data-module-inspect={id} disabled={!node}
+        aria-label={"编辑" + title} onClick={() => ui.onOpenInspector(nodeId)}><Settings size={14}/></Button>
+      <Button variant="ghost" size="icon-xs" type="button" className="mp-icon mp-expand" data-module-expand={id}
         aria-expanded={open} aria-label={(open ? "收起" : "展开") + title} onClick={() => ui.onToggleExpand(id)}>
         <ChevronDown size={16}/>
-      </button>
+      </Button>
     </header>
     <div className="mp-body">
       <ReadingButton module={module} ui={ui} label={title}/>
@@ -297,29 +299,29 @@ function ModuleCard({module, ui}) {
           const active = ui.draft.strategies?.[key] ?? slot.default_strategy_id;
           const label = display(SHORT_LABELS[active] ?? slotLabel(slot, ui.draft.strategies));
           return <PipelineMenu key={key} slot={slot} ui={ui}>
-            <button type="button" className="mp-chip" data-strategy-slot={key}
+            <Button variant="outline" size="xs" type="button" className="mp-chip" data-strategy-slot={key}
               aria-label={display(slot.label) + " " + label} disabled={ui.busy || !slot.strategies.length}>
               <span>{label}</span><ChevronDown size={11}/>
-            </button>
+            </Button>
           </PipelineMenu>;
         })}
         {device && <EnableSwitch ui={ui} node={device} label="电子设备"/>}
         {dynamic && <>
           <EnableSwitch ui={ui} node={node} label={title}/>
-          <button type="button" className="mp-icon mp-remove" aria-label={"删除" + title}
-            data-remove-node={nodeId} disabled={ui.busy} onClick={remove}><Trash2 size={15}/></button>
+          <Button variant="ghost" size="icon-xs" type="button" className="mp-icon mp-remove" aria-label={"删除" + title}
+            data-remove-node={nodeId} disabled={ui.busy} onClick={remove}><Trash2 size={15}/></Button>
         </>}
       </div>}
     </div>
     {open && <div className="mp-steps">
-      {steps.map(step => <button type="button" key={step.type + "/" + step.port}
+      {steps.map(step => <Button variant="ghost" size="sm" type="button" className="mp-step-btn" key={step.type + "/" + step.port}
         data-step-node={step.nodeId} data-port={step.port} disabled={!step.available}
         aria-pressed={step.available && step.nodeId === ui.selectedNodeId && (!step.port || step.port === ui.selectedPort)}
         onMouseEnter={() => step.available && ui.onHover({source: "step", nodeId: step.nodeId, port: step.port, label: display(step.title)})}
         onMouseLeave={() => ui.onHover(hover)}
         onClick={() => ui.onSelectStep(step.nodeId, step.port)}>
         <span>{display(step.title)}</span><b>{stepValue(step, ui)}</b>
-      </button>)}
+      </Button>)}
     </div>}
   </article>;
 }
@@ -367,16 +369,16 @@ export function ModularPipeline({
             </svg>}
           </div>
           {stage === 2 && <PipelineMenu ui={ui}>
-            <button type="button" data-testid="add-custom-branch" className="mp-add" disabled={busy}>
+            <Button variant="outline" size="sm" type="button" data-testid="add-custom-branch" className="mp-add" disabled={busy}>
               <Plus size={15}/>添加自定义分支
-            </button>
+            </Button>
           </PipelineMenu>}
         </section>)}
       </div>
     </div>
-    {error && <div role="alert" className="mp-error">{error}<button type="button" onClick={() => report("")}>关闭</button></div>}
-    <button type="button" className="mp-run" data-testid="pipeline-recalculate" disabled={busy} onClick={() => onRecalculate()}>
+    {error && <div role="alert" className="mp-error">{error}<Button variant="ghost" size="xs" type="button" onClick={() => report("")}>关闭</Button></div>}
+    <Button variant="default" type="button" className="mp-run" data-testid="pipeline-recalculate" disabled={busy} onClick={() => onRecalculate()}>
       {busy ? <LoaderCircle size={16}/> : <Play size={15} fill="currentColor"/>}{busy ? "计算中" : "开始计算"}
-    </button>
+    </Button>
   </section>;
 }

@@ -2,7 +2,7 @@ import React from "react";
 
 const COMMANDS = new Map([
   ["delta", "δ"], ["lambda", "λ"], ["varepsilon", "ϵ"], ["epsilon", "ε"],
-  ["tau", "τ"], ["Delta", "Δ"], ["Sigma", "Σ"], ["Phi", "Φ"], ["sum", "∑"],
+  ["eta", "η"], ["tau", "τ"], ["Delta", "Δ"], ["Sigma", "Σ"], ["Phi", "Φ"], ["sum", "∑"],
 ]);
 
 /** Return a safe presentation label without internal separators or middle dots. @param {unknown} value @returns {string} */

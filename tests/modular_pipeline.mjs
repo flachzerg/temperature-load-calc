@@ -7,10 +7,11 @@ import {fileURLToPath} from "node:url";
 import {projectModules} from "../frontend/src/workflow/pipelineModel.js";
 
 const require = createRequire(new URL("../frontend/package.json", import.meta.url));
-const {transformWithOxc} = require("vite");
+const {build} = require("vite");
 const {transform} = createRequire(require.resolve("vite"))("lightningcss");
 const {createElement} = require("react");
 const {renderToStaticMarkup} = require("react-dom/server");
+const frontendRoot = new URL("../frontend/", import.meta.url);
 const root = new URL("../frontend/src/workflow/", import.meta.url);
 const jsx = new URL("ModularPipeline.jsx", root);
 const css = new URL("modular-pipeline.css", root);
@@ -19,18 +20,32 @@ const style = readFileSync(css);
 for (const source of [code, style.toString(), readFileSync(new URL("pipelineModel.js", root), "utf8")]) {
   assert.doesNotMatch(source, /\u00b7/);
 }
-const compiled = await transformWithOxc(code, fileURLToPath(jsx), {jsx: {runtime: "automatic"}});
 const sheet = transform({filename: fileURLToPath(css), code: style});
 assert.deepEqual(sheet.warnings, []);
+const bundle = await build({
+  root: fileURLToPath(frontendRoot),
+  logLevel: "silent",
+  build: {
+    ssr: fileURLToPath(jsx),
+    write: false,
+    rolldownOptions: {output: {format: "es"}},
+  },
+});
+const compiled = bundle.output[0].code;
+const virtualUrl = new URL("__modular_pipeline_ssr__.mjs", root);
 const hooks = registerHooks({
-  /** Load the in-memory transform with ordinary relative imports. @param {string} url @param {object} context @param {Function} next */
+  /** Resolve the in-memory SSR module within frontend so external Node packages resolve identically. @param {string} url @param {object} context @param {Function} next */
+  resolve(url, context, next) {
+    if (url === virtualUrl.href) return {url, shortCircuit: true};
+    return next(url, context);
+  },
+  /** Serve the compiled SSR source directly from memory without writing files. @param {string} url @param {object} context @param {Function} next */
   load(url, context, next) {
-    if (url === jsx.href || url === css.href)
-      return {format: "module", shortCircuit: true, source: url === jsx.href ? compiled.code : ""};
+    if (url === virtualUrl.href) return {format: "module", shortCircuit: true, source: compiled};
     return next(url, context);
   },
 });
-const {ModularPipeline} = require(fileURLToPath(jsx));
+const {ModularPipeline} = await import(virtualUrl.href);
 hooks.deregister();
 const data = JSON.parse(execFileSync("uv", ["run", "--no-sync", "python", "-m", "temperature_load", "workflow", "list"],
   {cwd: new URL("../", import.meta.url), encoding: "utf8", maxBuffer: 8 * 1024 * 1024}));

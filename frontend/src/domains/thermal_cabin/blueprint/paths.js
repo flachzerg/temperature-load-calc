@@ -41,40 +41,76 @@ export function buildFuselageOML(layout) {
     ].join(" ");
   }
 
-  // Transport / business jet: G1/G2 radome -> 40° windshield step -> barrel -> 13.5° upswept tailcone.
-  const noseStagY = cy + radius * 0.14;
-  const browBaseX = noseTipX + noseLen * 0.52;
-  const browBaseY = top + radius * 0.44;
+  // Transport / business jet: sleek G1/G2 radome -> 40° stepped windshield -> barrel -> 13° upswept tailcone.
+  const noseStagY = cy + radius * 0.16;
+  const browBaseX = noseTipX + noseLen * 0.44;
+  const browBaseY = top + radius * 0.56;
   // tan(40°) ≈ 0.839 → horizontal run for the stepped windshield ramp.
   const wsRise = browBaseY - top;
-  const wsRun = clamp(wsRise / 0.84, radius * 0.32, noseLen * 0.42);
+  const wsRun = clamp(wsRise / 0.84, radius * 0.38, noseLen * 0.46);
   const browTopX = browBaseX + wsRun;
-  const barrelJoinX = Math.min(start + radius * 0.7, browTopX + radius * 0.55);
+  const barrelJoinX = Math.min(start + radius * 0.72, browTopX + radius * 0.62);
 
-  // Upswept aft tailcone lower angle ~13.5° (tan ≈ 0.24).
-  const tailTipUpperY = cy - radius * 0.34;
-  const tailTipLowerY = cy - radius * 0.04;
-  const tailJoinX = end - Math.min(radius * 0.45, (end - start) * 0.06);
+  // Upswept aft tailcone lower angle ~13° (tan ≈ 0.23).
+  const tailTipUpperY = cy - radius * 0.36;
+  const tailTipLowerY = cy - radius * 0.08;
+  const tailJoinX = end - Math.min(radius * 0.5, (end - start) * 0.07);
 
   return [
     `M ${r2(noseTipX)} ${r2(noseStagY)}`,
     // Radome upper tangent curve
-    `C ${r2(noseTipX)} ${r2(noseStagY - radius * 0.38)}, ${r2(browBaseX - noseLen * 0.22)} ${r2(browBaseY + radius * 0.04)}, ${r2(browBaseX)} ${r2(browBaseY)}`,
+    `C ${r2(noseTipX)} ${r2(noseStagY - radius * 0.42)}, ${r2(browBaseX - noseLen * 0.2)} ${r2(browBaseY + radius * 0.02)}, ${r2(browBaseX)} ${r2(browBaseY)}`,
     // 38–42° stepped cockpit windshield ramp
     `L ${r2(browTopX)} ${r2(top + radius * 0.05)}`,
     // Smooth crown blend into constant barrel
-    `Q ${r2(browTopX + radius * 0.18)} ${r2(top)}, ${r2(barrelJoinX)} ${r2(top)}`,
+    `Q ${r2(browTopX + radius * 0.2)} ${r2(top)}, ${r2(barrelJoinX)} ${r2(top)}`,
     `H ${r2(end - radius * 0.2)}`,
     // Aft dorsal spine tapering cleanly into APU tip
-    `C ${r2(end + tailLen * 0.34)} ${r2(top)}, ${r2(tailTipX - tailLen * 0.22)} ${r2(tailTipUpperY - radius * 0.05)}, ${r2(tailTipX)} ${r2(tailTipUpperY)}`,
+    `C ${r2(end + tailLen * 0.36)} ${r2(top)}, ${r2(tailTipX - tailLen * 0.2)} ${r2(tailTipUpperY - radius * 0.04)}, ${r2(tailTipX)} ${r2(tailTipUpperY)}`,
     `L ${r2(tailTipX)} ${r2(tailTipLowerY)}`,
     // 12–15° upswept aft lower belly tailcone
-    `C ${r2(end + tailLen * 0.46)} ${r2(bottom - radius * 0.35)}, ${r2(end + tailLen * 0.16)} ${r2(bottom)}, ${r2(tailJoinX)} ${r2(bottom)}`,
-    `H ${r2(start + radius * 0.5)}`,
+    `C ${r2(end + tailLen * 0.48)} ${r2(bottom - radius * 0.38)}, ${r2(end + tailLen * 0.16)} ${r2(bottom)}, ${r2(tailJoinX)} ${r2(bottom)}`,
+    `H ${r2(start + radius * 0.45)}`,
     // Lower chin radome G2 curve returning to nose tip
-    `C ${r2(start - noseLen * 0.38)} ${r2(bottom)}, ${r2(noseTipX)} ${r2(noseStagY + radius * 0.54)}, ${r2(noseTipX)} ${r2(noseStagY)}`,
+    `C ${r2(start - noseLen * 0.42)} ${r2(bottom)}, ${r2(noseTipX)} ${r2(noseStagY + radius * 0.52)}, ${r2(noseTipX)} ${r2(noseStagY)}`,
     "Z",
   ].join(" ");
+}
+
+/** Build 3-pane slanted cockpit windshield matching the 38–42° ramp angle.
+ * @param {object} layout
+ * @returns {Array<{d: string, glint: string}>} */
+export function buildWindshieldPanes(layout) {
+  const {airframe, top, cy, radius, start, noseTipX} = layout;
+  if (airframe === "canopy") return [];
+  const noseLen = Math.max(8, start - noseTipX);
+  const browBaseX = noseTipX + noseLen * 0.44;
+  const browBaseY = top + radius * 0.56;
+  const wsRise = browBaseY - top;
+  const wsRun = clamp(wsRise / 0.84, radius * 0.38, noseLen * 0.46);
+  const browTopX = browBaseX + wsRun;
+
+  const h = Math.max(2.6, radius * 0.34);
+  const sillY = Math.min(cy - radius * 0.08, browBaseY + radius * 0.04);
+  const topY = top + radius * 0.14;
+  const w1 = wsRun * 0.92;
+  const p2 = clamp(radius * 0.4, 4.0, 11);
+  const p3 = clamp(radius * 0.38, 3.6, 10);
+  const gap = clamp(radius * 0.075, 0.75, 1.7);
+
+  const pane1 = `M ${r2(browBaseX + gap * 0.4)} ${r2(sillY - h * 0.12)} L ${r2(browTopX + gap * 0.15)} ${r2(topY)} L ${r2(browTopX + w1 * 0.52)} ${r2(topY + 0.3)} L ${r2(browBaseX + w1 * 0.86)} ${r2(sillY - 0.1)} Z`;
+  const pane2X = browBaseX + w1 * 0.86 + gap;
+  const pane2TopX = browTopX + w1 * 0.52 + gap;
+  const pane2 = `M ${r2(pane2X)} ${r2(sillY)} L ${r2(pane2TopX)} ${r2(topY + 0.35)} L ${r2(pane2TopX + p2)} ${r2(topY + 0.55)} L ${r2(pane2X + p2)} ${r2(sillY)} Z`;
+  const pane3X = pane2X + p2 + gap;
+  const pane3TopX = pane2TopX + p2 + gap;
+  const pane3 = `M ${r2(pane3X)} ${r2(sillY)} L ${r2(pane3TopX)} ${r2(topY + 0.75)} L ${r2(pane3TopX + p3)} ${r2(topY + radius * 0.18)} L ${r2(pane3X + p3 * 0.76)} ${r2(sillY)} Z`;
+
+  return [
+    {d: pane1, glint: `M ${r2(browTopX + 1)} ${r2(topY + 1)} L ${r2(browBaseX + w1 * 0.5)} ${r2(sillY - 1)}`},
+    {d: pane2, glint: `M ${r2(pane2TopX + 1)} ${r2(topY + 1)} L ${r2(pane2X + p2 * 0.45)} ${r2(sillY - 1)}`},
+    {d: pane3, glint: `M ${r2(pane3TopX + 0.8)} ${r2(topY + 1.4)} L ${r2(pane3X + p3 * 0.4)} ${r2(sillY - 1)}`},
+  ];
 }
 
 /** Build canopy glass frame ribs for single-canopy aircraft.
@@ -192,10 +228,10 @@ export function buildWingFairingPaths(layout) {
     "Z",
   ].join(" ");
 
-  // Subtle projected swept wing trailing outline.
+  // Projected swept supercritical wing + upturned winglet.
   const wingHint = airframe === "canopy"
     ? ""
-    : `M ${r2(ax1 - chord * 0.18)} ${r2(ay + tc * 0.1)} L ${r2(ax1 + chord * 0.42)} ${r2(ay - tc * 0.32)} L ${r2(ax1 + chord * 0.36)} ${r2(ay - tc * 0.48)} L ${r2(ax1 - chord * 0.42)} ${r2(ay - tc * 0.42)}`;
+    : `M ${r2(ax0 + chord * 0.48)} ${r2(ay - tc * 0.36)} L ${r2(ax1 + chord * 0.16)} ${r2(ay - tc * 0.62)} L ${r2(ax1 + chord * 0.46)} ${r2(ay - tc * 1.48)} L ${r2(ax1 + chord * 0.56)} ${r2(ay - tc * 1.46)} L ${r2(ax1 + chord * 0.34)} ${r2(ay - tc * 0.18)} L ${r2(ax0 + chord * 0.34)} ${r2(ay + tc * 0.24)}`;
 
   return {fairing, airfoil, wingHint};
 }
@@ -247,42 +283,6 @@ export function buildBulkheadDomePath(x, top, bottom, dir) {
   const dome = `M ${r2(x)} ${r2(top)} H ${r2(x + cap)} Q ${r2(x + sag * 1.45)} ${r2(cy)}, ${r2(x + cap)} ${r2(bottom)} H ${r2(x)} Z`;
   const arc = `M ${r2(x)} ${r2(top)} Q ${r2(x + sag * 1.3)} ${r2(cy)}, ${r2(x)} ${r2(bottom)}`;
   return {dome, arc};
-}
-
-/** Build 3-pane slanted cockpit windshield matching the 38–42° ramp angle.
- * @param {object} layout
- * @returns {Array<{d: string, glint: string}>} */
-export function buildWindshieldPanes(layout) {
-  const {airframe, top, cy, radius, start, noseTipX} = layout;
-  if (airframe === "canopy") return [];
-  const noseLen = Math.max(8, start - noseTipX);
-  const browBaseX = noseTipX + noseLen * 0.52;
-  const browBaseY = top + radius * 0.44;
-  const wsRise = browBaseY - top;
-  const wsRun = clamp(wsRise / 0.84, radius * 0.32, noseLen * 0.42);
-  const browTopX = browBaseX + wsRun;
-
-  const h = Math.max(2.6, radius * 0.32);
-  const sillY = Math.min(cy - radius * 0.14, browBaseY + radius * 0.08);
-  const topY = top + radius * 0.12;
-  const w1 = wsRun * 0.96;
-  const p2 = clamp(radius * 0.42, 4.2, 11);
-  const p3 = clamp(radius * 0.36, 3.6, 9.5);
-  const gap = clamp(radius * 0.08, 0.8, 1.8);
-
-  const pane1 = `M ${r2(browBaseX + gap * 0.5)} ${r2(sillY - h * 0.12)} L ${r2(browTopX + gap * 0.2)} ${r2(topY)} L ${r2(browTopX + w1 * 0.55)} ${r2(topY + 0.3)} L ${r2(browBaseX + w1 * 0.88)} ${r2(sillY - 0.1)} Z`;
-  const pane2X = browBaseX + w1 * 0.88 + gap;
-  const pane2TopX = browTopX + w1 * 0.55 + gap;
-  const pane2 = `M ${r2(pane2X)} ${r2(sillY)} L ${r2(pane2TopX)} ${r2(topY + 0.4)} L ${r2(pane2TopX + p2)} ${r2(topY + 0.6)} L ${r2(pane2X + p2)} ${r2(sillY)} Z`;
-  const pane3X = pane2X + p2 + gap;
-  const pane3TopX = pane2TopX + p2 + gap;
-  const pane3 = `M ${r2(pane3X)} ${r2(sillY)} L ${r2(pane3TopX)} ${r2(topY + 0.8)} L ${r2(pane3TopX + p3)} ${r2(topY + radius * 0.16)} L ${r2(pane3X + p3 * 0.78)} ${r2(sillY)} Z`;
-
-  return [
-    {d: pane1, glint: `M ${r2(browTopX + 1)} ${r2(topY + 1)} L ${r2(browBaseX + w1 * 0.5)} ${r2(sillY - 1)}`},
-    {d: pane2, glint: `M ${r2(pane2TopX + 1)} ${r2(topY + 1)} L ${r2(pane2X + p2 * 0.45)} ${r2(sillY - 1)}`},
-    {d: pane3, glint: `M ${r2(pane3TopX + 0.8)} ${r2(topY + 1.4)} L ${r2(pane3X + p3 * 0.4)} ${r2(sillY - 1)}`},
-  ];
 }
 
 /** Build real-count stadium (racetrack) cabin windows with narrow-viewport anti-smudge decimation.
