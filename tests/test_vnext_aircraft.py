@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 
 from temperature_load.domains.thermal_cabin.pack import ParametricAdapter, parametric_catalog
 from temperature_load.domains.thermal_cabin.vnext import (
-    blank_aircraft_project, derive_from_baseline, project_to_vnext, resolve_vnext_model,
+    blank_aircraft_project, derive_from_baseline, project_to_vnext, resolve_aircraft_project, resolve_vnext_model,
 )
 from temperature_load.project_io import InputError, load_project
 from temperature_load.server import _bind_server
@@ -181,6 +181,58 @@ class AircraftTests(unittest.TestCase):
         errors = {d["path"] for d in report["diagnostics"] if d["severity"] == "error"}
         self.assertTrue({"model.revision", "model.frame_stations[9].spacing_to_next_m",
                          "model.frame_stations[10].height_m"} <= errors)
+
+    def test_zone_thermal_mass_fields_non_negative(self) -> None:
+        """Accept >= 0 for both thermal_mass_j_k and equipment_thermal_mass_j_k, rejecting negatives."""
+        model = derive_from_baseline(HANDOFF)["model"]
+        model["zones"][0]["thermal_mass_j_k"] = 0.0
+        model["zones"][0]["equipment_thermal_mass_j_k"] = 0.0
+        ok_report = resolve_vnext_model(model)
+        self.assertTrue(ok_report["valid"], ok_report["diagnostics"])
+
+        model["zones"][0]["thermal_mass_j_k"] = -10.0
+        model["zones"][0]["equipment_thermal_mass_j_k"] = -1.0
+        bad_report = resolve_vnext_model(model)
+        self.assertFalse(bad_report["valid"])
+        err_paths = {d["path"] for d in bad_report["diagnostics"] if d["severity"] == "error"}
+        self.assertIn("model.zones[0].thermal_mass_j_k", err_paths)
+        self.assertIn("model.zones[0].equipment_thermal_mass_j_k", err_paths)
+
+    def test_switch_gated_validation_skips_disabled_features(self) -> None:
+        """Disabled physics switches and zero-transmittance windows must not trigger false validation errors."""
+        project = derive_from_baseline(HANDOFF)
+        win = project["model"]["segments"][0]["windows"][0]
+        # 1. Zero-transmittance window does not require a unit normal even when solar_radiation is enabled.
+        win["transmittance"] = 0.0
+        win["normal"] = [None, None, None]
+        self.assertTrue(resolve_aircraft_project(project)["valid"])
+
+        # 2. Disabling solar_radiation allows unset window normal and solves cleanly without NaN.
+        win["transmittance"] = 0.72
+        self.assertFalse(resolve_aircraft_project(project)["valid"])
+        project["workflow"]["options"] = {"profile": "custom", "switches": {"solar_radiation": False}}
+        self.assertTrue(resolve_aircraft_project(project)["valid"])
+        case = ParametricAdapter(project, project["workflow"]).calculate()["cases"][0]
+        self.assertEqual(case["physical_outputs"]["windows_by_id"][win["id"]]["solar_w"], 0.0)
+
+        # 3. Disabling floor, partitions, and personnel/equipment skips their disabled branch errors.
+        project["model"]["segments"][0]["floor"]["enabled"] = True
+        project["model"]["segments"][0]["floor"]["area_m2"] = None
+        project["model"]["partitions"][0]["area_m2"] = None
+        project["model"]["internal_loads"] = [
+            {"zone_id": project["model"]["zones"][0]["id"], "people_count": None, "per_person_w": None, "equipment_w": None}
+        ]
+        project["workflow"]["options"] = {
+            "profile": "custom",
+            "switches": {
+                "solar_radiation": False,
+                "floor": False,
+                "partitions": False,
+                "personnel": False,
+                "equipment": False,
+            },
+        }
+        self.assertTrue(resolve_aircraft_project(project)["valid"])
 
     def test_draft_to_run(self) -> None:
         """An empty model becomes runnable with two frames and one independently defined wall."""

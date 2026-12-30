@@ -44,17 +44,42 @@ def _edge_partitions(ambient: float, skin: float, cabin: float, pressure: float,
     return ends
 
 
-def handoff_controls(controls: Row, options: Row, scenario: Row, aircraft: Row) -> Row:
+def handoff_controls(
+    controls: Row,
+    options: Row,
+    scenario: Row,
+    aircraft: Row,
+    *,
+    operating_point: Row | None = None,
+) -> Row:
     """Apply independent gates and Chapter 3 kernels before producing historical DAG artifacts."""
     from ...handoff import BUILTIN_STRATEGIES, solar_flux
     from .ch3_physics import solve_multilayer_glazing
-    from .parametric_run import cavity_transfer, interior_h, skin_boundary
+    from .parametric_run import _uses_unified_operating_point, cavity_transfer, interior_h, skin_boundary
 
+    effective_scenario = scenario
+    unified_op: Row | None = operating_point if operating_point is not None else controls.get("_resolved_operating_point")
+    if unified_op is None and _uses_unified_operating_point(scenario):
+        from .atmosphere import resolve_operating_point
+
+        unified_op = resolve_operating_point(scenario)
+    if unified_op is not None:
+        effective_scenario = {
+            **scenario,
+            "ambient_c": unified_op["ambient_c"],
+            "ambient_temperature_c": unified_op["ambient_c"],
+            "mach": unified_op["mach"],
+            "altitude_m": unified_op["altitude_m"],
+            "solar_irradiance_w_m2": unified_op["solar_irradiance_w_m2"],
+        }
     switches, methods = options["switches"], options["methods"]
     kernels = controls["kernels"].copy()
     defaults = controls["physical_defaults"].copy()
     plugins = controls["plugin_strategies"].copy()
     local = {**controls, "kernels": kernels, "physical_defaults": defaults, "plugin_strategies": plugins}
+    if unified_op is not None:
+        local["effective_scenario"] = effective_scenario
+        local["operating_point"] = unified_op
     for gate, flag, node in (("wall", "skin_enabled", "structure.skin_band"),
                              ("wall", "fin_enabled", "structure.fin_region"), ("floor", "floor_enabled", "floor.solve"),
                              ("partitions", "endwall_enabled", "partition.endwall"),
@@ -66,20 +91,26 @@ def handoff_controls(controls: Row, options: Row, scenario: Row, aircraft: Row) 
         local["floor_default_w"] = None
     params = controls["parameters"]
     conv = params.convection
-    pressure = pressure_at_altitude(scenario["altitude_m"])
-    if scenario["mode"] == "flight" or params.ground_pressure_mode == "pressurized":
+    pressure = pressure_at_altitude(effective_scenario["altitude_m"])
+    if effective_scenario["mode"] == "flight" or params.ground_pressure_mode == "pressurized":
         pressure += params.delta_p_pa
     elif params.ground_pressure_mode == "sea_level_101325":
         pressure = 101325.
-    h = interior_h({**scenario, "cabin_pressure_pa": pressure},
+    h = interior_h({**effective_scenario, "cabin_pressure_pa": pressure},
                    {"cabin_velocity_m_s": conv.inside_air_speed_m_s, **aircraft},
-                   scenario["cabin_c"], conv.inside_convection_w_m2_k, methods["interior_h"])
+                   effective_scenario["cabin_c"], conv.inside_convection_w_m2_k, methods["interior_h"])
     params = replace(params, convection=replace(conv, inside_convection_w_m2_k=h))
     if methods["skin_boundary"] != "handoff_table" and controls["environment_enabled"]:
-        flux = solar_flux(scenario["altitude_m"], scenario["cold"])
+        if unified_op is not None:
+            flux = float(unified_op["solar_irradiance_w_m2"])
+        elif effective_scenario.get("solar_irradiance_w_m2") is not None:
+            flux = float(effective_scenario["solar_irradiance_w_m2"])
+        else:
+            flux = solar_flux(effective_scenario["altitude_m"], effective_scenario["cold"])
         u = 1. / (1. / h + params.wall.nominal_thickness_m / params.wall.conductivity_w_m_k)
-        balance = skin_boundary(scenario, methods, aircraft.get("outer_surface", {}), scenario["cabin_c"],
-                                flux, u if switches["wall"] else 0.)
+        balance = skin_boundary(effective_scenario, methods, aircraft.get("outer_surface", {}),
+                                effective_scenario["cabin_c"], flux, u if switches["wall"] else 0.,
+                                operating_point=unified_op)
         local.update(skin_boundary="prescribed", prescribed_skin_c=balance["skin_temperature_c"], skin_balance=balance)
         kernels["skin.boundary"] = BUILTIN_STRATEGIES["skin.boundary", "prescribed"].implementation
     if methods["air_gap"] != "handoff_legacy":
@@ -121,18 +152,23 @@ def handoff_sources(case: Row, scenario: Row, aircraft: Row, options: Row, contr
     """Build independent sources for the existing balance without introducing new graph nodes."""
     from .parametric_run import CH3_CHANNELS, auxiliary_loads
 
+    eff_scenario = controls.get("effective_scenario", scenario)
     physical = case["physical_outputs"]
     if "skin_balance" in controls:
         physical["skin_balance"] = controls["skin_balance"]
-    if "occupancy_fraction" in scenario:
-        fraction = scenario["occupancy_fraction"]
+    if "occupancy_fraction" in eff_scenario:
+        fraction = eff_scenario["occupancy_fraction"]
         physical["personnel_by_zone"] = tuple(value * fraction for value in physical["personnel_by_zone"])
         physical["personnel"] = sum(physical["personnel_by_zone"])
         for role in case["detail_breakdown"]["personnel"]:
             role["factor"] *= fraction
             role["heat_w"] *= fraction
-    temperatures = dict.fromkeys(("cockpit", "cabin"), scenario["cabin_c"])
-    auxiliary_loads(aircraft, scenario, temperatures, case["t_skin_c"], options["switches"], physical)
+    zone_temps = case.get("zone_temperatures") or {}
+    temperatures = {
+        "cockpit": zone_temps.get("cockpit", eff_scenario["cabin_c"]),
+        "cabin": zone_temps.get("cabin", eff_scenario["cabin_c"]),
+    }
+    auxiliary_loads(aircraft, eff_scenario, temperatures, case["t_skin_c"], options["switches"], physical)
     sources = []
     for key, (table, label, _) in CH3_CHANNELS.items():
         rows = physical.get(table, {})
@@ -194,7 +230,24 @@ def finish_handoff(case: Row, options: Row, controls: Row, scenario: Row, source
             trace["section"] = detail
             method = options["methods"]["skin_boundary"]
             if method == "adiabatic_recovery":
-                trace["formula_text"] = "T_s=T_a(1+0.2 r Ma²)"
+                op = controls.get("operating_point")
+                if op and op.get("skin_source") in ("explicit_skin_c", "specified", "ambient_c", "ambient"):
+                    pass
+                else:
+                    if op and op.get("solar_source") == "specified":
+                        solar_suffix = ", q_s=q_{s,input}"
+                    elif case.get("cold") or (op and op.get("solar_source") in ("handoff_cold_zero", "cold_zero")):
+                        solar_suffix = ", q_s=0"
+                    else:
+                        solar_suffix = ", q_s=1130+0.05h−(19h²)/7569000"
+                    if "recovery_factor_effective" in detail:
+                        trace["formula_text"] = "T_s=(T_a+273.15)(1+f Ma²)−273.15" + solar_suffix
+                        trace["substitutions"].extend([
+                            field("f", detail["recovery_factor_effective"], "-", "集总恢复因子"),
+                            field("r_equiv", detail["r_equiv"], "-", "等效恢复系数"),
+                        ])
+                    else:
+                        trace["formula_text"] = "T_s=(T_a+273.15)(1+0.2 r Ma²)−273.15" + solar_suffix
             else:
                 trace["formula_text"] = "h_o(T_r−T_s)+q_{rad}+α q_s=" + ("K(T_s−T_c)" if method == "coupled_balance_3_67" else "0")
                 trace["substitutions"].extend([field("h_o", detail["exterior_h"]["h_o_w_m2_k"], "W/(m² K)", "外表面对流系数"),
@@ -214,10 +267,11 @@ def finish_handoff(case: Row, options: Row, controls: Row, scenario: Row, source
     sankey["balance"] = dict(input_w=incoming, output_w=case["total_w"], residual_w=residual,
                              tolerance_w=1e-4, passed=passed, zone_residuals_w=zone_residuals)
     if options["switches"]["transient"]:
+        eff_scenario = controls.get("effective_scenario", scenario)
         p = controls["parameters"]
         defaults = dict(insulation_thickness_m=p.wall.nominal_thickness_m,
                         insulation_conductivity_w_m_k=p.wall.conductivity_w_m_k, skin_thickness_m=p.wall.skin_thickness_m)
-        case["transient_series"] = transient_series(options, scenario, case["t_skin_c"], case["t_cabin_c"],
+        case["transient_series"] = transient_series(options, eff_scenario, case["t_skin_c"], case["t_cabin_c"],
             p.convection.inside_convection_w_m2_k, fsum(seg.area_m2 for seg in p.segments), case["total_w"],
             case["branches_w"]["skin_band"] + case["branches_w"]["frame_stringer"], defaults)
     return case

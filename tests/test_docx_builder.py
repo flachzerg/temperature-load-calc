@@ -7,7 +7,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from temperature_load.docx_builder import (
-    TableCell, add_equations, add_table, build_docx_package, chapter, paragraph, section_break, section_properties,
+    TableCell, add_equations, add_figure, add_table, build_docx_package, chapter, paragraph, section_break, section_properties,
 )
 from temperature_load.report import generate_formula_document
 
@@ -208,3 +208,31 @@ class BuilderTests(unittest.TestCase):
         ids = {s.get(W + "styleId") for s in parts["word/styles.xml"].findall("w:style", NS)}
         for part in (doc, head, footer):
             self.assertTrue({s.get(W + "val") for s in part.findall(".//w:pStyle", NS)} <= ids)
+
+    def test_media_and_inline_figure_ooxml(self) -> None:
+        """Embed PNG bytes into word/media with matching content types, rels, and wp:inline."""
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00"
+            b"\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        body = ET.Element(W + "body")
+        add_figure(body, "rIdBlueprint", width_emu=5_486_400, height_emu=2_057_400, doc_pr_id=7, name="BP")
+        styles = (TEMPLATE / "handoff_styles.xml").read_bytes()
+        raw = build_docx_package(body, styles_xml=styles, media={"rIdBlueprint:blueprint.png": tiny_png})
+        with ZipFile(BytesIO(raw)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read("word/media/blueprint.png"), tiny_png)
+            ct = ET.fromstring(archive.read("[Content_Types].xml"))
+            self.assertTrue(any(
+                el.get("Extension") == "png" and el.get("ContentType") == "image/png"
+                for el in ct
+            ))
+            rels = ET.fromstring(archive.read("word/_rels/document.xml.rels"))
+            self.assertTrue(any(
+                el.get("Id") == "rIdBlueprint" and el.get("Target") == "media/blueprint.png"
+                for el in rels
+            ))
+            doc = ET.fromstring(archive.read("word/document.xml"))
+            wp_ns = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            self.assertIsNotNone(doc.find(f".//{{{wp_ns}}}inline"))

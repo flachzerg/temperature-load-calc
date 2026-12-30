@@ -513,6 +513,530 @@ class WorkflowReportTests(unittest.TestCase):
         for col in ("structural_physical_w", "structural_applied_w", "custom_cockpit_w", "custom_cabin_w"):
             self.assertIn(col, rows[0])
 
+    def test_optional_blueprint_figure_before_section_2_1(self) -> None:
+        """Formal delivery DOCX reports omit schematic blueprint/3D media even if caller supplies bytes."""
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x05\x00\x00\x00\x01\xe0"
+            b"\x08\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        res = select_export_scope(calculate_workflow(self.project, scenario_id=HOT, single_case_only=False), "envelope")
+        raw = generate_workflow_docx(res, blueprint_png=tiny_png, project=self.project, embed_blueprint=True)
+        with ZipFile(BytesIO(raw)) as archive:
+            self.assertIsNone(archive.testzip())
+            media = [n for n in archive.namelist() if n.startswith("word/media/")]
+            self.assertEqual(media, [])
+            doc = ET.fromstring(archive.read("word/document.xml"))
+            rels = ET.fromstring(archive.read("word/_rels/document.xml.rels"))
+        self.assertFalse(any(el.get("Id") in ("rIdBlueprint", "rIdBlueprintIso") for el in rels))
+        self.assertNotIn("图 2-1", content(doc))
+
+    def test_parametric_vnext_docx_human_titles_tables_and_clean_symbols(self) -> None:
+        """Parametric/vNext DOCX aligns with archive Cover + Ch.1-6 + Appendix A, landscape Ch.5, zero fake blueprints."""
+        from temperature_load.domains.thermal_cabin.pack import ParametricAdapter
+        from temperature_load.domains.thermal_cabin.vnext import derive_from_baseline
+        from temperature_load.domains.thermal_cabin.vnext.adapter import HANDOFF
+
+        proj = derive_from_baseline(HANDOFF)
+        proj["model"]["name"] = "客户验证公务机（测试构型）"
+        proj["workflow"]["options"] = {
+            "profile": "ch3_steady_full",
+            "methods": {"skin_boundary": "coupled_balance_3_67"},
+        }
+        proj["scenario_sets"] = [{
+            "id": "custom-test-slug-id",
+            "name": "高空巡航核验工况集",
+            "scenarios": [
+                {
+                    "id": "case-a",
+                    "label": "地面 冷天 -49 | -115 m",
+                    "mode": "ground",
+                    "weather": "冷天 -49",
+                    "altitude_m": -115.0,
+                    "ambient_c": -49.0,
+                    "cabin_c": 24.0,
+                    "cold": True,
+                },
+                {
+                    "id": "case-b",
+                    "label": "高空巡航 11000m Ma0.82",
+                    "mode": "flight",
+                    "weather": "ISA",
+                    "altitude_m": 11000.0,
+                    "ambient_c": -56.5,
+                    "mach": 0.82,
+                    "cabin_c": 24.0,
+                    "cold": False,
+                },
+            ],
+        }]
+        res = ParametricAdapter(proj, proj["workflow"]).calculate(scenario_set_id="custom-test-slug-id")
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x05\x00\x00\x00\x01\xe0"
+            b"\x08\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        raw = generate_workflow_docx(res, project=proj, blueprint_png=tiny_png, blueprint_iso_png=tiny_png, embed_blueprint=True)
+        with ZipFile(BytesIO(raw)) as archive:
+            self.assertIsNone(archive.testzip())
+            doc = ET.fromstring(archive.read("word/document.xml"))
+            header = ET.fromstring(archive.read("word/header1.xml"))
+            rels = ET.fromstring(archive.read("word/_rels/document.xml.rels"))
+            media = [n for n in archive.namelist() if n.startswith("word/media/")]
+            self.assertEqual(media, [])
+        rel_ids = {el.get("Id") for el in rels}
+        self.assertNotIn("rIdBlueprint", rel_ids)
+        self.assertNotIn("rIdBlueprintIso", rel_ids)
+        text = content(doc)
+        # 3-line Cover + Chapters 1..6 + Appendix A.
+        self.assertEqual(paragraphs_of(doc, "HandoffCoverTitle"), ["客户验证公务机（测试构型） 座舱热载荷计算报告"])
+        self.assertIn("客户验证公务机（测试构型） 座舱热载荷计算报告", content(header))
+        chapters = paragraphs_of(doc, "HandoffChapter")
+        self.assertEqual(chapters[:3], ["1　概述", "2　输入数据", "3　计算方法"])
+        self.assertTrue(chapters[3].startswith("4　代表工况计算过程"))
+        self.assertEqual(chapters[4:], ["5　包线工况结果", "6　结论与假设", "附录 A　小温差工况 UA 异常值"])
+        # Landscape Ch.5 section surrounded by portrait body & appendix sections.
+        sections = list(doc.iter(W + "sectPr"))
+        self.assertEqual([s.find(W + "pgSz").get(W + "orient", "portrait") for s in sections], ["portrait", "landscape", "portrait"])
+        # Terminology & leak hygiene: 壁板腔深 (never 净空), zero raw LaTeX/IDs/underscores.
+        self.assertIn("壁板腔深", text)
+        self.assertNotIn("净空", text)
+        self.assertIn("高空巡航核验工况集", text)
+        self.assertNotIn("parametric-cabin", text)
+        self.assertNotIn("custom-test-slug-id", text)
+        self.assertNotIn("结构 0 W", text)
+        self.assertNotIn(r"\mathrm{", text)
+        self.assertNotIn("[]", text)
+        self.assertNotIn(" | ", text)
+        self.assertEqual(text.count("Tr 恢复温度 [°C]"), 1)
+        self.assertNotIn("T_r", text)
+        self.assertNotIn("Q_wall", text)
+        sub_nodes = [el for el in doc.findall(f".//{W}vertAlign") if el.get(W + "val") == "subscript"]
+        self.assertGreater(len(sub_nodes), 0)
+        # Paired landscape Ch.5 heat load (14515 twips) + UA (13381 twips) tables.
+        self.assertEqual(len(tables_of(doc, 14515)), 2)
+        self.assertEqual(len(tables_of(doc, 13381)), 2)
+
+    def test_native_v3_supersonic_and_widebody_docx_generalization(self) -> None:
+        """Model 4 (supersonic) & Model 5 (widebody-280) native v3 DOCX export cleanly with zero raw keys or fake blueprints."""
+        from temperature_load.domains.thermal_cabin.pack import ParametricAdapter
+        from temperature_load.domains.thermal_cabin.vnext import derive_from_baseline, resolve_vnext_model
+        from temperature_load.workbench.registry import builtin_workflow_registry
+
+        catalog = {p["id"]: p for p in builtin_workflow_registry().catalog()["presets"]}
+
+        # 1. Model 4: supersonic single-seat demonstrator (no cabin leakage, real station spans, no raw entity slugs).
+        m4 = catalog["preset:supersonic-demo"]["default_project"]
+        m4_res = ParametricAdapter(m4, m4["workflow"]).calculate(scenario_set_id=m4["scenario_sets"][0]["id"])
+        m4_docx = generate_workflow_docx(m4_res, project=m4)
+        with ZipFile(BytesIO(m4_docx)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual([n for n in archive.namelist() if n.startswith("word/media/")], [])
+            m4_doc = ET.fromstring(archive.read("word/document.xml"))
+        m4_text = content(m4_doc)
+        self.assertIn("S1–S9 框", m4_text)
+        self.assertIn("S9–S10 框", m4_text)
+        self.assertIn("最小总热载荷（冷端）", m4_text)
+        self.assertNotIn("最大散热（冷端）", m4_text)
+        self.assertNotIn("净空", m4_text)
+        self.assertNotIn("segment:", m4_text)
+        self.assertNotIn("window:", m4_text)
+        self.assertNotIn("partition:", m4_text)
+        self.assertNotIn("cockpit", m4_text.lower())
+        self.assertNotIn("客舱", m4_text)
+        m4_tables = [t for t in tables_of(m4_doc, 8958) if t.find(".//" + M + "oMath") is None]
+        airframe_rows_m4 = rows_of(m4_tables[0])
+        self.assertFalse(any(cell.strip() == "/" for row in airframe_rows_m4 for cell in row))
+        # P1-2 native v3 regression: Table 2-2 uses resolve_stack() closure (48.5 mm residual air gap, not nominal 0.0 mm).
+        m4_wall_tbl = next(rows_of(t) for t in m4_tables if rows_of(t)[0][0] == "舱段 / 分带")
+        self.assertEqual(m4_wall_tbl[1][5], "48.5")
+
+        # P1-2 native v3 78-seat airliner regression: outer skin_gap_8mm goes to 外气隙, residual primary_gap goes to 内气隙,
+        # and derived frame_fin resolves fin_height_m from reference frame 16 (compressing rib insulation when frame grows).
+        air78 = json.loads(json.dumps(catalog["preset:airliner-78"]["default_project"]))
+        for fr in air78["model"]["frames"]:
+            if fr["label"] == "16":
+                fr["height_m"] = 0.085  # 85 mm fin + 2 mm skin inside 104 mm rib clearance -> 17.0 mm effective insulation (was 30 mm)
+        air78_res = ParametricAdapter(air78, air78["workflow"]).calculate(scenario_set_id=air78["scenario_sets"][0]["id"])
+        air78_docx = generate_workflow_docx(air78_res, project=air78)
+        with ZipFile(BytesIO(air78_docx)) as archive:
+            self.assertIsNone(archive.testzip())
+            air78_doc = ET.fromstring(archive.read("word/document.xml"))
+        air78_tables = [t for t in tables_of(air78_doc, 8958) if t.find(".//" + M + "oMath") is None]
+        air78_wall_tbl = next(rows_of(t) for t in air78_tables if rows_of(t)[0][0] == "舱段 / 分带")
+        net_skin_row = air78_wall_tbl[1]
+        self.assertEqual(net_skin_row[2], "50.0")
+        self.assertEqual(net_skin_row[4], "等效 R=0.1208")
+        self.assertEqual(net_skin_row[5], "18.0")
+        rib_row = air78_wall_tbl[2]
+        self.assertEqual(rib_row[1], "104.0")
+        self.assertEqual(rib_row[2], "17.0")
+
+        # Fallback regression: when reference_frame_id is omitted on a shared rib stack, Table 2-2 resolves
+        # each referencing segment's start_frame_id height independently and merges only identical closures
+        # (cockpit 85 mm -> 17.0 mm; cabin/cargo 72 mm -> 30.0 mm).
+        air78_no_ref = json.loads(json.dumps(catalog["preset:airliner-78"]["default_project"]))
+        rib_stack = next(st for st in air78_no_ref["model"]["layer_stacks"] if st["id"] == "stack:frame_rib")
+        rib_stack.get("metadata", {}).pop("reference_frame_id", None)
+        first_seg_start_fid = air78_no_ref["model"]["segments"][0]["start_frame_id"]
+        for fr in air78_no_ref["model"]["frames"]:
+            if fr["id"] == first_seg_start_fid:
+                fr["height_m"] = 0.085
+        air78_no_ref_res = ParametricAdapter(air78_no_ref, air78_no_ref["workflow"]).calculate(
+            scenario_set_id=air78_no_ref["scenario_sets"][0]["id"]
+        )
+        air78_no_ref_docx = generate_workflow_docx(air78_no_ref_res, project=air78_no_ref)
+        with ZipFile(BytesIO(air78_no_ref_docx)) as archive:
+            self.assertIsNone(archive.testzip())
+            air78_no_ref_doc = ET.fromstring(archive.read("word/document.xml"))
+        air78_no_ref_tables = [t for t in tables_of(air78_no_ref_doc, 8958) if t.find(".//" + M + "oMath") is None]
+        air78_no_ref_wall_tbl = next(rows_of(t) for t in air78_no_ref_tables if rows_of(t)[0][0] == "舱段 / 分带")
+        # Expect header + 1 merged net-skin row + 2 distinct rib closure rows (17.0 mm and 30.0 mm).
+        self.assertEqual(len(air78_no_ref_wall_tbl), 4)
+        self.assertEqual(air78_no_ref_wall_tbl[2][1], "104.0")
+        self.assertEqual(air78_no_ref_wall_tbl[2][2], "17.0")
+        self.assertIn("驾驶舱", air78_no_ref_wall_tbl[2][0])
+        self.assertEqual(air78_no_ref_wall_tbl[3][1], "104.0")
+        self.assertEqual(air78_no_ref_wall_tbl[3][2], "30.0")
+        self.assertIn("客舱前段", air78_no_ref_wall_tbl[3][0])
+
+        # 2. Model 5: 280-seat widebody (6 zones -> landscape Ch.5 heat + UA + transposed multi-zone table).
+        m5 = catalog["preset:widebody-280"]["default_project"]
+        m5_res = ParametricAdapter(m5, m5["workflow"]).calculate(scenario_set_id=m5["scenario_sets"][0]["id"])
+        m5_docx = generate_workflow_docx(m5_res, project=m5)
+        with ZipFile(BytesIO(m5_docx)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual([n for n in archive.namelist() if n.startswith("word/media/")], [])
+            m5_doc = ET.fromstring(archive.read("word/document.xml"))
+        m5_text = content(m5_doc)
+        self.assertIn("W1–W7 框", m5_text)
+        self.assertIn("W31–W55 框", m5_text)
+        self.assertIn("壁板腔深", m5_text)
+        self.assertNotIn("净空", m5_text)
+        for z_name in ("驾驶舱", "头等舱", "商务舱", "经济舱前段", "经济舱后段", "下层货舱"):
+            self.assertIn(z_name, m5_text)
+        self.assertNotIn("segment:", m5_text)
+        self.assertNotIn("cockpit", m5_text.lower())
+        m5_portrait_tables = [t for t in tables_of(m5_doc, 8958) if t.find(".//" + M + "oMath") is None]
+        airframe_rows_m5 = rows_of(m5_portrait_tables[0])
+        self.assertFalse(any(cell.strip() == "/" for row in airframe_rows_m5 for cell in row))
+        m5_heat_tables = tables_of(m5_doc, 14515)
+        self.assertGreaterEqual(len(m5_heat_tables), 2)
+        summary_rows_m5 = rows_of(m5_heat_tables[0])
+        self.assertIn("内部热源", summary_rows_m5[0])
+        for data_row in summary_rows_m5[1:]:
+            branch_sum = sum(float(data_row[i]) for i in (4, 5, 6, 7))
+            self.assertAlmostEqual(branch_sum, float(data_row[8]), places=1)
+        all_heat_case_labels = [row[0] for tbl in m5_heat_tables[:-1] for row in rows_of(tbl)[1:]]
+        self.assertTrue(
+            any("12500\u00a0m" in lbl and "Ma\u00a00.84" in lbl for lbl in all_heat_case_labels),
+            f"Expected non-breaking unit binding in Ch.5 case labels, got {all_heat_case_labels}",
+        )
+        self.assertTrue(
+            any("−40\u00a0°C" in lbl for lbl in all_heat_case_labels),
+            f"Expected non-breaking unit binding on negative temperature in Ch.5, got {all_heat_case_labels}",
+        )
+        # Verify transposed multi-zone summary table in Ch.5 for 6-zone widebody.
+        zone_rows_m5 = rows_of(m5_heat_tables[-1])
+        self.assertEqual(zone_rows_m5[0][0], "温区")
+        self.assertEqual(zone_rows_m5[-1][0], "合计")
+        self.assertEqual([r[0] for r in zone_rows_m5[1:-1]], ["驾驶舱", "头等舱", "商务舱", "经济舱前段", "经济舱后段", "下层货舱"])
+        # Verify zero drawing elements (pure engineering report) and valid ECMA-376 w:pPr ordering.
+        self.assertEqual(len(m5_doc.findall(f".//{W}drawing")), 0)
+        for ppr in m5_doc.findall(f".//{W}pPr"):
+            tags = [child.tag.rsplit("}", 1)[-1] for child in list(ppr)]
+            self.assertLessEqual(tags.count("ind"), 1, f"Duplicate w:ind in w:pPr: {tags}")
+            if "spacing" in tags and "ind" in tags:
+                self.assertLess(tags.index("spacing"), tags.index("ind"), f"Invalid w:pPr order: {tags}")
+            if "ind" in tags and "jc" in tags:
+                self.assertLess(tags.index("ind"), tags.index("jc"), f"Invalid w:pPr order: {tags}")
+            if "spacing" in tags and "jc" in tags:
+                self.assertLess(tags.index("spacing"), tags.index("jc"), f"Invalid w:pPr order: {tags}")
+
+        # 3. Every aircraft baseline (including beamless layered_floor_v1 presets) derives cleanly to valid vnext-1.
+        for baseline_id in (
+            "handoff-cabin-20261220",
+            "preset:airliner-78",
+            "preset:bizjet-4zone",
+            "preset:supersonic-demo",
+            "preset:widebody-280",
+        ):
+            derived = derive_from_baseline(baseline_id)
+            resolved = resolve_vnext_model(derived["model"])
+            errors = [d for d in resolved.get("diagnostics", []) if d.get("severity") == "error"]
+            self.assertTrue(resolved["valid"], f"Baseline {baseline_id} failed vnext resolve: {errors}")
+
+    def test_parametric_html_csv_and_small_dt_appendix(self) -> None:
+        """Parametric HTML & expanded CSV exports succeed cleanly, and zero/small-ΔT cases render properly."""
+        from temperature_load.domains.thermal_cabin.pack import PARAMETRIC_ID, ThermalCabinPack
+        from temperature_load.domains.thermal_cabin.vnext import derive_from_baseline
+        from temperature_load.domains.thermal_cabin.vnext.adapter import HANDOFF
+
+        proj = derive_from_baseline(HANDOFF)
+        proj["model"]["name"] = "测试公务机"
+        proj["scenario_sets"] = [{
+            "id": "dt-check",
+            "name": "小温差与零温差核验集",
+            "scenarios": [
+                {
+                    "id": "zero-dt",
+                    "label": "零温差工况",
+                    "mode": "ground",
+                    "weather": "ISA",
+                    "altitude_m": 0.0,
+                    "skin_c": 24.0,
+                    "ambient_c": 24.0,
+                    "cabin_c": 24.0,
+                },
+                {
+                    "id": "small-dt",
+                    "label": "小温差工况",
+                    "mode": "flight",
+                    "weather": "ISA+25",
+                    "altitude_m": 7000.0,
+                    "skin_c": 23.0,
+                    "ambient_c": -5.0,
+                    "cabin_c": 24.0,
+                },
+                {
+                    "id": "normal-dt",
+                    "label": "常规巡航工况",
+                    "mode": "flight",
+                    "weather": "ISA",
+                    "altitude_m": 6000.0,
+                    "ambient_c": -24.0,
+                    "mach": 0.63,
+                    "cabin_c": 24.0,
+                },
+            ],
+        }]
+        pack = ThermalCabinPack(PARAMETRIC_ID)
+        self.assertIn("html", pack.describe()["view_projection"]["export_formats"])
+        res = pack.compile(proj, proj["workflow"]).calculate(scenario_set_id="dt-check")
+
+        # 1. Expanded CSV export.
+        csv_name, _, csv_bytes = pack.export(res, "csv", project=proj)
+        self.assertTrue(csv_name.endswith(".csv"))
+        csv_rows = list(csv.DictReader(StringIO(csv_bytes.decode("utf-8-sig"))))
+        self.assertEqual(len(csv_rows), 3)
+        for col in (
+            "scenario_id", "label", "mode", "altitude_m", "ambient_c", "cabin_c",
+            "outer_temp_c", "wall_w", "floor_bulkhead_w", "glazing_solar_w",
+            "internal_w", "total_w", "ua_total_w_k",
+        ):
+            self.assertIn(col, csv_rows[0])
+        self.assertEqual(csv_rows[0]["ua_total_w_k"], "")
+        self.assertTrue(isfinite(float(csv_rows[2]["ua_total_w_k"])))
+
+        # 2. Offline HTML calculation book (pure engineering, zero schematic SVG, zero raw workflow_id).
+        html_name, _, html_bytes = pack.export(res, "html", project=proj)
+        self.assertEqual(html_name, "thermal-load-calculation.html")
+        html_text = html_bytes.decode("utf-8")
+        self.assertIn("测试公务机 座舱热载荷计算报告", html_text)
+        self.assertIn("1　概述", html_text)
+        self.assertIn("2　输入数据", html_text)
+        self.assertIn("壁板腔深", html_text)
+        self.assertNotIn("净空", html_text)
+        self.assertNotIn("parametric-cabin", html_text)
+        self.assertNotIn("<svg", html_text)
+        self.assertIn("附录 A　小温差工况 UA 异常值", html_text)
+        self.assertIn("http://www.w3.org/1998/Math/MathML", html_text)
+
+        # 3. DOCX Appendix A & zero-ΔT "/" handling.
+        docx_name, _, docx_bytes = pack.export(res, "docx", project=proj)
+        self.assertEqual(docx_name, "thermal-load-report.docx")
+        with ZipFile(BytesIO(docx_bytes)) as zf:
+            self.assertEqual([n for n in zf.namelist() if n.startswith("word/media/")], [])
+            doc = ET.fromstring(zf.read("word/document.xml"))
+        ua_tables = tables_of(doc, 13381)
+        zero_ua_row = rows_of(ua_tables[0])[1]
+        self.assertEqual(zero_ua_row[-1], "/")
+        appendix_text = content(doc).split("附录 A")[-1]
+        self.assertIn("表 A-1", appendix_text)
+        self.assertIn("零温差工况", appendix_text)
+        self.assertIn("小温差工况", appendix_text)
+
+    def test_docx_builder_security_math_and_export_script_hardening(self) -> None:
+        """Cover P0/P1 audit regressions: rel ID uniqueness, math subscripts, zero-zone tables, and preset CLI."""
+        import importlib.util
+        from temperature_load.docx_builder import TableCell, build_docx_package, paragraph
+        from temperature_load.workflow_report import _bind_cell_nbsp, _bind_unit_nbsp
+
+        # 1. Duplicate/reserved relationship IDs and case-colliding media names must fail fast.
+        body = ET.Element(W + "body")
+        paragraph(body, "hello")
+        styles = ET.Element(W + "styles")
+        with self.assertRaises(ValueError):
+            build_docx_package(body, styles_xml=styles, media={"rIdStyles:a.png": b"x"})
+        with self.assertRaises(ValueError):
+            build_docx_package(body, styles_xml=styles, media={"rIdA:a.png": b"x", "rIdA:b.png": b"y"})
+        with self.assertRaises(ValueError):
+            build_docx_package(body, styles_xml=styles, media={"rIdA:a.png": b"x", "rIdB:A.PNG": b"y"})
+        with self.assertRaises(ValueError):
+            build_docx_package(body, styles_xml=styles, media={":a.png": b"x"})
+
+        # 2. run_math_text preserves bold, avoids swallowing operators/trailing commas, and handles Greek rho.
+        math_body = ET.Element(W + "body")
+        p_math = paragraph(math_body, "关系 T_r, T_r+5 与 ρ_air", bold=True, math_subscripts=True)
+        runs = p_math.findall(f"./{W}r")
+        self.assertTrue(all(r.find(f"./{W}rPr/{W}b") is not None for r in runs))
+        sub_texts = ["".join(r.itertext()) for r in runs if r.find(f"./{W}rPr/{W}vertAlign") is not None]
+        self.assertEqual(sub_texts, ["r", "r", "air"])
+
+        # 3. _bind_unit_nbsp preserves newlines, binds Mach/units/inline-minus, skips hyphenated names, keeps TableCell.
+        self.assertEqual(_bind_unit_nbsp("12500\nm"), "12500\nm")
+        self.assertEqual(_bind_unit_nbsp("巡航Ma 0.84 9000 m"), "巡航Ma\u00a00.84 9000\u00a0m")
+        self.assertEqual(_bind_unit_nbsp("极寒 -56.5°C"), "极寒 \u201156.5°C")
+        self.assertEqual(_bind_unit_nbsp("W1 W-型"), "W1 W-型")
+        cell = _bind_cell_nbsp(TableCell("高度 100 m", col_span=2, bold=True))
+        self.assertIsInstance(cell, TableCell)
+        self.assertEqual(cell.text, "高度 100\u00a0m")
+        self.assertEqual(cell.col_span, 2)
+
+        # 4. Zero-zone parametric result skips bogus Table 2-2, and user segment names like AB_12 are not subscripted.
+        zero_zone_res = {
+            "workflow_id": "parametric-cabin",
+            "scenario_set_id": "custom",
+            "cases": [{
+                "scenario_id": "c1",
+                "label": "标准工况 5000 m",
+                "mode": "flight",
+                "altitude_m": 5000.0,
+                "outer_temp_c": -10.0,
+                "wall_w": 100.0,
+                "floor_bulkhead_w": 50.0,
+                "glazing_solar_w": 25.0,
+                "internal_w": 25.0,
+                "total_w": 200.0,
+                "node_traces": {
+                    "wall": {
+                        "title": "各舱段传热",
+                        "formula_notation": "Q_wall = A_skin,1",
+                        "symbols": [{"symbol": "A_skin,1", "name": "舱段 AB_12 净蒙皮", "unit": "m²"}],
+                        "outputs": [{"label": "舱段 AB_12 传热", "symbol": "Q_wall", "value": 100.0, "unit": "W"}],
+                    }
+                },
+            }],
+        }
+        zero_docx = generate_workflow_docx(zero_zone_res, project={"model": {"name": "零温区测试机", "zones": []}})
+        with ZipFile(BytesIO(zero_docx)) as zf:
+            z_doc = ET.fromstring(zf.read("word/document.xml"))
+        z_text = content(z_doc)
+        self.assertIn("表 5-1", z_text)
+        self.assertIn("表 5-2", z_text)
+        self.assertNotIn("表 2-2", z_text)
+        self.assertIn("AB_12", z_text)
+        z_subs = [
+            "".join(r.itertext())
+            for r in z_doc.findall(f".//{W}r")
+            if r.find(f"./{W}rPr/{W}vertAlign") is not None
+        ]
+        self.assertIn("skin,1", z_subs)
+        self.assertIn("wall", z_subs)
+        self.assertNotIn("12", z_subs)
+
+        # 5. export_preset_reports CLI validation, path collision guard, Model 3 partition/boundary consistency, and audit checks.
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "export_preset_reports.py"
+        spec = importlib.util.spec_from_file_location("export_preset_reports", script_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for bad_sel in ("model6", ",", "model1,modle5", "all,model4", ""):
+            with self.assertRaises(ValueError):
+                mod.parse_models_arg(bad_sel)
+        self.assertEqual(mod.parse_models_arg("model4,model5"), ["model4", "model5"])
+        self.assertTrue(mod._paths_collide(Path("tmp/A.docx"), Path("tmp/a.DOCX")))
+        m3 = mod.build_model_3_highspeed_multizone()
+        b26_parts = [p for p in m3["model"]["partitions"] if p.get("frame_id") == "frame-26"]
+        self.assertTrue(b26_parts and all(p.get("left_zone_id") == "avionics" for p in b26_parts))
+        case3 = m3["scenario_sets"][0]["scenarios"][2]
+        self.assertNotIn("skin_mode", case3)
+        self.assertIn("耦合蒙皮", case3["label"])
+        # Audit must fail degraded 0-figure DOCX unless allow_degraded_figures=True, and catch uppercase/zone/symbol leaks.
+        zero_audit_strict = mod.audit_docx(zero_docx, "zero_strict", allow_degraded_figures=False)
+        self.assertFalse(zero_audit_strict["passed"])
+        self.assertEqual(zero_audit_strict["figure_status"], "degraded")
+        leak_body = ET.Element(W + "body")
+        paragraph(leak_body, "泄漏 segment:A 与 zone:avionics 与 UA_wall 与 η_b")
+        leak_docx = build_docx_package(leak_body, styles_xml=styles)
+        leak_audit = mod.audit_docx(leak_docx, "leak_test", allow_degraded_figures=True)
+        self.assertFalse(leak_audit["passed"])
+        found_matches = {item["match"] for item in leak_audit["leaked_keys"]}
+        self.assertTrue({"segment:A", "zone:avionics", "UA_wall", "η_b"}.issubset(found_matches))
+
+    def test_parametric_wall_table_mirrors_solver_closure_and_html_ch3_skin_method(self) -> None:
+        """P1-2 & P2-7: Table 2-2 reflects inherited defaults + outer/inner gaps, HTML Ch.3 mirrors skin_boundary, and delivery report avoids 净空."""
+        from temperature_load.domains.thermal_cabin.pack import ParametricAdapter
+        from temperature_load.domains.thermal_cabin.vnext import derive_from_baseline
+        from temperature_load.domains.thermal_cabin.vnext.adapter import HANDOFF
+
+        # P2-7a: Historical delivery DOCX report must use 壁板腔深 (zero 净空).
+        delivery_text = content(parts_of(self.result)["word/document.xml"])
+        self.assertNotIn("净空", delivery_text)
+
+        # P1-2 & P2-7b: vNext model inheriting thermal_defaults.insulation_thickness_m with fixed outer_gap + equivalent_r inner_gap,
+        # plus a zero-cavity segment (clearance_m=0.0) that must report 0.0 mm effective insulation (matching resolver.py:125).
+        proj = derive_from_baseline(HANDOFF)
+        proj["model"]["thermal_defaults"]["insulation_thickness_m"] = 0.065
+        seg0 = proj["model"]["segments"][0]
+        seg0["wall"]["net_skin"]["clearance_m"] = 0.090
+        seg0["wall"]["net_skin"]["insulation"] = {"conductivity_w_m_k": 0.04}
+        seg0["wall"]["net_skin"]["outer_gap"] = {
+            "enabled": True,
+            "thickness_mode": "fixed",
+            "thickness_m": 0.012,
+            "equivalent_r_m2_k_w": None,
+        }
+        seg0["wall"]["net_skin"]["inner_gap"] = {
+            "enabled": True,
+            "thickness_mode": "equivalent_r",
+            "thickness_m": None,
+            "equivalent_r_m2_k_w": 0.35,
+        }
+        seg1 = proj["model"]["segments"][1]
+        seg1["wall"]["net_skin"]["clearance_m"] = 0.0
+        seg1["wall"]["net_skin"]["insulation"] = {"conductivity_w_m_k": 0.04}
+        seg1["wall"]["net_skin"]["outer_gap"] = {"enabled": False, "thickness_mode": "fixed", "thickness_m": None}
+        seg1["wall"]["net_skin"]["inner_gap"] = {"enabled": False, "thickness_mode": "fixed", "thickness_m": None}
+        proj["workflow"]["options"] = {
+            "profile": "ch3_steady_full",
+            "methods": {"skin_boundary": "coupled_balance_3_67"},
+        }
+        res = ParametricAdapter(proj, proj["workflow"]).calculate(scenario_set_id=proj["scenario_sets"][0]["id"])
+        html_text = generate_workflow_html(res, project=proj).decode("utf-8")
+        docx_bytes = generate_workflow_docx(res, project=proj)
+        with ZipFile(BytesIO(docx_bytes)) as archive:
+            self.assertIsNone(archive.testzip())
+            doc_xml = ET.fromstring(archive.read("word/document.xml"))
+            doc_text = content(doc_xml)
+
+        # Verify Table 2-2 separates outer_gap & inner_gap columns and reports 0.0 mm insulation when clearance_m == 0.0.
+        wall_tbl = next(
+            rows_of(t)
+            for t in tables_of(doc_xml, 8958)
+            if t.find(".//" + M + "oMath") is None and rows_of(t)[0][0] == "舱段 / 分带"
+        )
+        self.assertEqual(wall_tbl[0], ["舱段 / 分带", "壁板腔深 mm", "隔热层 mm", "内饰板 mm", "外气隙 mm", "内气隙 mm"])
+        self.assertEqual(wall_tbl[1][1], "90.0")
+        self.assertEqual(wall_tbl[1][2], "65.0")
+        self.assertEqual(wall_tbl[1][4], "12.0")
+        self.assertEqual(wall_tbl[1][5], "等效 R=0.35")
+        seg1_row = next(r for r in wall_tbl[1:] if r[0].startswith(seg1["name"]))
+        self.assertEqual(seg1_row[1], "0.0")
+        self.assertEqual(seg1_row[2], "0.0")
+        self.assertEqual(seg1_row[4], "—")
+        self.assertEqual(seg1_row[5], "—")
+
+        for rendered in (doc_text, html_text):
+            self.assertIn("外气隙 mm", rendered)
+            self.assertIn("内气隙 mm", rendered)
+            self.assertIn("65.0", rendered)
+            self.assertIn("12.0", rendered)
+            self.assertIn("等效 R=0.35", rendered)
+            self.assertNotIn("净空", rendered)
+        # HTML Chapter 3 mirrors coupled_balance_3_67 instead of recovery temperature formula.
+        ch3_html = html_text.split('id="ch3"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("sky", ch3_html)
+        self.assertNotIn("<mi>Ma</mi>", ch3_html)
+
 
 if __name__ == "__main__":
     unittest.main()

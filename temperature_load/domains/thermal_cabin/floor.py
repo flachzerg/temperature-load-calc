@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from math import isfinite, sqrt, tanh
 from typing import Any
 
@@ -44,8 +44,9 @@ class FloorResult:
         return self.u_w_m2_k
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the floor result."""
-        return {**asdict(self), "panel_w": self.heat_w - self.beam_w if self.panel_w is None else self.panel_w,
+        """Copy the mutable iteration rows while sharing immutable scalar and tuple fields."""
+        return {**vars(self), "iterations": tuple(step.copy() for step in self.iterations),
+                "panel_w": self.heat_w - self.beam_w if self.panel_w is None else self.panel_w,
                 "total_w": self.total_w, "effective_u_w_m2_k": self.effective_u_w_m2_k}
 
     def __getitem__(self, key: str) -> Any:

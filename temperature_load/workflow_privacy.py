@@ -209,6 +209,7 @@ def redact(value: Any, diagnostics: PrivacyContext | None = None) -> Any:
     """Copy a JSON tree, sharing repeated trace objects and concealing local provenance."""
     seen: dict[int, Any] = {}
     strings: dict[str, str] = {}
+    public_keys: set[tuple[str, ...]] = set()
 
     def clean(item: Any) -> Any:
         """Handle structured metadata before inspecting remaining public text."""
@@ -219,11 +220,15 @@ def redact(value: Any, diagnostics: PrivacyContext | None = None) -> Any:
             return strings[item]
         if not isinstance(item, (dict, list, tuple)):
             return item
-        if id(item) in seen:
-            return seen[id(item)]
-        if isinstance(item, (list, tuple)):
+        identity = id(item)
+        if identity in seen:
+            return seen[identity]
+        if type(item) is list:
+            result = [clean(entry) for entry in item]
+        elif isinstance(item, (list, tuple)):
             result = type(item)(clean(entry) for entry in item)
-        elif is_private(item) and isinstance(item.get("id"), str) and isinstance(item.get("type"), str):
+        elif ("id" in item and "type" in item and is_private(item)
+              and isinstance(item["id"], str) and isinstance(item["type"], str)):
             key = item["id"]
             result = _private_node(item, opaque_private_id(key) if is_local_path_text(key) else key)
         elif item.get("visibility") in ("internal", "local"):
@@ -231,10 +236,24 @@ def redact(value: Any, diagnostics: PrivacyContext | None = None) -> Any:
             digest = item.get("content_hash")
             if isinstance(digest, str) and re.fullmatch("[a-fA-F0-9]{16,64}", digest):
                 result["content_hash"] = digest
+        elif type(item) is dict and tuple(item) in public_keys:
+            # Repeated ledger rows have the same public field names but independent values.
+            result = item.copy()
+            for name, entry in item.items():
+                if type(entry) is float or type(entry) is int or entry is None:
+                    continue
+                if type(entry) is str and entry in strings:
+                    result[name] = strings[entry]
+                else:
+                    result[name] = clean(entry)
         else:
             result = {clean(name): _HIDDEN if name in _PATH_KEYS and not (name == "path" and "equals" in item)
                       else clean(entry) for name, entry in item.items()}
-        seen[id(item)] = result
+            # Only reuse key checks that cannot depend on values, visibility or path context.
+            if (type(item) is dict and len(public_keys) < 1024 and _PATH_KEYS.isdisjoint(item)
+                    and all(type(name) is str for name in item) and tuple(result) == tuple(item)):
+                public_keys.add(tuple(item))
+        seen[identity] = result
         return result
 
     return clean(value)

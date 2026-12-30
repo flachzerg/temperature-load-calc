@@ -76,6 +76,26 @@ class HandoffScenario:
     profile_points: list[dict[str, Any]] | None = None
     transient_excitation: str | dict[str, Any] | None = None
     cooling_capacity_w: float | None = None
+    ambient_mode: str | None = None
+    isa_delta_c: float | None = None
+    speed_mode: str | None = None
+    speed_value: float | None = None
+    recovery_factor_mode: str | None = None
+    recovery_factor: float | None = None
+    skin_mode: str | None = None
+    skin_c: float | None = None
+    solar_mode: str | None = None
+    solar_irradiance_w_m2: float | None = None
+    cabin_temp_overrides_c: dict[str, float] | None = None
+    zone_temperatures: dict[str, float] | None = None
+
+
+_VNEXT_OPERATING_POINT_FIELDS = (
+    "ambient_mode", "isa_delta_c", "speed_mode", "speed_value",
+    "recovery_factor_mode", "recovery_factor", "skin_mode", "skin_c",
+    "solar_mode", "solar_irradiance_w_m2", "cabin_temp_overrides_c",
+    "zone_temperatures",
+)
 
 
 def _scenario_from_dict(value: Mapping[str, Any]) -> HandoffScenario:
@@ -83,11 +103,22 @@ def _scenario_from_dict(value: Mapping[str, Any]) -> HandoffScenario:
     for key in ("id", "label", "mode"):
         if not isinstance(value.get(key), str) or not value[key].strip():
             raise NodeInputError("n16", f"无效的工况字段 {key}")
-    for key in ("ambient_c", "cabin_c", "altitude_m"):
-        _check_scenario_number(key, value.get(key), value["id"])
     if value["mode"] not in {"ground", "flight"}:
         raise NodeInputError("n16", "请使用地面或飞行模式", value["id"])
+    _check_scenario_number("altitude_m", value.get("altitude_m"), value["id"])
+    _check_scenario_number("cabin_c", value.get("cabin_c"), value["id"])
+    has_vnext_op = any(value.get(key) is not None for key in _VNEXT_OPERATING_POINT_FIELDS)
+    ambient_raw = value.get("ambient_c")
     mach = value.get("mach")
+    if has_vnext_op and (ambient_raw is None or (value["mode"] == "flight" and mach is None)):
+        from .domains.thermal_cabin.atmosphere import resolve_operating_point
+
+        resolved_op = resolve_operating_point(value)
+        if ambient_raw is None:
+            ambient_raw = resolved_op["ambient_c"]
+        if value["mode"] == "flight" and mach is None:
+            mach = resolved_op["mach"]
+    _check_scenario_number("ambient_c", ambient_raw, value["id"])
     if mach is not None or value["mode"] == "flight":
         _check_scenario_number("mach", mach, value["id"])
     weather = value.get("weather", value["label"])
@@ -97,7 +128,7 @@ def _scenario_from_dict(value: Mapping[str, Any]) -> HandoffScenario:
                   if key not in {"id", "label", "weather", "mode", "altitude_m", "ambient_c", "mach", "cold", "cabin_c"}}
     return HandoffScenario(
         id=value["id"], label=value["label"].replace("\u00b7", "|"), weather=weather,
-        mode=value["mode"], altitude_m=value["altitude_m"], ambient_c=float(value["ambient_c"]),
+        mode=value["mode"], altitude_m=value["altitude_m"], ambient_c=float(ambient_raw),
         mach=mach, cabin_c=float(value["cabin_c"]), cold=value.get("cold", weather.startswith("冷天")), **extensions,
     )
 
@@ -517,7 +548,7 @@ WINDOW = {"count": Field("数量", "N", "14 15", "-", 0, 10000, "integer"),
           "area_m2": Field("单窗面积", "A", "14 15", "m²")}
 TABLES = {
     "segments": {
-        "opaque_skin_area_m2": Field("不透明蒙皮面积", r"A_{\mathrm{skin},%s}", "02 03 04 05 06 07", "m²"),
+        "opaque_skin_area_m2": Field("蒙皮面积", r"A_{\mathrm{skin},%s}", "02 03 04 05 06 07", "m²"),
         "length_m": Field("舱段长度", "L_{%s}", "01 03 04 06 07 12", "m"),
         "stringer_count": Field("长桁数", "N_{s,%s}", "03 04 06 07", "-", 0, 10000, "integer"),
         "stringer_length_m": Field("长桁有效总长", "L_{s,%s}", "03 04 06 07", "m", 0),
@@ -577,7 +608,7 @@ def _segments(aircraft: Mapping) -> tuple[SegmentParams, ...]:
         raw = rows[base.id]
         path = "aircraft.segments." + base.id
         if raw.get("aggregate", base.aggregate) != base.aggregate or "opaque_skin_area_m2" not in raw:
-            raise InputError(f"{path} 必须提供不透明面积并保留原分舱")
+            raise InputError(f"{path} 必须提供蒙皮面积并保留原分舱")
         values = _values(raw, path, TABLES["segments"], base)
         count, length = values["stringer_count"], values["length_m"]
         ratio = count / base.stringer_count

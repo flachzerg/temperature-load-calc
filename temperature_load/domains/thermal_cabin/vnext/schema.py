@@ -19,6 +19,16 @@ THERMAL_DEFAULTS = dict(skin_thickness_m=.0015, skin_conductivity_w_m_k=120.8,
                         cabin_velocity_m_s=.3, emissivity_hot=.93, emissivity_cold=.90,
                         reference_density_kg_m3=1.225, adjacent_bay_h_w_m2_k=12.354,
                         cabin_h_correlation="velocity_linear_3_75")
+LAYOUT_CLASSES = ("auto", "canopy", "jet", "airliner")
+TAIL_CONFIGS = ("auto", "conventional", "t-tail")
+ENGINE_MOUNTS = ("auto", "none", "aft-fuselage", "underwing")
+CROSS_SECTION_SHAPES = ("circle", "ellipse", "double_bubble")
+SEGMENT_ROLES = ("auto", "radome", "cockpit", "cabin_fwd", "cabin_mid", "cabin_aft",
+                 "cargo_fwd", "cargo_aft", "tail_cone", "equipment_bay")
+UNDERFLOOR_FEATURES = ("none", "wingbox_carrythrough", "cargo_bay", "landing_gear_bay",
+                       "equipment_bay", "fuel_tank")
+STATION_ROLES = ("auto", "normal", "pressure_bulkhead_fwd", "pressure_bulkhead_aft",
+                 "zone_divider", "wing_spar_fwd", "wing_spar_aft", "interpolated")
 
 
 def standard_materials() -> list[Row]:
