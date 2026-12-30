@@ -71,6 +71,14 @@ AIR_WEATHER: dict[str, dict[int, float]] = {
 MACH_TABLE = {-115: 0.38, 0: 0.38, 1000: 0.41, 2000: 0.43, 3000: 0.58, 4000: 0.62,
               5000: 0.66, 6000: 0.63, 7000: 0.74, 8000: 0.79, 9000: 0.79,
               10000: 0.79, 11000: 0.79, 12000: 0.79}
+MACH_PROFILES: dict[str, dict[int, float]] = {
+    "cruise_max": MACH_TABLE,
+    "cruise_min": {-115: 0.19, 0: 0.20, 1000: 0.21, 2000: 0.22, 3000: 0.24, 4000: 0.25,
+                   5000: 0.27, 6000: 0.29, 7000: 0.31, 8000: 0.33, 9000: 0.35,
+                   10000: 0.38, 11000: 0.41, 12000: 0.44},
+    "takeoff_max": {-115: 0.28, 0: 0.28, 1000: 0.29, 2000: 0.31, 3000: 0.33, 4000: 0.35},
+    "takeoff_min": {-115: 0.16, 0: 0.16, 1000: 0.17, 2000: 0.18, 3000: 0.20, 4000: 0.21},
+}
 F_TABLE = {-0.305: 0.384905, 0: 0.378172, 1000: 0.380903, 2000: 0.324639,
            3000: 0.295183, 4000: 0.257798, 5000: 0.225643, 6000: 0.200409,
            7000: 0.199531, 7620: 0.196410}
@@ -567,6 +575,7 @@ def _finite_temperature(value: object, name: str) -> float:
 def _segment_structure(
     ambient_c: float, skin_c: float, cabin_c: float, pressure_pa: float,
     controls: Mapping[str, Any] | None = None,
+    *, zone_temperatures: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:
     """Calculate all five structural branches and their detailed traces."""
     options = dict(controls or {})
@@ -615,33 +624,42 @@ def _segment_structure(
     result["detail_breakdown"] = details
     paths: dict[tuple[float, float, float, float], dict[str, Any]] = {}
 
-    def solve(insulation: float, gap: float, wall_c: float) -> dict[str, Any]:
+    def solve(insulation: float, gap: float, wall_c: float, target_cabin_c: float) -> dict[str, Any]:
         """Reuse a gap iteration only for identical geometry and thermal boundaries."""
-        key = (insulation, gap, wall_c, cabin_c)
+        key = (insulation, gap, wall_c, target_cabin_c)
         if key not in paths:
-            path = path_solver(insulation, gap, wall_c, cabin_c, gap_strategy=gap_strategy,
+            path = path_solver(insulation, gap, wall_c, target_cabin_c, gap_strategy=gap_strategy,
                                fixed_h_w_m2_k=fixed_gap_h, max_iterations=limit, tolerance=tolerance,
                                wall=wall, h_c=h_c, emissivity=conv.wall_effective_emissivity, conductivity=conductivity)
             paths[key] = {**path, "iterations": [dict(row) for row in path["iterations"]]}
         return paths[key]
 
+    def zone_temp(key: str, fallback: float = cabin_c) -> float:
+        """Resolve an optional zone or segment cabin-temperature override."""
+        if zone_temperatures is not None and key in zone_temperatures:
+            return float(zone_temperatures[key])
+        return fallback
+
     dominant_band: dict[str, Any] | None = None
     for bands in geometry_for(params):
         segment = bands[0].segment
+        seg_cabin_c = zone_temp(segment.id, zone_temp(segment.aggregate, cabin_c))
+        seg_delta_t = skin_c - seg_cabin_c
+        seg_band_delta_t = skin_band_c - seg_cabin_c
         skin_heat = stringer_heat = frame_subtotal = 0.0
         traces: list[dict[str, Any]] = []
         for band in bands:
             _, band_id, band_label, share, depth, net_area, spans = band
             ins_skin, gap = layer(insulation_m, depth)
             if skin_enabled:
-                path_result = solve(ins_skin, gap, skin_band_c)
-                band_heat = net_skin_heat(band, path_result["k"], band_delta_t)
+                path_result = solve(ins_skin, gap, skin_band_c, seg_cabin_c)
+                band_heat = net_skin_heat(band, path_result["k"], seg_band_delta_t)
                 if dominant_band is None or abs(band_heat) > abs(dominant_band["heat_w"]):
                     dominant_band = {
                         "segment_id": segment.id, "band_id": band_id, "band_label": band_label,
                         "nominal_thickness_m": options.get("nominal_insulation_m", insulation_m),
                         "effective_thickness_m": ins_skin, "clearance_m": depth, "gap_m": gap,
-                        "skin_temperature_c": skin_band_c, "cabin_temperature_c": cabin_c,
+                        "skin_temperature_c": skin_band_c, "cabin_temperature_c": seg_cabin_c,
                         "heat_w": band_heat, "strategy_id": insulation_strategy,
                     }
             else:
@@ -660,10 +678,10 @@ def _segment_structure(
                 continue
             for frame, length in spans:
                 frame_ins, frame_gap = layer(insulation_m, depth - frame.height_m)
-                frame_path = solve(frame_ins, frame_gap, skin_c)
+                frame_path = solve(frame_ins, frame_gap, skin_c, seg_cabin_c)
                 surface = 1 / (frame_path["r_ins"] + frame_path["r_gap"] + wall.liner_thickness_m / wall.liner_lambda + 1 / h_c)
                 _parameter, efficiency = fin_efficiency(surface, frame.thickness_m, frame.height_m, wall.skin_lambda)
-                frame_heat_value = surface * 2 * length * frame.height_m * efficiency * delta_t
+                frame_heat_value = surface * 2 * length * frame.height_m * efficiency * seg_delta_t
                 result["branches_w"]["frame_stringer"] += frame_heat_value
                 frame_subtotal += frame_heat_value
                 details["frames"].append(dict(segment_id=segment.id, band_id=band_id, number=frame.number,
@@ -674,12 +692,12 @@ def _segment_structure(
                     name = f"{segment.id}/{band_id}/frame_{frame.number}"
                     result["node_traces"].setdefault("structure.fin_region", {}).setdefault("paths", {})[name] = frame_path["iterations"]
             stringer_gap = max(0.0, depth - stringer.height_m - ins_skin)
-            stringer_path = solve(ins_skin, stringer_gap, skin_c)
+            stringer_path = solve(ins_skin, stringer_gap, skin_c, seg_cabin_c)
             stringer_surface = 1 / (stringer_path["r_ins"] + stringer_path["r_gap"] + wall.liner_thickness_m / wall.liner_lambda + 1 / h_c)
             _parameter, stringer_eta = fin_efficiency(stringer_surface, stringer.thickness_m, stringer.height_m,
                                                         stringer.conductivity)
             stringer_length = segment.stringer_length_m * share
-            stringer_heat_value = stringer_surface * 2 * stringer_length * stringer.height_m * stringer_eta * delta_t
+            stringer_heat_value = stringer_surface * 2 * stringer_length * stringer.height_m * stringer_eta * seg_delta_t
             stringer_heat += stringer_heat_value
             details["stringers"].append(dict(segment_id=segment.id, band_id=band_id, length_m=stringer_length,
                                               count=segment.stringer_count, insulation_eff_m=ins_skin, gap_m=stringer_gap,
@@ -705,11 +723,11 @@ def _segment_structure(
                 }
             else:
                 floor_fn = kernels.get("floor.transfer") or partial(_floor_result, floor_strategy=floor_strategy)
-                floor = floor_fn(ambient_c, cabin_c, insulation_m, max_iterations=limit, conductivity=conductivity, params=params)
+                floor = floor_fn(ambient_c, seg_cabin_c, insulation_m, max_iterations=limit, conductivity=conductivity, params=params)
                 if "floor.transfer" in plugin_strategies:
                     raw_floor = invoke_plugin_strategy(
-                        plugin_strategies["floor.transfer"], (ambient_c, cabin_c, insulation_m),
-                        {"ambient_c": ambient_c, "cabin_c": cabin_c, "insulation_m": insulation_m, "default": floor},
+                        plugin_strategies["floor.transfer"], (ambient_c, seg_cabin_c, insulation_m),
+                        {"ambient_c": ambient_c, "cabin_c": seg_cabin_c, "insulation_m": insulation_m, "default": floor},
                     )
                     if isinstance(raw_floor, Mapping):
                         bay = raw_floor.get("bay_heat_w")
@@ -746,7 +764,7 @@ def _segment_structure(
             if floor_default is None:
                 fin_included = floor_strategy != "legacy_series_floor"
                 result["node_traces"]["floor.solve"]["section"] = {
-                    "strategy_id": floor_strategy, "ambient_c": ambient_c, "cabin_c": cabin_c,
+                    "strategy_id": floor_strategy, "ambient_c": ambient_c, "cabin_c": seg_cabin_c,
                     "floor_heat_w": floor["total_w"], "fin_included": fin_included, "cavity_count": params.floor.cavity_count,
                     "paths": [
                         {"id": "bay", "heat_w": floor["bay_heat_w"], "included": True},
@@ -791,12 +809,25 @@ def _segment_structure(
     elif endwall_enabled:
         partitions = ("B4",) if options.get("partition_strategy") == "endwall_b1_4frame" else ("B4", "B26")
         solve_ends = kernels.get("partition.transfer") or partial(_endwalls, partitions)
-        ends = solve_ends(ambient_c, skin_c, cabin_c, pressure_pa, limit,
-                          options.get("nominal_insulation_m", insulation_m), conductivity, params)
+        nom_ins = options.get("nominal_insulation_m", insulation_m)
+        b4_cabin_c = zone_temp("A", zone_temp("cockpit", cabin_c))
+        b26_cabin_c = zone_temp("D", zone_temp("cabin", cabin_c))
+        if b4_cabin_c == b26_cabin_c:
+            ends = solve_ends(ambient_c, skin_c, b4_cabin_c, pressure_pa, limit, nom_ins, conductivity, params)
+        else:
+            ends = {}
+            if "B4" in partitions:
+                b4_res = solve_ends(ambient_c, skin_c, b4_cabin_c, pressure_pa, limit, nom_ins, conductivity, params)
+                if "B4" in b4_res:
+                    ends["B4"] = b4_res["B4"]
+            if "B26" in partitions:
+                b26_res = solve_ends(ambient_c, skin_c, b26_cabin_c, pressure_pa, limit, nom_ins, conductivity, params)
+                if "B26" in b26_res:
+                    ends["B26"] = b26_res["B26"]
         if "partition.transfer" in plugin_strategies:
             raw_end = invoke_plugin_strategy(
-                plugin_strategies["partition.transfer"], (ambient_c, skin_c, cabin_c, pressure_pa),
-                {"ambient_c": ambient_c, "skin_c": skin_c, "cabin_c": cabin_c,
+                plugin_strategies["partition.transfer"], (ambient_c, skin_c, b4_cabin_c, pressure_pa),
+                {"ambient_c": ambient_c, "skin_c": skin_c, "cabin_c": b4_cabin_c,
                  "pressure_pa": pressure_pa, "default": ends},
             )
             if isinstance(raw_end, Mapping) and ("B4" in raw_end or "B26" in raw_end):
@@ -821,7 +852,11 @@ def _segment_structure(
     if glazing_enabled:
         for window in params.glazing_conduction:
             zone = "cabin" if window.id == "cabin" else "cockpit"
-            heat = window.total_area * window.u_w_m2_k * delta_t
+            if zone == "cockpit":
+                win_cabin_c = zone_temp("A", zone_temp("cockpit", cabin_c))
+            else:
+                win_cabin_c = zone_temp("cabin", cabin_c)
+            heat = window.total_area * window.u_w_m2_k * (skin_c - win_cabin_c)
             glazing[zone] += heat
             details["glazing_conduction"].append(dict(id=window.id, zone=zone, count=window.count,
                                                        area_m2=window.area_m2, u_w_m2_k=window.u_w_m2_k, heat_w=heat))
@@ -856,6 +891,7 @@ def _segment_structure(
         "effective_boundaries": {
             "skin_c": skin_c, "skin_band_skin_c": skin_band_c, "cabin_c": cabin_c,
             "ambient_c": ambient_c, "local_boundary_modified": skin_band_c != skin_c,
+            **({"zone_temperatures": dict(zone_temperatures)} if zone_temperatures is not None else {}),
         },
         "stringer": sum(item["stringer_w"] for item in result["segments"]),
         "branches_by_zone": phys_zones,
@@ -1055,13 +1091,83 @@ BUILTIN_STRATEGIES: dict[tuple[str, str], BuiltinStrategy] = {
 }
 
 
+_VNEXT_OP_FIELDS = (
+    "ambient_mode", "isa_delta_c", "speed_mode", "speed_value",
+    "recovery_factor_mode", "recovery_factor", "skin_mode", "skin_c",
+    "solar_mode", "solar_irradiance_w_m2", "cabin_temp_overrides_c",
+    "zone_temperatures",
+)
+
+
+def _resolve_handoff_zone_temperatures(scenario: HandoffScenario) -> dict[str, float] | None:
+    """Resolve cockpit/cabin/segment temperature overrides from zone_temperatures then cabin_temp_overrides_c."""
+    sources = (scenario.zone_temperatures, scenario.cabin_temp_overrides_c)
+    if not any(isinstance(src, Mapping) and src for src in sources):
+        return None
+
+    def lookup(key: str, fallback: float) -> float:
+        for src in sources:
+            if isinstance(src, Mapping) and src.get(key) is not None:
+                return _finite_temperature(src[key], f"zone_temperatures.{key}")
+        return fallback
+
+    cockpit_c = lookup("cockpit", scenario.cabin_c)
+    cabin_zone_c = lookup("cabin", scenario.cabin_c)
+    resolved: dict[str, float] = {
+        "cockpit": cockpit_c,
+        "cabin": cabin_zone_c,
+        "A": lookup("A", cockpit_c),
+        "B": lookup("B", cabin_zone_c),
+        "C": lookup("C", cabin_zone_c),
+        "D": lookup("D", cabin_zone_c),
+    }
+    return resolved
+
+
+def _vnext_operating_point_dict(scenario: HandoffScenario) -> dict[str, Any] | None:
+    """Return a dict for ``resolve_operating_point`` when any vNext field is explicitly set."""
+    if not any(getattr(scenario, key, None) is not None for key in _VNEXT_OP_FIELDS):
+        return None
+    payload: dict[str, Any] = {
+        "id": scenario.id,
+        "mode": scenario.mode,
+        "altitude_m": scenario.altitude_m,
+        "ambient_c": scenario.ambient_c,
+        "mach": scenario.mach,
+        "cold": scenario.cold,
+        "cabin_c": scenario.cabin_c,
+    }
+    for key in _VNEXT_OP_FIELDS:
+        val = getattr(scenario, key, None)
+        if val is not None:
+            payload[key] = val
+    return payload
+
+
 def _scenario_result(
     scenario: HandoffScenario, solar_strategy: str,
     controls: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Calculate one 82-envelope scenario with all auditable branches."""
-    cabin_c = scenario.cabin_c
     options = dict(controls or {})
+    unified_op: dict[str, Any] | None = (
+        options.get("_resolved_operating_point")
+        if options.get("_resolved_scenario_id") == scenario.id
+        else None
+    )
+    if unified_op is None:
+        op_payload = _vnext_operating_point_dict(scenario)
+        if op_payload is not None:
+            from .domains.thermal_cabin.atmosphere import resolve_operating_point
+
+            unified_op = resolve_operating_point(op_payload)
+    if unified_op is not None:
+        eff_mach = unified_op["mach"] if (scenario.mode == "flight" or unified_op["mach"] > 0.0) else scenario.mach
+        scenario = replace(scenario, ambient_c=unified_op["ambient_c"], mach=eff_mach)
+    cabin_c = scenario.cabin_c
+    zone_temps = _resolve_handoff_zone_temperatures(scenario)
+    cockpit_cabin_c = zone_temps["cockpit"] if zone_temps is not None else cabin_c
+    main_cabin_c = zone_temps["cabin"] if zone_temps is not None else cabin_c
     params = options.get("parameters", DEFAULTS)
     optics = options.get("optics", window_geometry(params.glazing_optical))
     mode = options.get("ground_pressure_mode", params.ground_pressure_mode)
@@ -1086,11 +1192,25 @@ def _scenario_result(
              "cold": scenario.cold, "mode": scenario.mode, "cabin_c": cabin_c, "scenario_id": scenario.id},
         )
         skin_c = float(raw_skin["skin_c"] if isinstance(raw_skin, Mapping) and "skin_c" in raw_skin else raw_skin)
+    elif unified_op is not None:
+        if options.get("_prescribed_from_case_controls") and options.get("prescribed_skin_c") is not None:
+            skin_c = float(options["prescribed_skin_c"])
+        elif skin_strategy == "prescribed" and options.get("prescribed_skin_c") is not None and scenario.skin_mode != "specified":
+            skin_c = float(options["prescribed_skin_c"])
+        elif skin_strategy == "ground_envelope_v1" and scenario.skin_mode != "specified":
+            skin_c = ground_skin(scenario.ambient_c, scenario.altitude_m, scenario.cold)
+        else:
+            skin_c = float(unified_op["skin_c"])
     else:
         boundary = kernels.get("skin.boundary") or partial(_skin_boundary, skin_strategy)
         skin_c = boundary(scenario, options.get("prescribed_skin_c"))
     skin_c += _finite_temperature(options.get("skin_offset_k", 0.0), "skin_offset_k")
-    solar_w_m2 = solar_flux(scenario.altitude_m, scenario.cold) if environment_enabled else 0.0
+    if not environment_enabled:
+        solar_w_m2 = 0.0
+    elif unified_op is not None:
+        solar_w_m2 = float(unified_op["solar_irradiance_w_m2"])
+    else:
+        solar_w_m2 = solar_flux(scenario.altitude_m, scenario.cold)
     specified = (options.get("azimuth_deg", 0), options.get("elevation_deg", 0))
     glazing_enabled = bool(options.get("glazing_enabled", True))
     if not glazing_enabled:
@@ -1128,23 +1248,48 @@ def _scenario_result(
         pers_def = float((phys_defaults.get("loads.personnel") or {}).get("personnel_heat", 0.0))
         crew_cockpit, crew_cabin = 0.0, pers_def
     elif "personnel.sensible" in plugin_strategies:
-        raw_crew = invoke_plugin_strategy(
-            plugin_strategies["personnel.sensible"], (cabin_c, scenario.cold),
-            {"cabin_c": cabin_c, "cold": scenario.cold, "scenario_id": scenario.id,
-             "ambient_c": scenario.ambient_c, "altitude_m": scenario.altitude_m},
-        )
-        crew_cockpit, crew_cabin = _pair_values(raw_crew, (8 / 23, 15 / 23))
+        if cockpit_cabin_c == main_cabin_c:
+            raw_crew = invoke_plugin_strategy(
+                plugin_strategies["personnel.sensible"], (cabin_c, scenario.cold),
+                {"cabin_c": cabin_c, "cold": scenario.cold, "scenario_id": scenario.id,
+                 "ambient_c": scenario.ambient_c, "altitude_m": scenario.altitude_m},
+            )
+            crew_cockpit, crew_cabin = _pair_values(raw_crew, (8 / 23, 15 / 23))
+        else:
+            raw_cp = invoke_plugin_strategy(
+                plugin_strategies["personnel.sensible"], (cockpit_cabin_c, scenario.cold),
+                {"cabin_c": cockpit_cabin_c, "cold": scenario.cold, "scenario_id": scenario.id,
+                 "ambient_c": scenario.ambient_c, "altitude_m": scenario.altitude_m},
+            )
+            raw_cb = invoke_plugin_strategy(
+                plugin_strategies["personnel.sensible"], (main_cabin_c, scenario.cold),
+                {"cabin_c": main_cabin_c, "cold": scenario.cold, "scenario_id": scenario.id,
+                 "ambient_c": scenario.ambient_c, "altitude_m": scenario.altitude_m},
+            )
+            crew_cockpit = _pair_values(raw_cp, (8 / 23, 15 / 23))[0]
+            crew_cabin = _pair_values(raw_cb, (8 / 23, 15 / 23))[1]
     else:
         personnel = kernels.get("personnel.sensible") or (
             personnel_heat if personnel_strategy == "handoff_cold_factor_0_2" else _full_personnel
         )
-        crew_cockpit, crew_cabin = personnel(cabin_c, scenario.cold, params.personnel)
+        if cockpit_cabin_c == main_cabin_c:
+            crew_cockpit, crew_cabin = personnel(cockpit_cabin_c, scenario.cold, params.personnel)
+        else:
+            crew_cockpit = personnel(cockpit_cabin_c, scenario.cold, params.personnel)[0]
+            crew_cabin = personnel(main_cabin_c, scenario.cold, params.personnel)[1]
     equipment_w = float(options.get("equipment_w", 0.0)) if bool(options.get("equipment_enabled", False)) else 0.0
-    structure = _segment_structure(scenario.ambient_c, skin_c, cabin_c, pressure, options)
+    structure = _segment_structure(scenario.ambient_c, skin_c, cabin_c, pressure, options, zone_temperatures=zone_temps)
     details = structure["detail_breakdown"]
     cold_factor = scenario.cold and personnel_strategy == "handoff_cold_factor_0_2"
-    details["personnel"] = (params.personnel.roles(cabin_c, cold_factor)
-                            if personnel_enabled and "personnel.sensible" not in plugin_strategies else [])
+    if personnel_enabled and "personnel.sensible" not in plugin_strategies:
+        if cockpit_cabin_c == main_cabin_c:
+            details["personnel"] = params.personnel.roles(cockpit_cabin_c, cold_factor)
+        else:
+            cp_roles = [r for r in params.personnel.roles(cockpit_cabin_c, cold_factor) if r["zone"] == "cockpit"]
+            cb_roles = [r for r in params.personnel.roles(main_cabin_c, cold_factor) if r["zone"] == "cabin"]
+            details["personnel"] = cp_roles + cb_roles
+    else:
+        details["personnel"] = []
     details["glazing_optical"] = (_solar_details(params.glazing_optical, direction, solar_strategy, solar_w_m2)
                                   if glazing_enabled and not {"solar.effective_area", "solar.transmittance"} & plugin_strategies.keys()
                                   else [])
@@ -1192,7 +1337,11 @@ def _scenario_result(
     right_structure = structure["cabin_w"] if "structural" in selected else 0.0
     included_structure = structural_w if "structural" in selected else 0.0
     total_w = included_structure + solar_cockpit + solar_cabin + crew_cockpit + crew_cabin + equipment_w
-    return {
+    if unified_op is not None:
+        physical["operating_point"] = unified_op
+    if zone_temps is not None:
+        physical["zone_temperatures"] = dict(zone_temps)
+    output = {
         "scenario_id": scenario.id, "label": scenario.label, "mode": scenario.mode,
         "altitude_m": scenario.altitude_m, "weather": scenario.weather, "cold": scenario.cold,
         "ambient_c": scenario.ambient_c, "pressure_pa": pressure, "mach": scenario.mach,
@@ -1216,6 +1365,11 @@ def _scenario_result(
         "branches_w": structure["branches_w"], "segments": structure["segments"],
         "node_traces": node_traces,
     }
+    if unified_op is not None:
+        output["operating_point"] = unified_op
+    if zone_temps is not None:
+        output["zone_temperatures"] = dict(zone_temps)
+    return output
 
 
 def calculate_handoff_case(

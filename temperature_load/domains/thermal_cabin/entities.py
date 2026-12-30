@@ -27,6 +27,7 @@ class ZoneEntity:
     cabin_temperature_c: float = 24.0
     ambient_temperature_c: float | None = None
     order: int = 0
+    group: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

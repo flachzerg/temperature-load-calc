@@ -86,21 +86,27 @@ class WorkflowApplication:
         run_id = self.cache.put(project, graph, result, options["single_case_only"])
         return getattr(pack, "compact", compact_result)(result, run_id)
 
-    def result(self, data: Row) -> tuple[DomainPack, Row]:
-        """Use the retained run's identity even when clients have changed projects."""
+    def result_with_project(self, data: Row) -> tuple[DomainPack, Row, Row | None]:
+        """Resolve pack, result, and originating project snapshot when available."""
         if data.get("run_id") is not None:
             run = self.cache.get(str(data["run_id"]))
-            return self.registry.resolve_project(run.project), run.result
+            return self.registry.resolve_project(run.project), run.result, run.project
         if isinstance(data.get("result"), dict):
             result = redact(data["result"])
-            return self.registry.resolve_result(result), result
+            project = data.get("project") if isinstance(data.get("project"), dict) else None
+            return self.registry.resolve_result(result), result, project
         if isinstance(data.get("project"), dict):
             request = dict(data)
             if data.get("scope") == "envelope":
                 request.pop("scenario_id", None)
             request["single_case_only"] = request.get("scenario_id") is not None
-            return self.registry.resolve_project(data["project"]), self.calculate(request)
+            return self.registry.resolve_project(data["project"]), self.calculate(request), data["project"]
         raise InputError("Expected run_id, result or project")
+
+    def result(self, data: Row) -> tuple[DomainPack, Row]:
+        """Use the retained run's identity even when clients have changed projects."""
+        pack, result, _ = self.result_with_project(data)
+        return pack, result
 
     def trace(self, data: Row) -> Row:
         """Read one instance or an unambiguous type from the original result."""
@@ -111,9 +117,13 @@ class WorkflowApplication:
 
     def export(self, data: Row) -> Download:
         """Select the requested scope on a copy and render it with its originating pack."""
-        pack, result = self.result(data)
+        pack, result, project = self.result_with_project(data)
         selected = pack.select(result, data.get("scope"), data.get("scenario_id"), data.get("representative_scenario_id"))
-        return pack.export(selected, data.get("format", data.get("kind", "")))
+        fmt = data.get("format", data.get("kind", ""))
+        try:
+            return pack.export(selected, fmt, project=project)
+        except TypeError:
+            return pack.export(selected, fmt)
 
     def parameters(self, data: Row, *, importing: bool) -> Row | Download:
         """Validate a complete edited table before returning any modified project."""

@@ -13,6 +13,7 @@ from webbrowser import open_new_tab
 from .application import attach_scenarios, attach_solar_profile, calculate_batch, export_file
 from .formula import mathml, split_equation_lines
 from .custom_nodes import NodeInputError
+from .library_store import LibraryStore
 from .project_io import DEMO_PATH, PROJECT_SCHEMA, InputError, load_project, parse_json, validate_project
 from .workflow import builtin_node_registry, builtin_strategy_registry, load_plugin_module
 from .workflow_io import PROJECT_V2_SCHEMA, PROJECT_V3_SCHEMA, workflow_catalog
@@ -118,6 +119,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         cache = vars(self.server).setdefault("_workflow_cache", RunCache())
         return WorkflowApplication(registry, cache)
 
+    def library(self) -> LibraryStore:
+        """Return the project-local disk library store bound to this server."""
+        store = getattr(self.server, "_library_store", None)
+        if store is None:
+            root = getattr(self.server, "library_root", None)
+            store = LibraryStore(root)
+            self.server._library_store = store
+        return store
+
     def do_GET(self) -> None:
         """Serve the workbench, schema and example."""
         if not self.is_local():
@@ -144,9 +154,92 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.respond_json(200, {**redact(catalog), "api_version": 4, "parameter_catalog": parameters})
         elif path == "/api/example":
             self.respond(200, "application/json; charset=utf-8", DEMO_PATH.read_bytes())
+        elif path == "/api/system/capabilities":
+            from .blueprint import detect_blender
+
+            self.respond_json(200, {"blender": detect_blender()})
+        elif path == "/api/aircraft/baselines-vnext":
+            from .domains.thermal_cabin.vnext import derive_from_baseline, standard_materials
+            from .domains.thermal_cabin.vnext.adapter import HANDOFF, PARAMETRIC_BASELINES
+
+            entries: list[dict[str, Any]] = []
+            baseline_specs = [
+                (HANDOFF, "座舱结构基准机"),
+                *((bid, title) for bid, (_, _, title) in PARAMETRIC_BASELINES.items()),
+            ]
+            for baseline_id, title in baseline_specs:
+                proj = derive_from_baseline(baseline_id, name=title)
+                proj["model"]["id"] = baseline_id
+                proj["model"]["name"] = title
+                entries.append({
+                    "id": baseline_id,
+                    "title": title,
+                    "domain_id": "thermal_cabin",
+                    "is_builtin": True,
+                    "project": proj,
+                })
+            self.respond_json(200, {"baselines": entries, "materials": standard_materials()})
+        elif path == "/api/library/aircraft":
+            items = self.library().list_aircraft()
+            self.respond_json(200, {"items": items, "count": len(items)})
+        elif path.startswith("/api/library/aircraft/"):
+            record_id = path.removeprefix("/api/library/aircraft/")
+            try:
+                record = self.library().get_aircraft(record_id)
+            except InputError as error:
+                self.respond_json(422, {"error": str(error)})
+                return
+            if record is None:
+                self.respond_json(404, {"error": "Aircraft record not found."})
+                return
+            self.respond_json(200, record)
+        elif path == "/api/library/scenarios":
+            items = self.library().list_scenarios()
+            self.respond_json(200, {"items": items, "count": len(items)})
+        elif path.startswith("/api/library/scenarios/"):
+            record_id = path.removeprefix("/api/library/scenarios/")
+            try:
+                record = self.library().get_scenario_pack(record_id)
+            except InputError as error:
+                self.respond_json(422, {"error": str(error)})
+                return
+            if record is None:
+                self.respond_json(404, {"error": "Scenario pack not found."})
+                return
+            self.respond_json(200, record)
+        elif path.startswith("/api/aircraft/blueprint-asset/"):
+            from .blueprint.blender_generator import read_cached_asset
+
+            rel = path.removeprefix("/api/aircraft/blueprint-asset/")
+            parts = rel.split("/")
+            if len(parts) != 2:
+                self.respond_json(400, {"error": "Invalid blueprint asset path."})
+                return
+            resolved_asset = read_cached_asset(parts[0], parts[1])
+            if resolved_asset is None:
+                self.respond_json(404, {"error": "Blueprint asset not found."})
+                return
+            asset_bytes, mime = resolved_asset
+            self.respond(200, mime, asset_bytes)
         elif path in STATIC_FILES:
             file, kind = STATIC_FILES[path]
             self.respond(200, kind, (WEB_ROOT / file).read_bytes())
+        elif path.startswith("/assets/"):
+            name = path.removeprefix("/assets/")
+            assets_root = (WEB_ROOT / "assets").resolve()
+            candidate = (assets_root / name).resolve()
+            if (
+                "/" not in name
+                and "\\" not in name
+                and ".." not in name
+                and candidate.parent == assets_root
+                and candidate.suffix in {".js", ".css"}
+                and candidate.is_file()
+            ):
+                mime = "text/javascript; charset=utf-8" if candidate.suffix == ".js" else "text/css; charset=utf-8"
+                self.respond(200, mime, candidate.read_bytes())
+            else:
+                self.respond_json(404, {"error": "Static asset not found."})
         else:
             self.respond_json(404, {"error": "Unknown route."})
 
@@ -171,6 +264,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path not in {"/api/open", "/api/validate", "/api/calculate", "/api/import", "/api/import-solar", "/api/export",
                         "/api/aircraft/blank", "/api/aircraft/derive", "/api/aircraft/resolve",
+                        "/api/aircraft/frames/insert", "/api/aircraft/frames/delete",
+                        "/api/aircraft/geometry-ir", "/api/aircraft/blueprint-render",
+                        "/api/aircraft/scenarios/preview-skin", "/api/aircraft/scenarios/generate-handoff",
+                        "/api/library/aircraft", "/api/library/scenarios",
                         "/api/workflow/catalog", "/api/workflow/resolve",
                         "/api/workflow/parameters/export", "/api/workflow/parameters/import",
                         "/api/workflow/validate", "/api/workflow/plan", "/api/workflow/calculate", "/api/workflow/trace", "/api/workflow/export"}:
@@ -179,16 +276,117 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         data: dict[str, Any] = {}
         try:
             data = self.request_json()
+            if path == "/api/library/aircraft":
+                record = self.library().save_aircraft(data)
+                self.respond_json(201, record)
+                return
+            if path == "/api/library/scenarios":
+                record = self.library().save_scenario_pack(data)
+                self.respond_json(201, record)
+                return
             if path.startswith("/api/aircraft/"):
+                from .domains.thermal_cabin.atmosphere import (
+                    generate_handoff_envelope_scenarios, resolve_operating_point,
+                )
                 from .domains.thermal_cabin.vnext import (
-                    blank_aircraft_project, derive_from_baseline, resolve_aircraft_project, standard_materials,
+                    blank_aircraft_project, delete_frames_and_renumber, derive_from_baseline,
+                    insert_frames_and_renumber, resolve_aircraft_project, resolve_vnext_model, standard_materials,
                 )
 
+                if path == "/api/aircraft/geometry-ir":
+                    from .blueprint import build_airframe_geometry_ir
+
+                    target = data.get("project") if isinstance(data.get("project"), dict) else (
+                        data.get("model") if isinstance(data.get("model"), dict) else data
+                    )
+                    self.respond_json(200, build_airframe_geometry_ir(target, resolved=data.get("resolved")))
+                    return
+                if path == "/api/aircraft/blueprint-render":
+                    from .blueprint import render_airframe_blueprint
+
+                    target = data.get("project") if isinstance(data.get("project"), dict) else (
+                        data.get("model") if isinstance(data.get("model"), dict) else data
+                    )
+                    formats = data.get("formats", ("png", "svg"))
+                    if not isinstance(formats, (list, tuple)):
+                        formats = ("png", "svg")
+                    result_bp = render_airframe_blueprint(
+                        target,
+                        style=str(data.get("style", "blueprint")),
+                        view=str(data.get("view", "side")),
+                        frame_id=data.get("frame_id"),
+                        formats=[str(f) for f in formats],
+                        width=int(data.get("width", 1280)),
+                        height=int(data.get("height", 480)),
+                        force=bool(data.get("force", False)),
+                    )
+                    self.respond_json(200, result_bp)
+                    return
                 if path == "/api/aircraft/resolve":
                     project = data.get("project")
                     if not isinstance(project, dict):
                         raise InputError("请提供飞机工程")
                     self.respond_json(200, resolve_aircraft_project(project))
+                    return
+                if path == "/api/aircraft/frames/insert":
+                    project = data.get("project")
+                    model = project.get("model") if isinstance(project, dict) else data.get("model")
+                    if not isinstance(model, dict):
+                        raise InputError("请提供飞机工程或机型模型")
+                    updated_model, summary = insert_frames_and_renumber(
+                        model,
+                        data.get("after_frame_id", ""),
+                        data.get("count", 1),
+                        spacing_m=data.get("spacing_m"),
+                        mode=data.get("mode", "shift_renumber"),
+                        section_mode=data.get("section_mode", "interpolate"),
+                        renumber_policy=data.get("renumber_policy", "shift_following_numeric"),
+                        scale_area=data.get("scale_area", "geometry_only"),
+                    )
+                    opts = project.get("workflow", {}).get("options") if isinstance(project, dict) and isinstance(project.get("workflow"), dict) else None
+                    report = resolve_vnext_model(updated_model, options=opts)
+                    response: dict[str, Any] = {"model": updated_model, "summary": summary, "resolution": report}
+                    if isinstance(project, dict):
+                        response["project"] = {**project, "model": updated_model}
+                    self.respond_json(200, response)
+                    return
+                if path == "/api/aircraft/frames/delete":
+                    project = data.get("project")
+                    model = project.get("model") if isinstance(project, dict) else data.get("model")
+                    if not isinstance(model, dict):
+                        raise InputError("请提供飞机工程或机型模型")
+                    updated_model, summary = delete_frames_and_renumber(
+                        model,
+                        data.get("frame_ids", []),
+                        merge_spacing=data.get("merge_spacing", True),
+                        renumber_policy=data.get("renumber_policy", "shift_following_numeric"),
+                    )
+                    opts = project.get("workflow", {}).get("options") if isinstance(project, dict) and isinstance(project.get("workflow"), dict) else None
+                    report = resolve_vnext_model(updated_model, options=opts)
+                    response = {"model": updated_model, "summary": summary, "resolution": report}
+                    if isinstance(project, dict):
+                        response["project"] = {**project, "model": updated_model}
+                    self.respond_json(200, response)
+                    return
+                if path == "/api/aircraft/scenarios/preview-skin":
+                    scenario = data.get("scenario") if isinstance(data.get("scenario"), dict) else data
+                    self.respond_json(200, resolve_operating_point(scenario))
+                    return
+                if path == "/api/aircraft/scenarios/generate-handoff":
+                    opts = dict(data.get("options")) if isinstance(data.get("options"), dict) else {}
+                    for key in ("mach_profile", "cabin_preset", "include_air_minus_115",
+                                "merge_mode", "existing_scenarios", "recovery_factor_mode", "recovery_factor"):
+                        if key in data and key not in opts:
+                            opts[key] = data[key]
+                    scenarios = generate_handoff_envelope_scenarios(opts, recovery_factor=opts.get("recovery_factor"))
+                    ground_count = sum(1 for row in scenarios if row.get("mode") == "ground")
+                    air_count = sum(1 for row in scenarios if row.get("mode") == "flight")
+                    self.respond_json(200, {
+                        "scenarios": scenarios,
+                        "count": len(scenarios),
+                        "ground_count": ground_count,
+                        "air_count": air_count,
+                    })
                     return
                 project = (blank_aircraft_project(data.get("name")) if path == "/api/aircraft/blank"
                            else derive_from_baseline(data.get("baseline_id"), data.get("name"), data.get("source_project")))
@@ -268,6 +466,55 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 data["project"].get("workflow") if isinstance(data.get("project"), dict) else None
             )
             self.respond_json(422, mask_error_payload(response, wf_ctx))
+
+    def do_PUT(self) -> None:
+        """Update an existing persisted user aircraft or scenario pack on disk."""
+        if not self.is_local():
+            self.respond_json(403, {"error": "Use the local workbench address."})
+            return
+        path = urlsplit(self.path).path
+        try:
+            data = self.request_json()
+            if path.startswith("/api/library/aircraft/"):
+                record_id = path.removeprefix("/api/library/aircraft/")
+                record = self.library().save_aircraft(data, record_id=record_id, require_existing=False)
+                self.respond_json(200, record)
+                return
+            if path.startswith("/api/library/scenarios/"):
+                record_id = path.removeprefix("/api/library/scenarios/")
+                record = self.library().save_scenario_pack(data, record_id=record_id, require_existing=False)
+                self.respond_json(200, record)
+                return
+            self.respond_json(404, {"error": "Unknown route."})
+        except KeyError:
+            self.respond_json(404, {"error": "Library record not found."})
+        except (TypeError, ValueError, InputError) as error:
+            self.respond_json(422, {"error": str(error), "detail": type(error).__name__})
+
+    def do_DELETE(self) -> None:
+        """Remove a persisted user aircraft or scenario pack from project-local disk."""
+        if not self.is_local():
+            self.respond_json(403, {"error": "Use the local workbench address."})
+            return
+        path = urlsplit(self.path).path
+        try:
+            if path.startswith("/api/library/aircraft/"):
+                record_id = path.removeprefix("/api/library/aircraft/")
+                if not self.library().delete_aircraft(record_id):
+                    self.respond_json(404, {"error": "Aircraft record not found."})
+                    return
+                self.respond_json(200, {"deleted": record_id})
+                return
+            if path.startswith("/api/library/scenarios/"):
+                record_id = path.removeprefix("/api/library/scenarios/")
+                if not self.library().delete_scenario_pack(record_id):
+                    self.respond_json(404, {"error": "Scenario pack not found."})
+                    return
+                self.respond_json(200, {"deleted": record_id})
+                return
+            self.respond_json(404, {"error": "Unknown route."})
+        except InputError as error:
+            self.respond_json(422, {"error": str(error), "detail": type(error).__name__})
 
 
 class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):

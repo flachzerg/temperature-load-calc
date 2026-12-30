@@ -14,7 +14,7 @@ from typing import Any
 from temperature_load.domains.thermal_cabin import entities
 from temperature_load.domains.thermal_cabin.pack import FIELD_METADATA, ParametricAdapter, parametric_catalog
 from temperature_load.domains.thermal_cabin.physics_options import normalize_physics_options
-from temperature_load.domains.thermal_cabin.vnext import derive_from_baseline
+from temperature_load.domains.thermal_cabin.vnext import derive_from_baseline, resolve_vnext_model
 from temperature_load.handoff import run_handoff_envelope
 from temperature_load.project_io import DEMO_PATH, load_project
 from temperature_load.server import _bind_server
@@ -339,7 +339,9 @@ class IntegrationTests(unittest.TestCase):
         model = project["model"]
         zone = model["zones"][0]["id"]
         model["internal_loads"] = [dict(zone_id=zone, rated_power_w=500., efficiency=.35, duty_cycle=.5,
-                                        cooling_routing="exhausted")]
+                                        cooling_routing="exhausted", people_count=None, cold_factor=None)]
+        resolved_alt = resolve_vnext_model(model)
+        self.assertTrue(resolved_alt["valid"], resolved_alt["diagnostics"])
         model["deicing_systems"] = [dict(id="jet", zone_id=zone, type="hot_air_jet", heat_area_m2=.3)]
         options = {"profile": "ch3_steady_full"}
         case = solve(project, options, deicing_active=True, jet_mass_flow_kg_s=.02, jet_inlet_temp_c=90.)
@@ -348,6 +350,28 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual((load["equipment_w"], load["exhausted_w"]), (0., 162.5))
         self.assertGreater(case["anti_icing_w"], 0.)
         self.assertEqual(solve(project, options, deicing_active=False)["anti_icing_w"], 0.)
+
+        # P2-3 -> P1: explicit null on optional cold_factor/temperature_slope_w_k validates AND solves cleanly
+        # in both ch3_steady_full and handoff_compat (defaulting slope=0, cold_factor=1), while explicit 0.0 is preserved.
+        model["internal_loads"] = [dict(zone_id=zone, people_count=2, per_person_w=100., equipment_w=50.,
+                                        cold_factor=None, temperature_slope_w_k=None)]
+        self.assertTrue(resolve_vnext_model(model)["valid"])
+        for profile in ("ch3_steady_full", "handoff_compat"):
+            c_cold = solve(project, {"profile": profile}, cold=True, cabin_c=20.)
+            load_cold = c_cold["physical_outputs"]["internal_loads_by_id"]["internal:0"]
+            self.assertAlmostEqual(load_cold["people_w"], 200.0, places=9)
+            self.assertAlmostEqual(load_cold["equipment_w"], 50.0, places=9)
+        model["internal_loads"] = [dict(zone_id=zone, people_count=2, per_person_w=100., equipment_w=50.,
+                                        cold_factor=0.0, temperature_slope_w_k=0.0)]
+        self.assertTrue(resolve_vnext_model(model)["valid"])
+        for profile in ("ch3_steady_full", "handoff_compat"):
+            c_zero = solve(project, {"profile": profile}, cold=True, cabin_c=20.)
+            load_zero = c_zero["physical_outputs"]["internal_loads_by_id"]["internal:0"]
+            self.assertAlmostEqual(load_zero["people_w"], 0.0, places=9)
+            self.assertAlmostEqual(load_zero["equipment_w"], 50.0, places=9)
+        model["internal_loads"] = [dict(zone_id=zone, people_count=1, per_person_w=100., equipment_w=0.,
+                                        cold_factor=-0.2)]
+        self.assertFalse(resolve_vnext_model(model)["valid"])
 
     def test_transient_equilibrium(self) -> None:
         """A balanced steady initial state remains fixed until the first forcing change."""

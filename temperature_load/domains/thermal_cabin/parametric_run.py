@@ -7,7 +7,7 @@ import io
 import json
 import zipfile
 from dataclasses import asdict, dataclass, replace
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from math import fsum, isfinite
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -17,6 +17,7 @@ from ...workflow_parameters import ConvectionEmissivityParams
 from ...project_io import InputError
 from ...workbench.contracts import Row
 from . import ch3_physics as physics, ch3_transient as transient
+from .atmosphere import resolve_operating_point
 from .entities import ParametricCabinModel
 from .physics_options import normalize_physics_options
 from .floor import solve_floor
@@ -39,10 +40,39 @@ def _value(scenario: Any, name: str, default: Any) -> Any:
     return getattr(scenario, name, default)
 
 
+_UNIFIED_OP_KEYS = (
+    "ambient_mode", "isa_delta_c", "speed_mode", "speed_value",
+    "recovery_factor_mode", "skin_mode", "solar_mode",
+)
+
+
+def _merged_zone_overrides(scenario: Mapping[str, Any]) -> dict[str, Any]:
+    """Merge legacy ``cabin_temp_overrides_c`` and ``zone_temperatures`` (higher priority)."""
+    merged: dict[str, Any] = {}
+    for key in ("cabin_temp_overrides_c", "zone_temperatures"):
+        raw = scenario.get(key)
+        if raw is None:
+            continue
+        if not isinstance(raw, Mapping):
+            raise InputError(f"{key} 必须为按温区填写的映射对象")
+        merged.update(raw)
+    return merged
+
+
+def _uses_unified_operating_point(scenario: Any) -> bool:
+    """Return True when a scenario explicitly opts into the unified atmosphere operating-point fields."""
+    if isinstance(scenario, Mapping):
+        return any(scenario.get(key) is not None for key in _UNIFIED_OP_KEYS)
+    return any(getattr(scenario, key, None) is not None for key in _UNIFIED_OP_KEYS)
+
+
 def _outer_boundary_temperature_c(scenario: Any) -> tuple[float, str]:
     """Resolve outer wall boundary temperature, accounting for aerodynamic recovery."""
     if _value(scenario, "domain_id", "thermal_cabin") != "thermal_cabin" or _value(scenario, "target_c", None) is not None:
         raise InputError("工况与座舱热载荷域不兼容，请使用座舱工况")
+    if isinstance(scenario, Mapping) and _uses_unified_operating_point(scenario):
+        point = resolve_operating_point(scenario)
+        return point["skin_c"], point["skin_source"]
     explicit_skin = _value(scenario, "skin_c", _value(scenario, "skin_temperature_c", None))
     ambient_c = _value(scenario, "ambient_temperature_c", _value(scenario, "ambient_c", None))
     boundary = explicit_skin if explicit_skin is not None else ambient_c
@@ -82,20 +112,51 @@ def interior_h(scenario: Row, defaults: Row, cabin: float, direct: float, method
     return result.h_c_w_m2_k
 
 
-def skin_boundary(scenario: Row, methods: Row, surface: Row, cabin: float, irradiance: float, u: float) -> Row:
+def skin_boundary(scenario: Row, methods: Row, surface: Row, cabin: float, irradiance: float, u: float,
+                  *, operating_point: Row | None = None) -> Row:
     """Solve the selected recovery or radiating surface boundary and retain its diagnostics."""
-    ambient = scenario.get("ambient_temperature_c")
-    if ambient is None:
-        ambient = scenario.get("ambient_c")
-    if ambient is None:
-        ambient = scenario.get("skin_c", scenario.get("skin_temperature_c"))
-    if not finite(ambient):
-        raise InputError("蒙皮边界需要有效的环境温度或蒙皮温度")
-    mach, altitude = scenario.get("mach") or 0., scenario.get("altitude_m") or 0.
-    recovery = (ambient + 273.15) * (1. + .2 * scenario.get("recovery_factor", .89) * mach**2) - 273.15
+    unified_op: Row | None = operating_point
+    if unified_op is None and _uses_unified_operating_point(scenario):
+        unified_op = resolve_operating_point({**scenario, "skin_mode": "recovery"})
+    if unified_op is not None:
+        ambient = unified_op["ambient_c"]
+        mach, altitude = unified_op["mach"], unified_op["altitude_m"]
+        recovery = (ambient + 273.15) * (1. + unified_op["recovery_factor_effective"] * mach**2) - 273.15
+    else:
+        ambient = scenario.get("ambient_temperature_c")
+        if ambient is None:
+            ambient = scenario.get("ambient_c")
+        if ambient is None:
+            ambient = scenario.get("skin_c", scenario.get("skin_temperature_c"))
+        if not finite(ambient):
+            raise InputError("蒙皮边界需要有效的环境温度或蒙皮温度")
+        mach, altitude = scenario.get("mach") or 0., scenario.get("altitude_m") or 0.
+        recovery = (ambient + 273.15) * (1. + .2 * scenario.get("recovery_factor", .89) * mach**2) - 273.15
     method = methods["skin_boundary"]
     if method == "adiabatic_recovery":
-        return dict(skin_temperature_c=recovery, recovery_c=recovery)
+        if unified_op is not None and unified_op.get("skin_source") in ("explicit_skin_c", "ambient_c"):
+            eff_skin = float(unified_op["skin_c"])
+            formula = (
+                "T_skin = T_input"
+                if unified_op["skin_source"] == "explicit_skin_c"
+                else "T_skin = T_a"
+            )
+            return dict(
+                skin_temperature_c=eff_skin,
+                recovery_c=recovery,
+                skin_source=unified_op["skin_source"],
+                recovery_factor_effective=unified_op["recovery_factor_effective"],
+                r_equiv=unified_op["r_equiv"],
+                recovery_formula=formula,
+            )
+        diag: Row = dict(skin_temperature_c=recovery, recovery_c=recovery)
+        if unified_op is not None:
+            diag.update(
+                recovery_factor_effective=unified_op["recovery_factor_effective"],
+                r_equiv=unified_op["r_equiv"],
+                recovery_formula="T_skin = (T_a + 273.15) * (1 + f * Ma^2) - 273.15",
+            )
+        return diag
     x = surface.get("characteristic_length_x_m", surface.get("x_m", 1.))
     wind = scenario.get("ground_wind_speed_m_s") or 0.
     sky = scenario.get("sky_effective_temp_k")
@@ -140,7 +201,14 @@ def skin_boundary(scenario: Row, methods: Row, surface: Row, cabin: float, irrad
                       wall_w_m2=wall, heat_flux_w_m2=conv + rad, residual_w_m2=residual, iterations=step + 1)
     exterior = physics.solve_exterior_h(ambient, temperature, recovery, mach, altitude, x,
                                         regime=regime, wind_speed_m_s=wind)
-    return dict(**result, exterior_h=exterior.to_dict(), recovery_c=recovery, absorbed_solar_w_m2=absorbed)
+    diag = dict(**result, exterior_h=exterior.to_dict(), recovery_c=recovery, absorbed_solar_w_m2=absorbed)
+    if unified_op is not None:
+        diag.update(
+            recovery_factor_effective=unified_op["recovery_factor_effective"],
+            r_equiv=unified_op["r_equiv"],
+            recovery_formula="T_skin = (T_a + 273.15) * (1 + f * Ma^2) - 273.15",
+        )
+    return diag
 
 
 def cavity_transfer(d: float, hot: float, cold: float, epsilon: float, fixed_h: float = 0.,
@@ -165,19 +233,31 @@ def ventilated_path(vent: Mapping[str, Any], scenario: Row, outer: float, cabin:
 
 def internal_load(item: Row, scenario: Row, switches: Row, temperature: float) -> Row:
     """Route sensible personnel and net equipment heat while retaining moisture and exhaust details."""
-    unit = item.get("sensible_w_per_person", item.get("per_person_w"))
-    if unit == 0. and "activity_level" in item and "sensible_w_per_person" not in item:
+    unit = item.get("sensible_w_per_person")
+    if unit is None:
+        unit = item.get("per_person_w")
+    if unit == 0. and "activity_level" in item and item.get("sensible_w_per_person") is None:
         unit = None
+    slope = 0. if item.get("temperature_slope_w_k") is None else float(item["temperature_slope_w_k"])
     if unit is not None:
-        unit += item.get("temperature_slope_w_k", 0.) * (24. - temperature)
-    count = item.get("people_count", 0.) if switches["personnel"] else 0.
+        unit = float(unit) + slope * (24. - temperature)
+    raw_count = item.get("people_count")
+    count = (0. if raw_count is None else float(raw_count)) if switches["personnel"] else 0.
     people = physics.solve_personnel_ch3(count, sensible_w_per_person=unit,
         latent_w_per_person=item.get("latent_w_per_person"), moisture_g_h_per_person=item.get("moisture_g_h_per_person"),
-        activity_level=item.get("activity_level", "resting"), occupancy_fraction=scenario.get("occupancy_fraction", 1.))
-    sensible = people.sensible_w * (item.get("cold_factor", 1.) if scenario.get("cold") else 1.)
-    equipment = physics.solve_equipment_ch3(item.get("rated_power_w", item.get("equipment_w", 0.)),
-        efficiency=item.get("efficiency", 0.), duty_cycle=item.get("duty_cycle", 1.),
-        cooling_routing=item.get("cooling_routing", "to_cabin"),
+        activity_level=item.get("activity_level") or "resting", occupancy_fraction=scenario.get("occupancy_fraction", 1.))
+    cold_factor = 1. if item.get("cold_factor") is None else float(item["cold_factor"])
+    sensible = people.sensible_w * (cold_factor if scenario.get("cold") else 1.)
+    power = item.get("rated_power_w")
+    if power is None:
+        power = item.get("equipment_w")
+    if power is None:
+        power = 0.
+    eff = 0. if item.get("efficiency") is None else float(item["efficiency"])
+    duty = 1. if item.get("duty_cycle") is None else float(item["duty_cycle"])
+    equipment = physics.solve_equipment_ch3(power,
+        efficiency=eff, duty_cycle=duty,
+        cooling_routing=item.get("cooling_routing") or "to_cabin",
         avionics_fraction=scenario.get("avionics_load_fraction", 1.) if switches["equipment"] else 0.)
     return {**people.to_dict(), **equipment.to_dict(), "people_w": sensible, "sensible_w": sensible,
             "equipment_w": equipment.to_cabin_w, "heat_w": sensible + equipment.to_cabin_w}
@@ -463,14 +543,24 @@ def _sankey(model: ParametricCabinModel, physical: Row, totals: dict[str, float]
 
 
 def _aircraft_temperatures(model: CompiledAircraft, scenario: Row) -> dict[str, float]:
-    """Apply explicit zone, uniform case and design temperatures in descending priority."""
-    overrides = scenario.get("zone_temperatures") or {}
-    if not isinstance(overrides, dict) or overrides.keys() - {z.id for z in model.zones}:
+    """Apply explicit zone (zone_temperatures / cabin_temp_overrides_c), uniform case and design temperatures."""
+    overrides = _merged_zone_overrides(scenario)
+    valid_ids = {z.id for z in model.zones}
+    valid_groups = {getattr(z, "group", None) for z in model.zones if getattr(z, "group", None)}
+    unknown = overrides.keys() - valid_ids - valid_groups
+    if unknown:
         raise InputError("zone_temperatures 必须按已有温区填写")
     result = {}
     for z in model.zones:
-        values = (overrides.get(z.id), scenario.get(z.id + "_temperature_c"), scenario.get("cabin_c"),
-                  scenario.get("cabin_temperature_c"), z.cabin_temperature_c)
+        group = getattr(z, "group", None)
+        values = (
+            overrides.get(z.id),
+            overrides.get(group) if group else None,
+            scenario.get(z.id + "_temperature_c"),
+            scenario.get("cabin_c"),
+            scenario.get("cabin_temperature_c"),
+            z.cabin_temperature_c,
+        )
         value = next((v for v in values if v is not None), None)
         if not finite(value) or value < -273.15:
             raise InputError(f"温区 {z.id} 缺少有效舱温")
@@ -478,8 +568,36 @@ def _aircraft_temperatures(model: CompiledAircraft, scenario: Row) -> dict[str, 
     return result
 
 
-def _wall_path(section: Row, closed: Row, outer: float, cabin: float, h: float, method: str) -> Row:
-    """Iterate both gap surface temperatures synchronously with their individual gray-body pairs."""
+@dataclass(frozen=True)
+class _WallPath:
+    """Keep immutable-by-convention layer inputs separate from each solve's evolving state."""
+
+    section: Row
+    closed: Row
+    resistances: dict[str, float]
+    gaps: dict[str, tuple[float, float]]
+
+
+@dataclass(frozen=True)
+class _WallBand:
+    """Hold the closed paths and developed fin areas in their original summation order."""
+
+    uid: str
+    share: float
+    skin: _WallPath
+    ribs: dict[float, _WallPath]
+    fins: tuple[tuple[str, float, float, float, float], ...]
+
+
+def _prepare_path(seg: Row, band: Row, region: str, closed: Row) -> _WallPath:
+    """Resolve band clearance, fixed resistances and emissivities once per aircraft."""
+    section = seg["wall"][region]
+    if "clearance_m" in band or "clearance_offset_m" in band:
+        clearance = band.get("clearance_m", section["clearance_m"] + band.get("clearance_offset_m", 0.))
+        section = {**section, "clearance_m": clearance}
+        closed = _section(section, region, closed["fin_height_m"], Checks(), rib=region == "rib")
+        if closed["conflict"]:
+            raise InputError(f"{seg['id']} 分带净空不足")
     resistances = {}
     gaps = {}
     for key in ("skin", "outer_gap", "insulation", "inner_gap", "liner"):
@@ -495,6 +613,39 @@ def _wall_path(section: Row, closed: Row, outer: float, cabin: float, h: float, 
             epsilon = 1. / (1. / layer["emissivity_hot"] + 1. / layer["emissivity_cold"] - 1.)
             gaps[key] = (closed[key + "_m"], epsilon)
             resistances[key] = 0.
+    return _WallPath(section, closed, resistances, gaps)
+
+
+def _prepare_bands(seg: Row, geo: Row, frames: dict[str, Row], materials: dict[str, float]) -> list[_WallBand]:
+    """Group fins by height within each band while retaining individual member properties."""
+    bands = seg["wall"]["bands"] or [{"fraction": 1.}]
+    scale = fsum(b["fraction"] for b in bands)
+    strings = {row["id"]: row for row in seg["stringers"]}
+    prepared = []
+    for band in bands:
+        share = band["fraction"] / scale
+        skin = _prepare_path(seg, band, "net_skin", geo["wall_net_skin"])
+        ribs = {}
+        fins = []
+        for fin in geo["wall_rib_frames"] + geo["wall_rib_stringers"]:
+            if "frame_id" in fin:
+                member = frames[fin["frame_id"]]
+                k = materials[member["material_id"]]
+            else:
+                member = strings[fin["stringer_id"]]
+                k = member["conductivity_w_m_k"]
+            height = fin["fin_height_m"]
+            if height not in ribs:
+                ribs[height] = _prepare_path(seg, band, "rib", fin)
+            fins.append((member["id"], height, member["thickness_m"], k, 2. * height * fin["length_m"] * share))
+        prepared.append(_WallBand(band.get("id", "whole"), share, skin, ribs, tuple(fins)))
+    return prepared
+
+
+def _wall_path(path: _WallPath, outer: float, cabin: float, h: float, method: str) -> Row:
+    """Iterate both gap surface temperatures synchronously from a fresh zero-gap state."""
+    section, gaps = path.section, path.gaps
+    resistances = path.resistances.copy()
     resistances["film"] = 1. / h
     iterations = []
     for step in range(1, 101):
@@ -502,6 +653,7 @@ def _wall_path(section: Row, closed: Row, outer: float, cabin: float, h: float, 
         flux = (outer - cabin) / total
         hot = outer
         updates = {}
+        converged = True
         for key, r in resistances.items():
             cold = hot - flux * r
             if key in gaps:
@@ -512,12 +664,14 @@ def _wall_path(section: Row, closed: Row, outer: float, cabin: float, h: float, 
                 else:
                     conv, _, _, rad = cavity_transfer(d, hot, cold, epsilon, layer=section[key])
                 updates[key] = 1. / (conv + rad)
+                delta = updates[key] - r
+                converged = converged and abs(delta) < 1e-8
                 iterations.append(dict(iteration=step, gap_id=key, thickness_m=d, emissivity_hot=section[key]["emissivity_hot"],
                     emissivity_cold=section[key]["emissivity_cold"], effective_emissivity=epsilon,
                     hot_temperature_c=hot, cold_temperature_c=cold, h_conv_w_m2_k=conv, h_rad_w_m2_k=rad,
-                    r_gap_m2_k_w=updates[key], delta_r_m2_k_w=updates[key] - r))
+                    r_gap_m2_k_w=updates[key], delta_r_m2_k_w=delta))
             hot = cold
-        if all(abs(r - resistances[k]) < 1e-8 for k, r in updates.items()):
+        if converged:
             return dict(heat_flux_w_m2=flux, total_resistance_m2_k_w=total, iterations=iterations,
                         gap_resistances_m2_k_w={k: resistances[k] for k in gaps}, converged=True,
                         layer_resistances_m2_k_w=resistances)
@@ -525,66 +679,37 @@ def _wall_path(section: Row, closed: Row, outer: float, cabin: float, h: float, 
     raise InputError(f"壁面空气夹层未收敛，外温 {outer:g} ℃，舱温 {cabin:g} ℃")
 
 
-def _aircraft_wall(seg: Row, geo: Row, frames: dict[str, Row], materials: dict[str, float],
-                   outer: float, cabin: float, h: float, options: Row, scenario: Row) -> Row:
-    """Integrate band-specific clearances over net skin and developed fin faces, never root footprints."""
-    wall = seg["wall"]
-    bands = wall["bands"] or [{"fraction": 1.}]
-    scale = fsum(b["fraction"] for b in bands)
-    strings = {row["id"]: row for row in seg["stringers"]}
+def _aircraft_wall(seg: Row, geo: Row, bands: list[_WallBand], outer: float, cabin: float,
+                   h: float, options: Row, scenario: Row) -> Row:
+    """Solve each distinct path once per band and operating point, preserving every trace."""
     frame_rows, string_rows = geo["wall_rib_frames"], geo["wall_rib_stringers"]
+    method = options["methods"]["air_gap"]
+    vent = seg["wall"].get("ventilation")
     skin_heat, rib_heat = 0., 0.
     traces = []
     for band in bands:
-        share = band["fraction"] / scale
-        paths: dict[tuple[str, float], Row] = {}
-
-        def solve(key: str, closed: Row) -> Row:
-            """Reuse a band solution only when region and fin height agree."""
-            height = closed["fin_height_m"]
-            cache_key = key, height
-            if cache_key not in paths:
-                section = wall[key]
-                if "clearance_m" in band or "clearance_offset_m" in band:
-                    clearance = band.get("clearance_m", section["clearance_m"] + band.get("clearance_offset_m", 0.))
-                    section = {**section, "clearance_m": clearance}
-                    closed = _section(section, key, height, Checks(), rib=key == "rib")
-                    if closed["conflict"]:
-                        raise InputError(f"{seg['id']} 分带净空不足")
-                paths[cache_key] = _wall_path(section, closed, outer, cabin, h, options["methods"]["air_gap"])
-                vent = wall.get("ventilation")
-                if key == "net_skin" and vent and options["switches"]["ventilated_gap"]:
-                    gap = closed.get("inner_gap_m") or closed.get("outer_gap_m") or vent.get("rib_fin_height_m")
-                    if not gap and not vent.get("thickness_m"):
-                        raise InputError(f"{seg['id']} 通风夹层需要正厚度")
-                    flow = ventilated_path(vent, scenario, outer, cabin, gap)
-                    paths[cache_key]["ventilation"] = flow
-                    if flow["flow_mass_kg_s"] > 1e-9:
-                        paths[cache_key]["heat_flux_w_m2"] = flow["heat_flux_w_m2"]
-            return paths[cache_key]
-
-        skin = solve("net_skin", geo["wall_net_skin"])
-        skin_w = skin["heat_flux_w_m2"] * share * geo["area_net_m2"]
+        skin = _wall_path(band.skin, outer, cabin, h, method)
+        if vent and options["switches"]["ventilated_gap"]:
+            closed = band.skin.closed
+            gap = closed.get("inner_gap_m") or closed.get("outer_gap_m") or vent.get("rib_fin_height_m")
+            if not gap and not vent.get("thickness_m"):
+                raise InputError(f"{seg['id']} 通风夹层需要正厚度")
+            flow = ventilated_path(vent, scenario, outer, cabin, gap)
+            skin["ventilation"] = flow
+            if flow["flow_mass_kg_s"] > 1e-9:
+                skin["heat_flux_w_m2"] = flow["heat_flux_w_m2"]
+        skin_w = skin["heat_flux_w_m2"] * band.share * geo["area_net_m2"]
         skin_heat += skin_w
+        paths = {height: _wall_path(path, outer, cabin, h, method) for height, path in band.ribs.items()}
         fins = []
-        for fin in frame_rows + string_rows:
-            if "frame_id" in fin:
-                member = frames[fin["frame_id"]]
-                k = materials[member["material_id"]]
-            else:
-                member = strings[fin["stringer_id"]]
-                k = member["conductivity_w_m_k"]
-            path = solve("rib", fin)
-            surface = 1. / path["total_resistance_m2_k_w"]
-            height = fin["fin_height_m"]
-            parameter, eta = fin_efficiency(surface, member["thickness_m"], height, k)
-            developed = 2. * height * fin["length_m"] * share
+        for uid, height, thickness, k, developed in band.fins:
+            surface = 1. / paths[height]["total_resistance_m2_k_w"]
+            parameter, eta = fin_efficiency(surface, thickness, height, k)
             q = surface * developed * eta * (outer - cabin)
             rib_heat += q
-            fins.append(dict(id=member["id"], fin_height_m=height, area_m2=developed, m=parameter, efficiency=eta, heat_w=q))
-        traces.append(dict(id=band.get("id", "whole"), fraction=share, skin_w=skin_w, fins=fins,
-                           gap_solver=skin, rib_paths=[dict(fin_height_m=key[1], **value) for key, value in paths.items()
-                                                     if key[0] == "rib"]))
+            fins.append(dict(id=uid, fin_height_m=height, area_m2=developed, m=parameter, efficiency=eta, heat_w=q))
+        traces.append(dict(id=band.uid, fraction=band.share, skin_w=skin_w, fins=fins, gap_solver=skin,
+                           rib_paths=[dict(fin_height_m=height, **value) for height, value in paths.items()]))
     heat = skin_heat + rib_heat
     delta = outer - cabin
     area = geo["area_opaque_m2"]
@@ -619,7 +744,44 @@ def _solar_projection(optics: tuple[tuple[float, float, float, bool, float], ...
                key=lambda factors: fsum(w[-1] * v for w, v in zip(optics, factors)))
 
 
-def _aircraft_case(model: CompiledAircraft, scenario: Row, audit: bool, options: Row) -> Row:
+def _effective_scenario_copy(scenario: Row, op: Row) -> Row:
+    """Return a non-mutated scenario copy reflecting the resolved unified operating point."""
+    return {
+        **scenario,
+        "ambient_c": op["ambient_c"],
+        "ambient_temperature_c": op["ambient_c"],
+        "mach": op["mach"],
+        "altitude_m": op["altitude_m"],
+        "skin_c": op["skin_c"],
+        "solar_irradiance_w_m2": op["solar_irradiance_w_m2"],
+    }
+
+
+def _resolve_case_operating_point(boundary: Row) -> Row:
+    """Resolve unified operating point without converting untyped ambient-only legacy dicts into ground soak."""
+    raw = boundary
+    if (raw.get("mode") is None
+            and raw.get("skin_mode") is None
+            and raw.get("skin_c") is None
+            and raw.get("skin_temperature_c") is None
+            and raw.get("ambient_mode") is None
+            and raw.get("isa_delta_c") is None
+            and raw.get("speed_mode") is None
+            and not (raw.get("speed_value") or raw.get("mach"))):
+        raw = {**raw, "ambient_is_skin": True}
+    return resolve_operating_point(raw)
+
+
+@dataclass(frozen=True)
+class _AircraftLayout:
+    """Index the geometry shared by all scenarios of a single compiled run."""
+
+    segments: dict[str, Row]
+    windows: dict[str, Row]
+    bands: dict[str, list[_WallBand]]
+
+
+def _aircraft_case(model: CompiledAircraft, layout: _AircraftLayout, scenario: Row, audit: bool, options: Row) -> Row:
     """Solve a checked aircraft with independent structural, solar and internal-load ledgers."""
     inputs, geometry = model.aircraft, model.resolution
     switches, methods = options["switches"], options["methods"]
@@ -630,31 +792,53 @@ def _aircraft_case(model: CompiledAircraft, scenario: Row, audit: bool, options:
     boundary = scenario
     if scenario.get("skin_mode") in ("ambient", "recovery"):
         boundary = {**scenario, "skin_c": None, "ambient_is_skin": scenario["skin_mode"] == "ambient"}
-    outer, source = _outer_boundary_temperature_c(boundary)
-    ambient = scenario.get("ambient_temperature_c")
-    if ambient is None:
-        ambient = scenario.get("ambient_c")
-    if ambient is None:
-        ambient = outer
-    altitude = scenario.get("altitude_m") or 0.
-    cold = scenario.get("cold", False)
-    if source != "explicit_skin_c" and not boundary.get("ambient_is_skin") and scenario.get("mode") in ("ground", "flight"):
-        if scenario["mode"] == "ground":
-            outer, source = ground_skin(ambient, altitude, cold), "ground_envelope"
+    unified_op: Row | None = None
+    eff_scenario: Row = scenario
+    if _uses_unified_operating_point(boundary):
+        if boundary.get("domain_id", "thermal_cabin") != "thermal_cabin" or boundary.get("target_c") is not None:
+            raise InputError("工况与座舱热载荷域不兼容，请使用座舱工况")
+        unified_op = _resolve_case_operating_point(boundary)
+        raw_has_solar_irrad = scenario.get("solar_irradiance_w_m2") is not None
+        raw_has_solar_mode = scenario.get("solar_mode") is not None
+        model_meta_solar = model.metadata.get("solar_irradiance_w_m2") if isinstance(model.metadata, Mapping) else None
+        if not raw_has_solar_irrad and not raw_has_solar_mode and model_meta_solar is not None:
+            irradiance = float(model_meta_solar)
+            unified_op = {**unified_op, "solar_irradiance_w_m2": irradiance, "solar_source": "model_metadata"}
         else:
-            if not finite(scenario.get("mach")):
-                raise InputError("飞行工况需要马赫数")
-            outer, source = flight_skin(ambient, altitude, scenario["mach"], cold), "flight_recovery"
-    irradiance = scenario.get("solar_irradiance_w_m2")
-    if irradiance is None:
-        irradiance = solar_flux(altitude, cold) if "mode" in scenario else 0.
-    if not finite(irradiance) or irradiance < 0:
-        raise InputError("太阳辐照度必须为非负数")
+            irradiance = float(unified_op["solar_irradiance_w_m2"])
+        eff_scenario = _effective_scenario_copy(scenario, unified_op)
+        outer, source = unified_op["skin_c"], unified_op["skin_source"]
+        if source == "flight_recovery" and (
+                boundary.get("mach") is None or unified_op["recovery_factor_mode"] != "handoff_table"):
+            source = f"flight_recovery_{unified_op['recovery_factor_mode']}"
+        ambient = unified_op["ambient_c"]
+        altitude = unified_op["altitude_m"]
+        cold = unified_op["cold"]
+    else:
+        outer, source = _outer_boundary_temperature_c(boundary)
+        ambient = scenario.get("ambient_temperature_c")
+        if ambient is None:
+            ambient = scenario.get("ambient_c")
+        if ambient is None:
+            ambient = outer
+        altitude = scenario.get("altitude_m") or 0.
+        cold = scenario.get("cold", False)
+        if source != "explicit_skin_c" and not boundary.get("ambient_is_skin") and scenario.get("mode") in ("ground", "flight"):
+            if scenario["mode"] == "ground":
+                outer, source = ground_skin(ambient, altitude, cold), "ground_envelope"
+            else:
+                if not finite(scenario.get("mach")):
+                    raise InputError("飞行工况需要马赫数")
+                outer, source = flight_skin(ambient, altitude, scenario["mach"], cold), "flight_recovery"
+        irradiance = scenario.get("solar_irradiance_w_m2")
+        if irradiance is None:
+            irradiance = solar_flux(altitude, cold) if "mode" in scenario else 0.
+        if not finite(irradiance) or irradiance < 0:
+            raise InputError("太阳辐照度必须为非负数")
+    scenario = eff_scenario
     cabin = fsum(temperatures.values()) / len(temperatures)
     h = interior_h(scenario, defaults, cabin, h, methods["interior_h"])
-    segments = {s["id"]: s for s in inputs["segments"]}
-    frames = {f["id"]: f for f in geometry["frames"]}
-    materials = {m["id"]: m["conductivity_w_m_k"] for m in inputs["materials"]}
+    segments = layout.segments
     boundaries, coupled_walls = {}, {}
     if methods["skin_boundary"] != "handoff_table":
         source = methods["skin_boundary"]
@@ -673,11 +857,12 @@ def _aircraft_case(model: CompiledAircraft, scenario: Row, audit: bool, options:
             ventilated = (vent and switches["ventilated_gap"]
                           and scenario.get("vent_gap_flow_kg_s", vent.get("mass_flow_kg_s", 0.)) > 1e-9)
             for iteration in range(1, 31):
-                balance = skin_boundary(scenario, methods, surface, zone_c, irradiance, u)
+                balance = skin_boundary(scenario, methods, surface, zone_c, irradiance, u,
+                                        operating_point=unified_op)
                 boundaries[sid] = balance
                 if source != "coupled_balance_3_67" or not switches["wall"] or ventilated:
                     break
-                wall = _aircraft_wall(segment, geo, frames, materials, balance["skin_temperature_c"], zone_c,
+                wall = _aircraft_wall(segment, geo, layout.bands[sid], balance["skin_temperature_c"], zone_c,
                                       h, options, scenario)
                 balance["coupling_iterations"] = iteration
                 mismatch = wall["heat_w"] / wall["area_m2"] - balance["wall_w_m2"]
@@ -693,6 +878,8 @@ def _aircraft_case(model: CompiledAircraft, scenario: Row, audit: bool, options:
     physical = dict(outer_temperature_c=outer, outer_temperature_source=source, zone_temperatures=temperatures,
                     solar_irradiance_w_m2=irradiance, segments={}, windows_by_id={}, floors_by_id={},
                     partitions_by_id={}, internal_loads_by_id={})
+    if unified_op is not None:
+        physical["operating_point"] = unified_op
     if boundaries:
         physical["skin_balances_by_id"] = boundaries
     if methods["interior_h"] != "direct":
@@ -725,19 +912,22 @@ def _aircraft_case(model: CompiledAircraft, scenario: Row, audit: bool, options:
             excluded.append(dict(id="segment:" + sid, reason="wall_switch_off", heat_w=0.))
             continue
         wall = coupled_walls.get(sid) or _aircraft_wall(
-            segments[sid], geo, frames, materials, skin_c, temperatures[zone], h, options, scenario)
+            segments[sid], geo, layout.bands[sid], skin_c, temperatures[zone], h, options, scenario)
         if switches["internal_radiation"]:
             wall["inner_wall_temp_c"] = temperatures[zone] + wall["gap_solver"]["heat_flux_w_m2"] / h
         physical["segments"][sid] = wall
         credit("segment:" + sid, "wall", zone, wall["heat_w"], sid)
-    windows = {w["id"]: w for s in segments.values() for w in s["windows"]}
+    windows = layout.windows
     policy = inputs["solar_policy"]
-    optics = tuple((*w.normal, windows[w.id]["symmetric"], w.effective_optical_area_m2 * w.effective_optical_count * w.transmittance)
-                   for w in model.windows)
-    fractions = _solar_projection(optics, policy["mode"], policy.get("azimuth_deg") or 0., policy.get("elevation_deg") or 0.)
+    if switches["solar_radiation"]:
+        optics = tuple((*w.normal, windows[w.id]["symmetric"], w.effective_optical_area_m2 * w.effective_optical_count * w.transmittance)
+                       for w in model.windows)
+        fractions = _solar_projection(optics, policy["mode"], policy.get("azimuth_deg") or 0., policy.get("elevation_deg") or 0.)
+    else:
+        fractions = tuple(0.0 for _ in model.windows)
     for w, fraction in zip(model.windows, fractions, strict=True):
         zone = segments[w.segment_id]["zone_id"]
-        u = windows[w.id]["u_w_m2_k"]
+        u = float(windows[w.id].get("u_w_m2_k") or 0.0)
         area = w.count * w.area_m2
         optical = w.effective_optical_count * w.effective_optical_area_m2
         skin_c = boundaries.get(w.segment_id, {}).get("skin_temperature_c", outer)
@@ -794,10 +984,15 @@ def _aircraft_case(model: CompiledAircraft, scenario: Row, audit: bool, options:
         zone = item["zone_id"]
         uid = f"internal:{i}"
         if options["profile"] == "handoff_compat":
-            unit = item["per_person_w"] + item.get("temperature_slope_w_k", 0.) * (24. - temperatures[zone])
-            people = item["people_count"] * unit * (item.get("cold_factor", 1.) if cold else 1.)
-            q = people + item["equipment_w"]
-            load = dict(heat_w=q, people_w=people, equipment_w=item["equipment_w"])
+            per_person = 0. if item.get("per_person_w") is None else float(item["per_person_w"])
+            slope = 0. if item.get("temperature_slope_w_k") is None else float(item["temperature_slope_w_k"])
+            count = 0. if item.get("people_count") is None else float(item["people_count"])
+            cold_factor = 1. if item.get("cold_factor") is None else float(item["cold_factor"])
+            equip = 0. if item.get("equipment_w") is None else float(item["equipment_w"])
+            unit = per_person + slope * (24. - temperatures[zone])
+            people = count * unit * (cold_factor if cold else 1.)
+            q = people + equip
+            load = dict(heat_w=q, people_w=people, equipment_w=equip)
         else:
             load = internal_load(item, scenario, switches, temperatures[zone])
         physical["internal_loads_by_id"][uid] = dict(id=uid, zone_id=zone, **load)
@@ -841,7 +1036,7 @@ class ParametricCabinRun:
 
     def plan(self) -> dict[str, Any]:
         """Return a deterministic execution plan and geometry counts."""
-        geometry = resolve_model_geometry(self.model)
+        geometry = self._geometry
         return {
             "model_id": geometry.id,
             "profile": "parametric_cabin_v1",
@@ -854,9 +1049,30 @@ class ParametricCabinRun:
                        "floors": len(geometry.floors), "bulkheads": len(geometry.bulkheads)},
         }
 
-    def resolve_geometry(self) -> ParametricCabinModel:
-        """Resolve cumulative frame stations and return the model copy."""
+    @cached_property
+    def _geometry(self) -> ParametricCabinModel:
+        """Resolve immutable frame stations once, on first use of this run."""
         return resolve_model_geometry(self.model)
+
+    def resolve_geometry(self) -> ParametricCabinModel:
+        """Return the resolved model for the current run."""
+        return self._geometry
+
+    @cached_property
+    def _layout(self) -> _AircraftLayout:
+        """Prepare native wall geometry only when the wall branch is active."""
+        model = self._geometry
+        assert isinstance(model, CompiledAircraft)
+        segments = {s["id"]: s for s in model.aircraft["segments"]}
+        windows = {w["id"]: w for s in segments.values() for w in s["windows"]}
+        bands = {}
+        if self.physics_options["switches"]["wall"]:
+            frames = {f["id"]: f for f in model.resolution["frames"]}
+            materials = {m["id"]: m["conductivity_w_m_k"] for m in model.aircraft["materials"]}
+            for geo in model.resolution["segments"]:
+                sid = geo["id"]
+                bands[sid] = _prepare_bands(segments[sid], geo, frames, materials)
+        return _AircraftLayout(segments, windows, bands)
 
     def execute_case(self, scenario: Any, audit: bool = True) -> dict[str, Any]:
         """Execute one weather case and maintain physical and applied ledgers."""
@@ -869,15 +1085,46 @@ class ParametricCabinRun:
             values = asdict(scenario) if hasattr(scenario, "__dataclass_fields__") else vars(scenario)
             data = {k: v for k, v in values.items() if v is not None}
         if isinstance(model, CompiledAircraft):
-            return _aircraft_case(model, data, audit, options)
-        outer_temp, outer_source = _outer_boundary_temperature_c(scenario)
-        cabin_default = float(_value(scenario, "cabin_temperature_c", _value(scenario, "cabin_c", 24.0)))
+            return _aircraft_case(model, self._layout, data, audit, options)
+        unified_op: Row | None = None
+        if _uses_unified_operating_point(data):
+            if data.get("domain_id", "thermal_cabin") != "thermal_cabin" or data.get("target_c") is not None:
+                raise InputError("工况与座舱热载荷域不兼容，请使用座舱工况")
+            boundary = (
+                {**data, "skin_c": None, "ambient_is_skin": data["skin_mode"] == "ambient"}
+                if data.get("skin_mode") in ("ambient", "recovery")
+                else data
+            )
+            unified_op = _resolve_case_operating_point(boundary)
+            outer_temp, outer_source = unified_op["skin_c"], unified_op["skin_source"]
+            if outer_source == "flight_recovery" and (
+                    data.get("mach") is None or unified_op["recovery_factor_mode"] != "handoff_table"):
+                outer_source = f"flight_recovery_{unified_op['recovery_factor_mode']}"
+            raw_has_solar_irrad = data.get("solar_irradiance_w_m2") is not None
+            raw_has_solar_mode = data.get("solar_mode") is not None
+            model_meta_solar = model.metadata.get("solar_irradiance_w_m2") if isinstance(model.metadata, Mapping) else None
+            if raw_has_solar_irrad or raw_has_solar_mode or model_meta_solar is None:
+                solar_irradiance = float(unified_op["solar_irradiance_w_m2"])
+            else:
+                solar_irradiance = float(model_meta_solar)
+                unified_op = {**unified_op, "solar_irradiance_w_m2": solar_irradiance, "solar_source": "model_metadata"}
+            data = _effective_scenario_copy(data, unified_op)
+        else:
+            outer_temp, outer_source = _outer_boundary_temperature_c(scenario)
+            solar_irradiance = float(data.get("solar_irradiance_w_m2", model.metadata.get("solar_irradiance_w_m2", 0.)) or 0.)
+        cabin_default = float(_value(data, "cabin_temperature_c", _value(data, "cabin_c", 24.0)))
         inside_h = float(model.metadata.get("inside_h_w_m2_k", self.default_inside_h_w_m2_k)) if isinstance(model.metadata, Mapping) else self.default_inside_h_w_m2_k
         window_u_default = float(model.metadata.get("window_u_w_m2_k", self.default_window_u_w_m2_k)) if isinstance(model.metadata, Mapping) else self.default_window_u_w_m2_k
-        zone_temperature_map = _value(scenario, "zone_temperatures", None) or {}
+        zone_temperature_map = _merged_zone_overrides(data)
         temperatures: dict[str, float] = {}
         for zone in model.zones:
-            override = zone_temperature_map.get(zone.id, _value(scenario, f"{zone.id}_temperature_c", None))
+            z_group = getattr(zone, "group", None)
+            override = zone_temperature_map.get(
+                zone.id,
+                zone_temperature_map.get(z_group) if z_group else None,
+            )
+            if override is None:
+                override = _value(data, f"{zone.id}_temperature_c", None)
             if override is not None:
                 temperatures[zone.id] = float(override)
             elif zone.cabin_temperature_c is not None:
@@ -886,13 +1133,13 @@ class ParametricCabinRun:
                 temperatures[zone.id] = cabin_default
 
         inside_h = interior_h(data, model.metadata, cabin_default, inside_h, methods["interior_h"])
-        solar_irradiance = float(data.get("solar_irradiance_w_m2", model.metadata.get("solar_irradiance_w_m2", 0.)) or 0.)
         boundaries = {}
         if methods["skin_boundary"] != "handoff_table":
             outer_source = methods["skin_boundary"]
             for segment in model.segments:
                 boundaries[segment.id] = skin_boundary(data, methods, segment.outer_surface, temperatures[segment.zone_id],
-                    solar_irradiance, self.default_wall_u_w_m2_k if switches["wall"] else 0.)
+                    solar_irradiance, self.default_wall_u_w_m2_k if switches["wall"] else 0.,
+                    operating_point=unified_op)
             if boundaries:
                 outer_temp = fsum(row["skin_temperature_c"] for row in boundaries.values()) / len(boundaries)
         gap_transfer = None if methods["air_gap"] == "handoff_legacy" else cavity_transfer
@@ -907,12 +1154,16 @@ class ParametricCabinRun:
         physical_outputs: dict[str, Any] = {
             "outer_temperature_c": outer_temp,
             "outer_temperature_source": outer_source,
+            "solar_irradiance_w_m2": solar_irradiance,
+            "zone_temperatures": dict(temperatures),
             "segments": {},
             "windows_by_id": {},
             "floors_by_id": {},
             "partitions_by_id": {},
             "internal_loads_by_id": {},
         }
+        if unified_op is not None:
+            physical_outputs["operating_point"] = unified_op
         if boundaries:
             physical_outputs["skin_balances_by_id"] = boundaries
         if methods["interior_h"] != "direct":
@@ -1122,9 +1373,9 @@ class ParametricCabinRun:
                         "partition_conservation_w": sum(interzone_credits)}
         sankey = _sankey(model, physical_outputs, zone_totals, excluded)
         return {
-            "scenario_id": str(_value(scenario, "id", _value(scenario, "scenario_id", "case"))),
+            "scenario_id": str(_value(data, "id", _value(data, "scenario_id", "case"))),
             "outer_temp_c": outer_temp,
-            "scenario": scenario if isinstance(scenario, Mapping) else asdict(scenario) if hasattr(scenario, "__dataclass_fields__") else repr(scenario),
+            "scenario": data if unified_op is not None else (scenario if isinstance(scenario, Mapping) else asdict(scenario) if hasattr(scenario, "__dataclass_fields__") else repr(scenario)),
             "physical_outputs": physical_outputs, "applied_contributions": applied, "excluded": excluded,
             "final_totals": final_totals, "node_traces": node_traces, "sankey": sankey,
             "mathml": {"segment": "Q = Q_skin + Q_rib", "bulkhead": "Q = U A (T_l - T_r)"},

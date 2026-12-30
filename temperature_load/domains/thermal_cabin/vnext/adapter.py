@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
-from math import fsum
+from math import fsum, isfinite
 from uuid import uuid4
 
 from ....handoff import BAND_SPEC
@@ -249,13 +249,23 @@ def _from_parametric(source: Row, model: Row) -> None:
                 floor["specified_u_w_m2_k"] = f.beam_u if f.beam_u is not None else f.u
                 floor["adjacent"]["temp_mode"] = "ambient"
             else:
-                floor["method"] = "layered_beam"
                 values = (f.beam_u if f.model == "double_cavity_fin_v1" and f.beam_u is not None else f.u,
                           f.beam_length_m if f.beam_length_m is not None else f.L,
                           f.beam_conductivity_w_m_k if f.beam_conductivity_w_m_k is not None else f.lambda_,
                           *(getattr(f, f"a{i}_m2") if getattr(f, f"a{i}_m2") is not None else getattr(f, f"A{i}")
                             for i in range(1, 5)))
-                floor["beam"] = dict(count=1, **dict(zip(BEAM_FIELDS, values, strict=True)))
+                if all(v is not None and v > 0 for v in values):
+                    floor["method"] = "layered_beam"
+                    floor["beam"] = dict(count=1, **dict(zip(BEAM_FIELDS, values, strict=True)))
+                else:
+                    # Beamless layered_floor_v1 (e.g. supersonic single-seat carpet floor or cargo deck)
+                    # preserves its 1D equivalent U-value without fabricating invalid beam geometry.
+                    from ..floor import solve_floor
+
+                    ref_floor = solve_floor(f, 0.0, 21.0, inside_h_w_m2_k=float(defaults["cabin_h_w_m2_k"]))
+                    floor["method"] = "specified_u"
+                    floor["specified_u_w_m2_k"] = round(max(1e-4, float(ref_floor.effective_u_w_m2_k)), 6)
+                    floor["adjacent"]["temp_mode"] = "ambient"
         model["segments"].append(seg)
     for b in old.bulkheads:
         model["partitions"].append({**asdict(b), "side": meta.get("bulkhead_sides", {}).get(b.id, "full"),
@@ -348,7 +358,8 @@ def compile_vnext_to_parametric(model: Row, *, report: Row | None = None) -> Com
         raise InputError("；".join(d["path"] + " " + d["message"] for d in report["diagnostics"] if d["severity"] == "error"))
     resolution = report["resolved"]
     frames = tuple(FrameEntity(**{f.name: row[f.name] for f in fields(FrameEntity)}) for row in resolution["frames"])
-    zones = tuple(ZoneEntity(z["id"], z.get("name", z["id"]), cabin_temperature_c=z.get("default_temp_c"), order=i)
+    zones = tuple(ZoneEntity(z["id"], z.get("name", z["id"]), cabin_temperature_c=z.get("default_temp_c"), order=i,
+                             group=z.get("group"))
                   for i, z in enumerate(model["zones"]))
     segments, windows, floors, bulkheads, stacks = [], [], [], [], []
     for s, geo in zip(model["segments"], resolution["segments"], strict=True):
@@ -365,9 +376,18 @@ def compile_vnext_to_parametric(model: Row, *, report: Row | None = None) -> Com
                                       "opaque_given", geo["area_opaque_m2"], layer_stack_id=stack_id,
                                       floor_enabled=s["floor"]["enabled"], metadata=segment_metadata))
         for w in s["windows"]:
+            raw_norm = w.get("normal")
+            safe_norm = (
+                tuple(float(v) for v in raw_norm)
+                if isinstance(raw_norm, (list, tuple)) and len(raw_norm) == 3 and all(
+                    isinstance(v, (int, float)) and type(v) is not bool and isfinite(v) for v in raw_norm
+                )
+                else (1.0, 0.0, 0.0)
+            )
             windows.append(WindowEntity(w["id"], w.get("name", w["id"]), sid, w["count"], w["area_m2"],
-                w["optical_count"] if w["optical_override"] else None, w["optical_area_m2"] if w["optical_override"] else None,
-                w["transmittance"], normal=tuple(w["normal"]), metadata={key: w[key] for key in (
+                w.get("optical_count") if w.get("optical_override") else None,
+                w.get("optical_area_m2") if w.get("optical_override") else None,
+                float(w.get("transmittance") or 0.0), normal=safe_norm, metadata={key: w[key] for key in (
                     "layers", "optical_layers", "inner_secondary_heat_fraction", "has_gap_airflow", "projected_area_mode"
                 ) if key in w}))
         floor = s["floor"]
@@ -379,17 +399,17 @@ def compile_vnext_to_parametric(model: Row, *, report: Row | None = None) -> Com
         left, right = p.get("left_zone_id"), p.get("right_zone_id")
         kind = "interzone" if left and right else "specified" if p.get("specified_ambient_c") is not None else "exterior"
         # Preserve the two separate material resistances in the single-k legacy partition solver.
-        d = p.get("metal_thickness_m", p.get("thickness_m", 0.0))
-        metal_k = p.get("metal_conductivity_w_m_k", p.get("conductivity_w_m_k", 0.0))
-        insulation = p.get("insulation_thickness_m", p.get("insulation_m", 0.0))
-        insulation_k = p.get("insulation_conductivity_w_m_k", p.get("insulation_k", 0.0))
+        d = float(p.get("metal_thickness_m") if p.get("metal_thickness_m") is not None else (p.get("thickness_m") or 0.0))
+        metal_k = float(p.get("metal_conductivity_w_m_k") if p.get("metal_conductivity_w_m_k") is not None else (p.get("conductivity_w_m_k") or 0.0))
+        insulation = float(p.get("insulation_thickness_m") if p.get("insulation_thickness_m") is not None else (p.get("insulation_m") or 0.0))
+        insulation_k = float(p.get("insulation_conductivity_w_m_k") if p.get("insulation_conductivity_w_m_k") is not None else (p.get("insulation_k") or 0.0))
         r = (d / metal_k if d and metal_k else 0.) + (insulation / insulation_k if insulation and insulation_k else 0.)
         bulkhead_metadata = {key: p[key] for key in (
             "metal_thickness_m", "metal_conductivity_w_m_k", "insulation_thickness_m",
             "insulation_conductivity_w_m_k", "perimeter_m", "edge_fin_geometry", "adjacent_h_w_m2_k"
         ) if key in p}
         bulkheads.append(BulkheadEntity(p["id"], p.get("name", p["id"]), p.get("frame_id"), left, right,
-                         kind, p.get("specified_ambient_c"), p["area_m2"], d,
+                         kind, p.get("specified_ambient_c"), float(p.get("area_m2") or 0.0), d,
                          (d + insulation) / r if r else 0., insulation, metadata=bulkhead_metadata))
     materials = tuple(MaterialSpec(m["id"], m.get("name", m["id"]), m["conductivity_w_m_k"],
                                    density_kg_m3=m.get("density_kg_m3"), specific_heat_j_kg_k=m.get("specific_heat_j_kg_k"),

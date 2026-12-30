@@ -235,21 +235,54 @@ def _case_controls(scenario: HandoffScenario, options: dict[str, Any]) -> dict[s
     offset = options["transform_plan"]["branch_skin_offsets"].get("skin_band", 0.0)
     if not offset or not options["skin_enabled"] or not options["environment_enabled"]:
         return options
+    from .handoff import _vnext_operating_point_dict
+
+    unified_op: dict[str, Any] | None = (
+        options.get("_resolved_operating_point")
+        if options.get("_resolved_scenario_id") == scenario.id
+        else None
+    )
+    eff_scenario = scenario
+    if unified_op is None:
+        op_payload = _vnext_operating_point_dict(scenario)
+        if op_payload is not None:
+            from .domains.thermal_cabin.atmosphere import resolve_operating_point
+
+            unified_op = resolve_operating_point(op_payload)
+    if unified_op is not None:
+        eff_mach = unified_op["mach"] if (scenario.mode == "flight" or unified_op["mach"] > 0.0) else scenario.mach
+        eff_scenario = replace(scenario, ambient_c=unified_op["ambient_c"], mach=eff_mach)
     plugins = options["plugin_strategies"].copy()
     boundary = plugins.pop("skin.boundary", None)
+    skin_strategy = str(options.get("skin_boundary", "flight_recovery_table_v1"))
     if boundary is None:
-        skin_c = options["kernels"]["skin.boundary"](scenario, options["prescribed_skin_c"])
+        if unified_op is not None and (
+            scenario.skin_mode == "specified"
+            or skin_strategy not in ("prescribed", "ground_envelope_v1")
+        ):
+            skin_c = float(unified_op["skin_c"])
+        else:
+            skin_c = options["kernels"]["skin.boundary"](eff_scenario, options["prescribed_skin_c"])
     else:
         raw = invoke_plugin_strategy(
-            boundary, (scenario.ambient_c, scenario.altitude_m, scenario.mach, scenario.cold),
-            {"ambient_c": scenario.ambient_c, "altitude_m": scenario.altitude_m, "mach": scenario.mach,
-             "cold": scenario.cold, "mode": scenario.mode, "cabin_c": scenario.cabin_c, "scenario_id": scenario.id},
+            boundary, (eff_scenario.ambient_c, eff_scenario.altitude_m, eff_scenario.mach, eff_scenario.cold),
+            {"ambient_c": eff_scenario.ambient_c, "altitude_m": eff_scenario.altitude_m, "mach": eff_scenario.mach,
+             "cold": eff_scenario.cold, "mode": eff_scenario.mode, "cabin_c": eff_scenario.cabin_c,
+             "scenario_id": eff_scenario.id},
         )
         skin_c = float(raw["skin_c"] if isinstance(raw, Mapping) else raw)
     # Reuse the resolved reference for every other branch, including UA, in the same solve.
     prescribed = BUILTIN_STRATEGIES["skin.boundary", "prescribed"].implementation
-    return {**options, "plugin_strategies": plugins, "kernels": {**options["kernels"], "skin.boundary": prescribed},
-            "prescribed_skin_c": skin_c, "branch_skin_c": {"skin_band": skin_c + options["skin_offset_k"] + offset}}
+    return {
+        **options,
+        "plugin_strategies": plugins,
+        "skin_boundary": "prescribed",
+        "_prescribed_from_case_controls": True,
+        "kernels": {**options["kernels"], "skin.boundary": prescribed},
+        "prescribed_skin_c": skin_c,
+        "branch_skin_c": {"skin_band": skin_c + options["skin_offset_k"] + offset},
+        **({"_resolved_operating_point": unified_op, "_resolved_scenario_id": scenario.id} if unified_op is not None else {}),
+    }
 
 
 def _sum_zones(totals: dict[str, Any], balance_id: str, scenario_id: str) -> None:
@@ -340,12 +373,41 @@ class HandoffRun:
         options = self.options if override is None else override
         custom = self.physics_options["profile"] != "handoff_compat"
         sources = []
+        eff_scenario = scenario
+        from .handoff import _vnext_operating_point_dict
+
+        op_payload = _vnext_operating_point_dict(scenario)
+        unified_op: dict[str, Any] | None = None
+        if op_payload is not None:
+            from .domains.thermal_cabin.atmosphere import resolve_operating_point
+
+            unified_op = resolve_operating_point(op_payload)
+            eff_mach = unified_op["mach"] if (scenario.mode == "flight" or unified_op["mach"] > 0.0) else scenario.mach
+            eff_scenario = replace(
+                scenario,
+                ambient_c=unified_op["ambient_c"],
+                mach=eff_mach,
+                solar_irradiance_w_m2=unified_op["solar_irradiance_w_m2"],
+            )
+            options = {
+                **options,
+                "_resolved_operating_point": unified_op,
+                "_resolved_scenario_id": scenario.id,
+            }
         if custom:
             from .domains.thermal_cabin.compatibility import finish_handoff, handoff_controls, handoff_sources
 
-            data = {key: value for key, value in asdict(scenario).items() if value is not None}
-            options = handoff_controls(options, self.physics_options, data, self.project["aircraft"])
-        case = calculate_handoff_case(scenario, options["solar_strategy"], _case_controls(scenario, options))
+            data = {key: value for key, value in asdict(eff_scenario).items() if value is not None}
+            if unified_op is not None:
+                data["ambient_temperature_c"] = unified_op["ambient_c"]
+                data["solar_irradiance_w_m2"] = unified_op["solar_irradiance_w_m2"]
+                if scenario.skin_mode == "specified" or scenario.skin_c is not None:
+                    data["skin_c"] = unified_op["skin_c"]
+            options = handoff_controls(
+                options, self.physics_options, data, self.project["aircraft"],
+                operating_point=unified_op,
+            )
+        case = calculate_handoff_case(eff_scenario, options["solar_strategy"], _case_controls(eff_scenario, options))
         if custom:
             sources = handoff_sources(case, data, self.project["aircraft"], self.physics_options, options)
         _apply_balance_scales(case, options)

@@ -8,7 +8,6 @@ from dataclasses import fields, replace
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
-from ...formula import mathml
 from ...project_io import DEMO_PATH, InputError
 from ...workbench.contracts import CompiledRun, DomainIdentity, Download, EntitySchema, FieldBinding, FieldSchema, Row
 from ...workbench.exports import exchange_parameters, tabular_export
@@ -20,11 +19,12 @@ from ...workflow_application import HANDOFF_WORKFLOW_ID, select_export_scope
 from ...workflow_io import cabin_options, load_catalog_project
 from ...workflow_parameters import parameter_catalog
 from ...workflow_runtime import compact_workflow_result
+from ...workflow_traces import rendered
 from .catalog import historical_catalog, historical_parameters, structured_parameters
 from .compatibility import HANDOFF, PARAMETRIC, HandoffAdapter
 from .physics_options import physics_options_schema
 from .projection import CABIN_STAGES, module_edges, view_projection
-from .reports import historical_export
+from .reports import historical_export, parametric_export
 
 if TYPE_CHECKING:
     from .entities import ParametricCabinModel
@@ -33,7 +33,7 @@ SCENARIO_COMPATIBILITY = {"domain_id": "thermal_cabin", "required_fields": ["amb
                           "accepts_domains": ["thermal_cabin"]}
 FIELD_METADATA = {
     "id": ("标识", "", ""), "name": ("名称", "", ""), "label": ("显示名称", "", ""),
-    "order": ("顺序", "", ""), "metadata": ("附加信息", "", ""),
+    "order": ("顺序", "", ""), "group": ("温区分组", "", ""), "metadata": ("附加信息", "", ""),
     "cabin_temperature_c": ("舱内温度", "°C", r"T_{\mathrm{cab}}"),
     "ambient_temperature_c": ("环境温度", "°C", r"T_{\mathrm{amb}}"),
     "spacing_to_next_m": ("至下一框间距", "m", r"\Delta x"),
@@ -100,11 +100,17 @@ PARAMETRIC_METRICS = [
 PARAMETRIC_COLUMNS = [
     ("scenario_id", "工况 ID", ""),
     ("label", "工况", ""),
+    ("mode", "模式", ""),
+    ("altitude_m", "高度", "m"),
+    ("ambient_c", "环境温度", "°C"),
+    ("cabin_c", "舱内温度", "°C"),
     ("outer_temp_c", "边界外温", "°C"),
     ("wall_w", "外壁与框桁", "W"),
     ("floor_bulkhead_w", "地板与隔板", "W"),
     ("glazing_solar_w", "透明面与太阳", "W"),
+    ("internal_w", "内部热源", "W"),
     ("total_w", "总热载荷", "W"),
+    ("ua_total_w_k", "等效热导 UA", "W/K"),
 ]
 
 
@@ -163,7 +169,7 @@ def parametric_catalog() -> Row:
         PARAMETRIC_METRICS,
         PARAMETRIC_COLUMNS,
         [("maximum", "最大负荷", "total_w", "max"), ("minimum", "最小负荷", "total_w", "min")],
-        ["csv", "json"],
+        ["docx", "html", "csv", "json"],
         view_projection()["ui_slots"],
     )
     # Older documents may omit stages that still have calculated per-case outputs.
@@ -242,8 +248,11 @@ def _aircraft_inputs(project: Row) -> Row:
         return project
     rows = []
     for row in loads:
-        if isinstance(row, dict) and any(k in row for k in ("rated_power_w", "activity_level", "sensible_w_per_person")):
-            row = {"people_count": 0, "per_person_w": 0., "equipment_w": 0., **row}
+        if isinstance(row, dict) and any(row.get(k) is not None for k in ("rated_power_w", "activity_level", "sensible_w_per_person")):
+            row = {**row}
+            for k, default in (("people_count", 0), ("per_person_w", 0.), ("equipment_w", 0.)):
+                if row.get(k) is None:
+                    row[k] = default
         rows.append(row)
     return {**project, "model": {**model, "internal_loads": rows}}
 
@@ -296,7 +305,7 @@ class ParametricAdapter:
             from .vnext import compile_vnext_to_parametric, resolve_aircraft_project
 
             inputs = _aircraft_inputs(project)
-            report = resolve_aircraft_project(inputs)
+            report = resolve_aircraft_project(inputs, options=self.physics_options)
             self.diagnostics = [{**d, "field_path": d["path"]} for d in report["diagnostics"]]
             if not report["valid"] and not any(g["scenarios"] for g in project["scenario_sets"]):
                 # Permit reopening drafts. Calculation and planning still require a complete model.
@@ -385,7 +394,7 @@ class ParametricAdapter:
         for item in ([] if self.vnext else case["node_traces"]):
             key = item["node_id"]
             records[key] = {**item, "node_type": key.partition(":")[0], "formula_text": item["formula"],
-                            "formula_mathml": mathml(item["formula"])}
+                            "formula_mathml": rendered(item["formula"])}
         phys = case["physical_outputs"]
         model = self.run.model
         node_by_type = {node["type"]: node["id"] for node in self.nodes}
@@ -422,7 +431,7 @@ class ParametricAdapter:
             records[node_id] = {
                 "node_id": node_id, "node_type": node_type, "title": group, "status": "passed",
                 "inputs": inputs, "inputs_grouped": [{"group": group, "items": inputs}],
-                "formula_text": formula, "formula_mathml": mathml(formula),
+                "formula_text": formula, "formula_mathml": rendered(formula),
                 "symbols": [{"symbol": term["symbol"], "description": term["label"], "unit": term["unit"]}
                             for term in [*inputs, output]],
                 "substitutions": [{key: term[key] for key in ("symbol", "label", "value", "unit")} for term in inputs],
@@ -430,15 +439,28 @@ class ParametricAdapter:
             }
 
         boundary = phys["outer_temperature_source"]
-        if boundary in ("ground_envelope", "flight_recovery"):
-            ambient = scenario.get("ambient_temperature_c", scenario.get("ambient_c"))
+        op = phys.get("operating_point") if isinstance(phys.get("operating_point"), dict) else {}
+        is_flight_recovery = boundary == "flight_recovery" or boundary.startswith("flight_recovery_")
+        if boundary == "ground_envelope" or is_flight_recovery:
+            ambient = op["ambient_c"] if op.get("ambient_c") is not None else scenario.get("ambient_temperature_c", scenario.get("ambient_c"))
             boundary_inputs = [item("ambient_c", "环境温度", "T_a", ambient, "°C")]
-            if boundary == "flight_recovery":
+            if is_flight_recovery:
                 from ...handoff import recovery_factor
 
-                factor = .18 if scenario.get("cold") else recovery_factor(scenario.get("altitude_m") or 0.)
-                boundary_inputs.extend([item("mach", "马赫数", "Ma", scenario["mach"], ""),
+                factor = (
+                    op["recovery_factor_effective"]
+                    if op.get("recovery_factor_effective") is not None
+                    else (.18 if scenario.get("cold") else recovery_factor(scenario.get("altitude_m") or 0.))
+                )
+                mach = op["mach"] if op.get("mach") is not None else scenario.get("mach")
+                boundary_inputs.extend([item("mach", "马赫数", "Ma", mach, ""),
                                         item("recovery_factor", "恢复因子", "f", factor, "")])
+                if op.get("r_equiv") is not None:
+                    boundary_inputs.append(item("r_equiv", "等效恢复系数", r"r_{\mathrm{equiv}}", op["r_equiv"], ""))
+                if op.get("ambient_mode") == "isa_offset" and op.get("isa_delta_c") is not None:
+                    boundary_inputs.append(item("isa_delta_c", "ISA 温偏", r"\Delta T_{\mathrm{ISA}}", op["isa_delta_c"], "K"))
+                if op.get("speed_mode") not in (None, "mach") and op.get("tas_ms") is not None:
+                    boundary_inputs.append(item("tas_ms", "真空速", "V", op["tas_ms"], "m/s"))
                 formula = r"T_s = (T_a + 273.15)(1 + f Ma^2) - 273.15"
             else:
                 formula = r"T_s = T_a" if scenario.get("cold") else r"T_s = T_a + (17.136 - 0.0009 h / 0.3048) / 1.8"
@@ -446,15 +468,27 @@ class ParametricAdapter:
             boundary_inputs = [item("skin_c", "指定蒙皮温度", r"T_{\mathrm{skin}}", outer_temp_c, "°C")]
             formula = r"T_{\mathrm{ext}} = T_{\mathrm{skin}}"
         else:
-            ambient = scenario.get("ambient_temperature_c", scenario.get("ambient_c"))
+            ambient = op["ambient_c"] if op.get("ambient_c") is not None else scenario.get("ambient_temperature_c", scenario.get("ambient_c"))
             boundary_inputs = [item("ambient_c", "环境温度", r"T_{\mathrm{amb}}", ambient, "°C")]
             formula = r"T_{\mathrm{ext}} = T_{\mathrm{amb}}"
             if boundary == "adiabatic_recovery":
-                boundary_inputs.extend([
-                    item("mach", "马赫数", r"\mathrm{Ma}", scenario.get("mach") or 0., ""),
-                    item("recovery_factor", "温度恢复系数", "r", scenario.get("recovery_factor") or 0.89, ""),
-                ])
-                formula = r"T_{\mathrm{ext}} = (T_{\mathrm{amb}} + 273.15)(1 + 0.2 r \mathrm{Ma}^2) - 273.15"
+                mach = op["mach"] if op.get("mach") is not None else (scenario.get("mach") or 0.)
+                if op.get("recovery_factor_effective") is not None:
+                    factor = op["recovery_factor_effective"]
+                    r_equiv = op.get("r_equiv", factor / 0.2)
+                    boundary_inputs.extend([
+                        item("mach", "马赫数", r"\mathrm{Ma}", mach, ""),
+                        item("recovery_factor", "集总恢复因子", "f", factor, ""),
+                        item("r_equiv", "等效恢复系数", r"r_{\mathrm{equiv}}", r_equiv, ""),
+                    ])
+                    formula = r"T_{\mathrm{skin}} = (T_{\mathrm{env}} + 273.15)(1 + f \mathrm{Ma}^2) - 273.15"
+                else:
+                    factor = scenario.get("recovery_factor") or 0.89
+                    boundary_inputs.extend([
+                        item("mach", "马赫数", r"\mathrm{Ma}", mach, ""),
+                        item("recovery_factor", "温度恢复系数", "r", factor, ""),
+                    ])
+                    formula = r"T_{\mathrm{ext}} = (T_{\mathrm{amb}} + 273.15)(1 + 0.2 r \mathrm{Ma}^2) - 273.15"
         if boundary in ("adiabatic_radiation_3_68", "coupled_balance_3_67"):
             formula = r"h_o(T_r-T_s) + \epsilon \sigma (T_{sky}^4-T_s^4) + \alpha q_s = "
             formula += r"K(T_s-T_c)" if boundary == "coupled_balance_3_67" else "0"
@@ -465,15 +499,16 @@ class ParametricAdapter:
                     item(sid + ":skin", "蒙皮温度", "T_s", solution["skin_temperature_c"], "°C"),
                     item(sid + ":residual", "热平衡残差", "R", solution["residual_w_m2"], "W/m²"),
                 ])
-        if scenario.get("altitude_m") is not None:
-            boundary_inputs.append(item("altitude_m", "飞行高度", "h", scenario["altitude_m"], "m"))
+        altitude_val = op["altitude_m"] if op.get("altitude_m") is not None else scenario.get("altitude_m")
+        if altitude_val is not None:
+            boundary_inputs.append(item("altitude_m", "飞行高度", "h", altitude_val, "m"))
         stage("boundary", "工况边界", formula, boundary_inputs,
               item("outer_temp_c", "边界外温", r"T_{\mathrm{ext}}", outer_temp_c, "°C"))
 
         geometry = [item("frame_count", "隔框总数", r"N_{\mathrm{frame}}", len(model.frames), ""),
                     item("segment_count", "舱段总数", r"N_{\mathrm{seg}}", len(model.segments), ""),
                     item("zone_count", "温区总数", r"N_{\mathrm{zone}}", len(model.zones), ""),
-                    item("opaque_area_m2", "不透明外壁总面积（含框桁）", r"A_{\mathrm{opaque}}",
+                    item("opaque_area_m2", "蒙皮面积（含框桁）", r"A_{\mathrm{opaque}}",
                          sum(row["area_m2"] for row in phys["segments"].values()), "m²")]
         wall_inputs = []
         for i, seg in enumerate(model.segments, 1):
@@ -594,19 +629,43 @@ class ParametricAdapter:
             stage("glazing", "透明面导热", r"Q_g = \sum_i U_i A_i (T_s - T_{c,i})",
                   [term for term in windows if term["name"].endswith(":glazing")],
                   item("glazing_w", "透明面导热", "Q_g", channels["glazing"]))
+        mode_val = op.get("mode") if op.get("mode") is not None else scenario.get("mode", "")
+        ambient_val = (
+            op["ambient_c"]
+            if op.get("ambient_c") is not None
+            else scenario.get("ambient_temperature_c", scenario.get("ambient_c"))
+        )
+        zone_temps = list((phys.get("zone_temperatures") or {}).values())
+        cabin_val = (
+            sum(zone_temps) / len(zone_temps)
+            if zone_temps
+            else float(scenario.get("cabin_temperature_c", scenario.get("cabin_c", 24.0)))
+        )
+        structural_w = wall_w + floor_bulkhead_w + channels.get("glazing", 0.0)
+        delta_t_k = outer_temp_c - float(cabin_val)
+        ua_total_w_k = (structural_w / delta_t_k) if abs(delta_t_k) > 1e-12 else None
         return {
             **case,
             "label": scenario.get("label", scenario["id"]),
+            "mode": mode_val,
+            "altitude_m": altitude_val,
+            "ambient_c": ambient_val,
+            "cabin_c": cabin_val,
             "outer_temp_c": outer_temp_c,
+            "delta_t_k": delta_t_k,
             "net_area_m2": net_area_m2,
+            "structural_w": structural_w,
             "wall_w": wall_w,
             "floor_w": floor_w,
             "bulkhead_w": bulkhead_w,
             "floor_bulkhead_w": floor_bulkhead_w,
+            "glazing_w": channels.get("glazing", 0.0),
+            "solar_w": channels.get("solar", 0.0),
             "glazing_solar_w": glazing_solar_w,
             "internal_w": internal_w,
             **{key + "_w": channels[key] for key in extra_terms},
             "total_w": total,
+            "ua_total_w_k": ua_total_w_k,
             "node_traces": records,
         }
 
@@ -698,7 +757,7 @@ class ThermalCabinPack:
         if self.dynamic and project["model"].get("model_version") == "vnext-1":
             from .vnext import compatibility_projection, resolve_aircraft_project
 
-            report = resolve_aircraft_project(_aircraft_inputs(project))
+            report = resolve_aircraft_project(_aircraft_inputs(project), options=cabin_options(workflow))
             # The shared privacy filter reserves "path" for filesystem provenance.
             report["diagnostics"] = [{**d, "field_path": d["path"]} for d in report["diagnostics"]]
             if report["valid"]:
@@ -754,11 +813,28 @@ class ThermalCabinPack:
                 "report_snapshot": {**result["report_snapshot"], "cases": cases, "summary": summary,
                                     "representative_scenario_id": chosen}}
 
-    def export(self, result: Row, kind: str) -> Download:
-        """Use profile-appropriate report renderers."""
+    def export(self, result: Row, kind: str, *, project: Row | None = None) -> Download:
+        """Use profile-appropriate report renderers, embedding blueprints for DOCX/HTML exports."""
         if not self.dynamic:
-            return historical_export(result, kind)
+            return historical_export(result, kind, project=project)
+        if kind in ("docx", "html"):
+            return parametric_export(result, kind, project=project)
         columns = [dict(key=key, label=label, unit=unit) for key, label, unit in PARAMETRIC_COLUMNS]
+        if kind == "json" and len(result.get("cases", ())) > 1:
+            # Keep detailed cavity iterations on active_case_detail while avoiding redundant
+            # multi-megabyte iteration dumps across every envelope row and report_snapshot copy.
+            compact_cases = [
+                {k: v for k, v in row.items() if k not in ("physical_outputs", "node_traces")}
+                for row in result["cases"]
+            ]
+            snapshot = result.get("report_snapshot")
+            slim_snapshot = (
+                {k: v for k, v in snapshot.items() if k != "cases"}
+                if isinstance(snapshot, dict)
+                else snapshot
+            )
+            payload = {**result, "cases": compact_cases, "report_snapshot": slim_snapshot}
+            return tabular_export(payload, kind, columns)
         return tabular_export(result, kind, columns)
 
     def parameters(self, project: Row, workflow: Row, kind: str, text: str | None) -> Row | Download:

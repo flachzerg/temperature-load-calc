@@ -89,7 +89,10 @@ def write_exports(pack: DomainPack, project: Row, result: Row, target: Path) -> 
         batch = Path(staging) / "batch"
         batch.mkdir()
         for kind in pack.describe()["view_projection"]["export_formats"]:
-            name, _, content = pack.export(result, kind)
+            try:
+                name, _, content = pack.export(result, kind, project=project)
+            except TypeError:
+                name, _, content = pack.export(result, kind)
             if Path(name).name != name:
                 raise InputError(f"Expected a filename, received {name!r}")
             (batch / name).write_bytes(content)

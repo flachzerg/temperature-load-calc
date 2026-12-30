@@ -185,7 +185,9 @@ def _builtin_values(
     pressure = field("p_c", case["pressure_pa"], "Pa", "座舱压力")
     film = field("ε_eff", conv.wall_effective_emissivity, "-", "有效发射率")
     k = field("k_cold", case["personnel_factor"], "-", "人员修正系数")
-    factor = 0.18 if case["cold"] else recovery_factor(case["altitude_m"])
+    op = case.get("operating_point") or physical.get("operating_point")
+    factor = (op["recovery_factor_effective"] if isinstance(op, dict) and op.get("recovery_factor_effective") is not None
+              else (0.18 if case["cold"] else recovery_factor(case["altitude_m"])))
     area_fields = [field("A_eq", area["total"], "m²", "太阳等效面积"),
                    field("A_eq_cockpit", area["cockpit"], "m²", "驾驶舱等效面积"),
                    field("A_eq_cabin", area["cabin"], "m²", "客舱等效面积")]
@@ -194,10 +196,18 @@ def _builtin_values(
         directions = [field("γ_cockpit", 90, "°", "驾驶舱顶照"), field("α_cabin", 90, "°", "客舱侧照"),
                       field("γ_cabin", 0, "°", "客舱高度角")]
     env = [ambient, height]
-    if options["skin_boundary"] == "prescribed":
-        env.append(field("t_input", options["prescribed_skin_c"], "°C", "给定蒙皮温度"))
+    op_skin_src = op.get("skin_source") if isinstance(op, dict) else None
+    if op_skin_src in ("ambient_c", "ambient"):
+        pass
+    elif op_skin_src in ("explicit_skin_c", "specified") or (options["skin_boundary"] == "prescribed" and "skin_balance" not in options):
+        prescribed_val = options.get("prescribed_skin_c")
+        if prescribed_val is None and isinstance(op, dict):
+            prescribed_val = op.get("skin_c")
+        env.append(field("t_input", prescribed_val, "°C", "给定蒙皮温度"))
     elif case["mode"] == "flight" and options["skin_boundary"] != "ground_envelope_v1":
         env.extend([field("f", factor, "-", "恢复系数"), field("Ma", case["mach"], "-", "马赫数")])
+    if isinstance(op, dict) and op.get("solar_source") == "specified":
+        env.append(field("q_{s,input}", case["q_solar_w_m2"], "W/m²", "给定太阳辐照度"))
     frame_count = sum(len(item.frame_ids) for item in segments)
     length = f.length_m
     fin_area = field("A_f", f.fin_area_m2, "m²", "地板桁展开面积")
@@ -306,15 +316,26 @@ def _equation(kind: str, case: dict, options: dict) -> str:
     if kind == "scenario.resolve" and case["mode"] == "ground" and p.ground_pressure_mode != "pressurized":
         return ("p_c=p_h" if p.ground_pressure_mode == "ambient_altitude" else f"p_c={PRESSURE_TABLE[0]}") + ", T_h=t_h+273.15"
     if kind == "environment.skin_solar":
+        op = case.get("operating_point") if isinstance(case.get("operating_point"), dict) else None
         if "skin.boundary" in plugins:
             skin = "t_s=f_{plugin}(t_a,h,Ma)"
-        elif options["skin_boundary"] == "prescribed":
+        elif op and op.get("skin_source") in ("ambient_c", "ambient"):
+            skin = "t_s=t_a"
+        elif options["skin_boundary"] == "prescribed" or (op and op.get("skin_source") in ("explicit_skin_c", "specified")):
             skin = "t_s=t_{input}"
         elif case["mode"] == "ground" or options["skin_boundary"] == "ground_envelope_v1":
             skin = "t_s=t_a" if case["cold"] else "t_s=t_a+9.52−0.0005×(h/0.3048)"
+        elif op:
+            skin = "t_s=(t_a+273.15)(1+f Ma²)−273.15"
         else:
             skin = "T_s=T_h(1+f Ma²)"
-        return skin + (", q_s=0" if case["cold"] else ", q_s=1130+0.05h−(19h²)/7569000")
+        if op and op.get("solar_source") == "specified":
+            solar = ", q_s=q_{s,input}"
+        elif case["cold"] or (op and op.get("solar_source") in ("handoff_cold_zero", "cold_zero")):
+            solar = ", q_s=0"
+        else:
+            solar = ", q_s=1130+0.05h−(19h²)/7569000"
+        return skin + solar
     if kind == "loads.personnel" and "personnel.sensible" in plugins:
         return "Φ_P=f_{plugin}(t_c,cold)"
     if kind == "loads.ua" and "ua.definition" in plugins:

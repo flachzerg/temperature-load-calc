@@ -16,9 +16,24 @@ FORMATS = {
 }
 
 
-def historical_export(result: Row, kind: str) -> Download:
+def historical_export(result: Row, kind: str, *, project: Row | None = None) -> Download:
     """Preserve the original file names, media types and report generators."""
     if kind not in FORMATS:
         raise InputError(f"Unknown workflow export format {kind!r}")
     name, media, renderer = FORMATS[kind]
+    if kind == "docx":
+        return name, media, generate_workflow_docx(result, project=project, embed_blueprint=False)
+    if kind == "html":
+        return name, media, generate_workflow_html(result, project=project)
     return name, media, renderer(result)
+
+
+def parametric_export(result: Row, kind: str, *, project: Row | None = None) -> Download:
+    """Render pure engineering DOCX or offline HTML calculation books for parametric/vNext runs."""
+    if kind == "docx":
+        name, media, _ = FORMATS["docx"]
+        return name, media, generate_workflow_docx(result, project=project, embed_blueprint=False)
+    if kind == "html":
+        name, media, _ = FORMATS["html"]
+        return name, media, generate_workflow_html(result, project=project)
+    raise InputError(f"Unsupported parametric report format {kind!r}")
