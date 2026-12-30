@@ -48,8 +48,13 @@ export function geometry(model, resolved) {
   const frames = ordered.map(frame => {
     const x = stations.get(frame.id);
     const x_m = Math.abs(x - position) < 1e-10 && Number.isFinite(x) ? x : position;
-    position += frame.spacing_to_next_m ?? 0;
-    return {...frame, x_m};
+    const step = Number.isFinite(frame.spacing_to_next_m)
+      ? frame.spacing_to_next_m
+      : (frame.spacing_source === "segment_length" && Number.isFinite(frame.interpolated_spacing_m)
+        ? frame.interpolated_spacing_m
+        : 0);
+    position += step;
+    return {...frame, x_m, spacing_to_next_m: Number.isFinite(frame.spacing_to_next_m) ? frame.spacing_to_next_m : (step > 0 ? step : frame.spacing_to_next_m)};
   });
   const byId = new Map(frames.map(frame => [frame.id, frame]));
   const segments = (model.segments ?? []).map(row => {
@@ -68,7 +73,7 @@ export function geometry(model, resolved) {
     const gross = supplied ? (givenArea ?? 0) + glazing : (basis === "gross_given" && Number.isFinite(givenArea) ? givenArea : span * length);
     const net = supplied ? (givenArea ?? 0) : Math.max(0, gross - glazing);
     const floors = row.floor
-      ? (model.floor_enabled !== false && row.floor.enabled ? [{id: row.id + "-floor", name: "气密地板", ...row.floor}] : [])
+      ? (model.floor_enabled !== false && row.floor.enabled ? [{id: row.floor.id || ("floor:" + row.id), name: "气密地板", ...row.floor}] : [])
       : (model.floors?.filter(f => f.segment_id === row.id && floorActive(model,f)) ?? []);
     return {...row, start_frame_id: startId, end_frame_id: endId, left, right, length, net, gross, windows, floors};
   });

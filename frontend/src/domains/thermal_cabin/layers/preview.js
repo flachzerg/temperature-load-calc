@@ -44,8 +44,8 @@ export function previewStack(stack, finHeight = 0) {
     used += layer.effective;
   }
   const gaps = layers.filter(layer => layer.kind === "air_gap" && layer.effective > 0);
-  const conflict = autos.length > 1 ? "多个自动气隙无法分配净空" : residual < 0 ? "固定层超出净空" :
-    residual > 0 ? "剩余净空未分配" : "";
+  const conflict = autos.length > 1 ? "只能启用一个自动气隙" : residual < 0 ? "固定层总厚超出壁板腔深" :
+    residual > 0 ? "剩余腔深未分配" : "";
   return {layers, gaps, clearance, residual, nominal, effective, extent, used, conflict, compression,
     ratio: nominal ? compression / nominal : 0};
 }
