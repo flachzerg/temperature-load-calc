@@ -19,7 +19,7 @@
 - **THEN** 物理计算结果、节点 MathML 轨迹代入值及报告快照均按真实物理关系同步变化，绝不出现“校验通过但结果为零变化”的伪编辑
 
 #### Scenario: 动态净面积计算与太阳缓存隔离
-- **WHEN** 用户修改任意舱段不透明面积、框周长、长桁有效总长、交叉点数或框/桁根宽
+- **WHEN** 用户修改任意舱段蒙皮面积、框周长、长桁有效总长、交叉点数或框/桁根宽
 - **THEN** 净面积按 `A_net = A_opaque - frame_root_width * sum(P_i) - stringer_root_width * L_stringer + frame_root_width * stringer_root_width * N_crossing` 动态重算并统一被净蒙皮分带热流与几何轨迹消费
 - **AND** 修改人员、设备、`inside_convection_w_m2_k` 或隔热厚度时，32,760 方向太阳扫描缓存保持命中不击穿
 
